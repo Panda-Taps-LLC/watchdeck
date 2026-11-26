@@ -36,10 +36,19 @@ type row struct {
 }
 
 type rowMessage struct {
-	ID      json.RawMessage `json:"id"` // decoded in usage: an odd shape must not cost the row
-	Model   string          `json:"model"`
+	ID      json.RawMessage `json:"id"`      // decoded in usage: an odd shape must not cost the row
+	Model   json.RawMessage `json:"model"`   // likewise; read through model()
 	Usage   json.RawMessage `json:"usage"`   // likewise
 	Content json.RawMessage `json:"content"` // a string or an array of blocks
+}
+
+// model is the message's model id, "" when absent or not a string.
+func (m *rowMessage) model() string {
+	var s string
+	if json.Unmarshal(m.Model, &s) != nil {
+		return ""
+	}
+	return s
 }
 
 // rowUsage is the usage block of an assistant row. Every row of one API
@@ -59,9 +68,19 @@ type rowSplit struct {
 	H1 json.RawMessage `json:"ephemeral_1h_input_tokens"`
 }
 
-// maxTokens bounds one token count of one message (about 10^12): far above
-// any real message, and small enough that no sum of counts can overflow.
-const maxTokens = 1 << 40
+// maxTokens bounds one token count of one message (about 10^12), far above
+// any real message; maxTotal is where a model row's sum stops (add), so no
+// number of messages can wrap it.
+const (
+	maxTokens = 1 << 40
+	maxTotal  = 1 << 60
+)
+
+// hasJSON reports a raw value that is present and not null.
+func hasJSON(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 && string(raw) != "null"
+}
 
 // maxUsageRows bounds the model and variant rows one entry keeps.
 const maxUsageRows = 64
@@ -91,7 +110,7 @@ func decodeUsage(m *rowMessage) (cur MsgUsage, ok bool) {
 	if json.Unmarshal(m.Usage, &u) != nil {
 		return cur, false
 	}
-	cur = MsgUsage{ID: id, Model: m.Model}
+	cur = MsgUsage{ID: id, Model: m.model()}
 	var oks [4]bool
 	cur.Input, oks[0] = tokens(u.Input)
 	cur.Output, oks[1] = tokens(u.Output)
@@ -111,6 +130,10 @@ func decodeUsage(m *rowMessage) (cur MsgUsage, ok bool) {
 		h1, ok1 := tokens(sp.H1)
 		if !ok5 || !ok1 {
 			return cur, false
+		}
+		// a split smaller than the flat count leaves the rest a 5-minute write
+		if rest := cur.CacheWrite5m - m5 - h1; rest > 0 {
+			m5 += rest
 		}
 		cur.CacheWrite5m, cur.CacheWrite1h = m5, h1
 	}
@@ -413,9 +436,13 @@ func (b *builder) assistantRow(r *row) {
 	if r.Message == nil {
 		return
 	}
-	if m := r.Message.Model; m != "" && m != "<synthetic>" {
+	switch m := r.Message.model(); {
+	case m == "<synthetic>":
+	case m != "":
 		b.e.Models = addUnique(b.e.Models, m)
 		b.usage(r.Message)
+	case hasJSON(r.Message.Usage):
+		b.e.UsageSkipped++ // tokens with no model to count them under
 	}
 	c := bytes.TrimSpace(r.Message.Content)
 	if len(c) == 0 {
@@ -496,7 +523,7 @@ func (b *builder) attachmentRow(a *rowAttachment) {
 // range, no message id, more model rows than maxUsageRows) counts nothing
 // and adds to UsageSkipped, which marks the totals a floor.
 func (b *builder) usage(m *rowMessage) {
-	if b.last == nil || len(bytes.TrimSpace(m.Usage)) == 0 || string(bytes.TrimSpace(m.Usage)) == "null" {
+	if b.last == nil || !hasJSON(m.Usage) {
 		return
 	}
 	cur, ok := decodeUsage(m)
@@ -528,11 +555,22 @@ func (b *builder) usage(m *rowMessage) {
 	d.CacheWrite5m, cur.CacheWrite5m = grow(cur.CacheWrite5m, prev.CacheWrite5m)
 	d.CacheWrite1h, cur.CacheWrite1h = grow(cur.CacheWrite1h, prev.CacheWrite1h)
 	*b.last = cur
-	t.Input += d.Input
-	t.Output += d.Output
-	t.CacheRead += d.CacheRead
-	t.CacheWrite5m += d.CacheWrite5m
-	t.CacheWrite1h += d.CacheWrite1h
+	full := false
+	add := func(sum *int64, n int64) {
+		if *sum > maxTotal-n {
+			*sum, full = maxTotal, true
+			return
+		}
+		*sum += n
+	}
+	add(&t.Input, d.Input)
+	add(&t.Output, d.Output)
+	add(&t.CacheRead, d.CacheRead)
+	add(&t.CacheWrite5m, d.CacheWrite5m)
+	add(&t.CacheWrite1h, d.CacheWrite1h)
+	if full {
+		b.e.UsageSkipped++
+	}
 	if newMsg {
 		t.Messages++
 	}

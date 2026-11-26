@@ -263,3 +263,39 @@ func TestUsageModelRowsCapped(t *testing.T) {
 		t.Errorf("rows %d partial %v", len(en.Usage), en.UsagePartial)
 	}
 }
+
+// A model of an unexpected type keeps the row; a usage block without a
+// model, or one whose cache split is smaller than its flat count, is not
+// silently lost.
+func TestUsageModelAndSplitEdges(t *testing.T) {
+	row := func(model, usage string) string {
+		return `{"type":"assistant","timestamp":"` + ts(1) + `","message":{"id":"msg_1","role":"assistant","model":` + model + `,"usage":` + usage + `,"content":[{"type":"text","text":"needleword"}]}}` + "\n"
+	}
+	for _, model := range []string{`5`, `null`, `{}`} {
+		e := newEnv(t)
+		writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+row(model, `{"input_tokens":4}`))
+		ix, _ := e.update(t)
+		en, _ := ix.Get(sid(1))
+		if en.SkippedLines != 0 || countOccur(readText(t, e, sid(1)), "needleword") != 1 || len(en.Usage) != 0 || !en.UsagePartial {
+			t.Errorf("model %s: skipped lines %d usage %+v partial %v", model, en.SkippedLines, en.Usage, en.UsagePartial)
+		}
+	}
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+
+		row(`"`+modelTest+`"`, `{"cache_creation_input_tokens":500,"cache_creation":{}}`))
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sid(1))
+	if got := usageOf(t, en, modelTest); got.CacheWrite5m != 500 || got.CacheWrite1h != 0 {
+		t.Errorf("an empty split lost the flat count: %+v", got)
+	}
+}
+
+// Sums stop at maxTotal instead of wrapping.
+func TestUsageSumsSaturate(t *testing.T) {
+	b := &builder{e: &Entry{Usage: []ModelUsage{{Model: modelTest, Input: maxTotal - 5}}}, last: &MsgUsage{}}
+	b.usage(&rowMessage{ID: []byte(`"m1"`), Model: []byte(`"` + modelTest + `"`), Usage: []byte(`{"input_tokens":100,"output_tokens":7}`)})
+	u := b.e.Usage[0]
+	if u.Input != maxTotal || u.Output != 7 || b.e.UsageSkipped != 1 {
+		t.Errorf("got %+v skipped %d", u, b.e.UsageSkipped)
+	}
+}
