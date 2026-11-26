@@ -313,6 +313,17 @@ The Sessions page has a Cost column, and a session's page shows its tokens besid
 
 Details and limits: [`DESIGN.md`](DESIGN.md), section 18.
 
+## Notifications
+
+watchdeck can show a desktop notification when something new lands in Needs you. It is off until you turn it on: `watchdeck setup` asks, and Settings has a switch.
+
+- It says what kind of thing happened and in which project ("A watchdeck rule caught a call in api."), never the command, a path, the reason or a secret.
+- At most one a minute; several new items arrive as one line. What was already in Needs you when you turned it on is not announced.
+- Only the dashboard sends them, so it has to be running (`watchdeck`, autostart, or the login service).
+- macOS shows it under the system's script runner, and clicking it does not open the dashboard. Linux uses `notify-send` and is untested.
+
+Details and limits: [`DESIGN.md`](DESIGN.md), section 19.
+
 ## Commands
 
 `watchdeck help` documents six commands. Everything else is listed by `watchdeck help advanced` and runs as `watchdeck advanced <command>` or, as before, bare (`watchdeck paths` and `watchdeck advanced paths` are the same command, with the same exit codes).

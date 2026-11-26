@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tokens and cost per session: the Sessions page has a Cost column and each session's page a usage tag, from the usage Claude Code writes into its transcripts. Every API message is counted once (its rows repeat the usage block), subagents included. The dollar figure is an estimate at Anthropic's API list prices as read on 2026-11-26, shown with that date; a session that used a model the table does not list shows tokens only, and a session that was not read in full shows a floor ("≥"). `GET /api/sessions` rows carry `usage`, the session detail `usage_by_model`, and `watchdeck sessions --json` the token counts per model. The session index moves to version 5, so the first run rebuilds it once.
 
+- Notifications: a desktop notification when Needs you gains an item, off until you say yes (`watchdeck setup` asks; Settings has a switch; `ui.notify` in `config.yaml`). One fixed sentence per kind of item plus the project's name, never a command, path, reason or secret; at most one a minute; nothing already in the list is announced; sent only by a running dashboard. macOS through `osascript` with the text passed as arguments; Linux through `notify-send`, untested. `GET` and `POST /api/config` carry `notify`; `doctor` names it and `uninstall` turns it off.
+
 ### Changed
 
 - Three dependency updates (doublestar 4.10.7, setup-go 7.1.0, cosign-installer 4.1.3).
