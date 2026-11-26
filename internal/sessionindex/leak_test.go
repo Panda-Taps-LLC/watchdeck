@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -235,7 +236,7 @@ func TestMetaVersionFourRebuilds(t *testing.T) {
 		t.Fatalf("findings after the rebuild: %+v", en.Findings)
 	}
 	b, err := os.ReadFile(filepath.Join(e.dir, "meta.json"))
-	if err != nil || !strings.Contains(string(b), `"version":4`) {
+	if err != nil || !strings.Contains(string(b), `"version":`+strconv.Itoa(metaVersion)) {
 		t.Fatalf("meta.json version: %v %.80s", err, b)
 	}
 }

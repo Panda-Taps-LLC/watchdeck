@@ -1,0 +1,176 @@
+package sessionindex
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// usageRow is one assistant row of message id carrying a usage block. c5 and
+// c1 are the 5-minute and 1-hour cache writes; split false leaves the
+// cache_creation object out, as older rows do.
+func usageRow(i int, model, id string, in, out, read, c5, c1 int64, split bool) string {
+	u := map[string]any{"input_tokens": in, "output_tokens": out, "cache_read_input_tokens": read, "cache_creation_input_tokens": c5 + c1}
+	if split {
+		u["cache_creation"] = map[string]any{"ephemeral_5m_input_tokens": c5, "ephemeral_1h_input_tokens": c1}
+	}
+	return jsonLine(map[string]any{
+		"type": "assistant", "timestamp": ts(i),
+		"message": map[string]any{"id": id, "role": "assistant", "model": model, "usage": u, "content": []any{
+			map[string]any{"type": "text", "text": "reply " + id},
+		}},
+	})
+}
+
+func usageOf(t *testing.T, en Entry, model string) ModelUsage {
+	t.Helper()
+	for _, u := range en.Usage {
+		if u.Model == model {
+			return u
+		}
+	}
+	t.Fatalf("no usage for %s in %+v", model, en.Usage)
+	return ModelUsage{}
+}
+
+// A message written as several rows is counted once, by the largest value
+// each field reached; a second message and a second model are added.
+func TestUsageCountsEachMessageOnce(t *testing.T) {
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1),
+		userPrompt(0, "/p", "hello")+
+			usageRow(1, modelTest, "msg_1", 2, 10, 100, 0, 50, true)+
+			usageRow(2, modelTest, "msg_1", 2, 40, 100, 0, 50, true)+ // a later row of the same message, more output
+			usageRow(3, modelTest, "msg_1", 2, 40, 100, 0, 50, true)+
+			usageRow(4, modelTest, "msg_2", 3, 5, 150, 7, 0, false)+ // no split: all of it is a 5-minute write
+			usageRow(5, "claude-test-2", "msg_3", 1, 1, 0, 0, 0, true)+
+			usageRow(6, "<synthetic>", "msg_s", 9, 9, 9, 9, 9, true))
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sid(1))
+	if len(en.Usage) != 2 {
+		t.Fatalf("usage: %+v", en.Usage)
+	}
+	want := ModelUsage{Model: modelTest, Input: 5, Output: 45, CacheRead: 250, CacheWrite5m: 7, CacheWrite1h: 50, Messages: 2}
+	if got := usageOf(t, en, modelTest); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if got := usageOf(t, en, "claude-test-2"); got != (ModelUsage{Model: "claude-test-2", Input: 1, Output: 1, Messages: 1}) {
+		t.Errorf("second model: %+v", got)
+	}
+	if en.UsagePartial {
+		t.Error("a fully read session is not partial")
+	}
+}
+
+// An append that continues the last message of the earlier pass does not
+// count it a second time, and one that starts a new message adds it.
+func TestUsageAcrossAppend(t *testing.T) {
+	e := newEnv(t)
+	p := writeSession(t, e.projects, "-p", sid(1),
+		userPrompt(0, "/p", "hello")+usageRow(1, modelTest, "msg_1", 2, 10, 100, 0, 50, true))
+	e.update(t)
+	appendFile(t, p, usageRow(2, modelTest, "msg_1", 2, 30, 100, 0, 50, true)+usageRow(3, modelTest, "msg_2", 1, 1, 1, 1, 1, true))
+	bumpMtime(t, p, time.Second)
+	ix, st := e.update(t)
+	if st.Appended != 1 {
+		t.Fatalf("stats: %+v", st)
+	}
+	en, _ := ix.Get(sid(1))
+	want := ModelUsage{Model: modelTest, Input: 3, Output: 31, CacheRead: 101, CacheWrite5m: 1, CacheWrite1h: 51, Messages: 2}
+	if got := usageOf(t, en, modelTest); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	// a fresh rebuild agrees with the incremental result
+	ix2 := e.open(t)
+	if _, err := ix2.Rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	en2, _ := ix2.Get(sid(1))
+	if got := usageOf(t, en2, modelTest); got != want {
+		t.Errorf("rebuild: got %+v, want %+v", got, want)
+	}
+}
+
+// A subagent's tokens come from its own file, once, also when the file grows.
+func TestUsageSubagentFiles(t *testing.T) {
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+usageRow(1, modelTest, "msg_1", 1, 1, 0, 0, 0, true))
+	sub := filepath.Join(e.projects, "-p", sid(1), "subagents")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sp := filepath.Join(sub, "agent-a1.jsonl")
+	if err := os.WriteFile(sp, []byte(usageRow(2, modelTest, "msg_a", 10, 20, 0, 0, 0, true)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.update(t)
+	appendFile(t, sp, usageRow(3, modelTest, "msg_a", 10, 25, 0, 0, 0, true)+usageRow(4, modelTest, "msg_b", 1, 1, 0, 0, 0, true))
+	bumpMtime(t, sp, time.Second)
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sid(1))
+	want := ModelUsage{Model: modelTest, Input: 12, Output: 27, Messages: 3}
+	if got := usageOf(t, en, modelTest); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// Fixture A is a real capture: five messages over the main file and one
+// subagent file, nine assistant rows. Counting every row would give 2879
+// output tokens; the numbers here were summed independently per message id.
+func TestUsageFixtureA(t *testing.T) {
+	e := newEnv(t)
+	src, err := filepath.Abs(filepath.Join("..", "transcript", "testdata", "e2e-canary", "projects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyTree(t, src, e.projects)
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sessionA)
+	u := usageOf(t, en, "claude-opus-5-5")
+	if u != (ModelUsage{Model: "claude-opus-5-5", Input: 10, Output: 1149, CacheRead: 105447, CacheWrite5m: 29239, CacheWrite1h: 30884, Messages: 5}) {
+		t.Errorf("fixture A usage: %+v", u)
+	}
+}
+
+// A session read as head plus tail does not cover every message.
+func TestUsagePartialOnTailRead(t *testing.T) {
+	e := newEnv(t)
+	body := userPrompt(0, "/p", "hello")
+	for i := 0; i < 40; i++ {
+		body += usageRow(i+1, modelTest, "msg_"+string(rune('a'+i%26))+string(rune('a'+i/26)), 1, 1, 0, 0, 0, true)
+	}
+	writeSession(t, e.projects, "-p", sid(1), body)
+	ix, _ := e.update(t, func(o *Options) { o.MaxRead = 2048; o.HeadCap = 512 })
+	en, _ := ix.Get(sid(1))
+	if !en.TailRead || !en.UsagePartial {
+		t.Fatalf("tail_read %v usage_partial %v", en.TailRead, en.UsagePartial)
+	}
+	if u := usageOf(t, en, modelTest); u.Messages == 0 || u.Messages >= 40 {
+		t.Errorf("messages %d, want some but not all", u.Messages)
+	}
+}
+
+// An index written before usage was counted (version 4) is rebuilt once.
+func TestMetaVersionFiveRebuilds(t *testing.T) {
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+usageRow(1, modelTest, "msg_1", 1, 2, 3, 4, 5, true))
+	if err := os.MkdirAll(e.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	v4 := `{"version":4,"sessions":{"` + sid(1) + `":{"id":"` + sid(1) + `","harness":"claude-code","project_dir":"-p","path":"x"}}}`
+	if err := os.WriteFile(filepath.Join(e.dir, "meta.json"), []byte(v4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ix := e.open(t)
+	if n := len(ix.Entries()); n != 0 {
+		t.Fatalf("a version-4 index loaded %d entries", n)
+	}
+	if st, err := ix.Update(); err != nil || st.Rebuilt != 1 {
+		t.Fatalf("update: %v %+v", err, st)
+	}
+	en, _ := ix.Get(sid(1))
+	if got := usageOf(t, en, modelTest); got != (ModelUsage{Model: modelTest, Input: 1, Output: 2, CacheRead: 3, CacheWrite5m: 4, CacheWrite1h: 5, Messages: 1}) {
+		t.Errorf("usage after the rebuild: %+v", got)
+	}
+}

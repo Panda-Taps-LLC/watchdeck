@@ -36,8 +36,23 @@ type row struct {
 }
 
 type rowMessage struct {
+	ID      string          `json:"id"`
 	Model   string          `json:"model"`
+	Usage   *rowUsage       `json:"usage"`
 	Content json.RawMessage `json:"content"` // a string or an array of blocks
+}
+
+// rowUsage is the usage block of an assistant row. Every row of one API
+// message repeats it.
+type rowUsage struct {
+	Input         int64 `json:"input_tokens"`
+	Output        int64 `json:"output_tokens"`
+	CacheRead     int64 `json:"cache_read_input_tokens"`
+	CacheCreation int64 `json:"cache_creation_input_tokens"`
+	Split         *struct {
+		M5 int64 `json:"ephemeral_5m_input_tokens"`
+		H1 int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 }
 
 type rowAttachment struct {
@@ -120,6 +135,9 @@ type builder struct {
 	headCap int64
 	tools   map[string]toolRef
 	agent   string
+	// last is the message being counted in the file being read (the entry's
+	// LastMsg or a subagent FileState's Last); nil counts nothing.
+	last *MsgUsage
 }
 
 type toolRef struct {
@@ -323,6 +341,7 @@ func (b *builder) assistantRow(r *row) {
 	}
 	if m := r.Message.Model; m != "" && m != "<synthetic>" {
 		b.e.Models = addUnique(b.e.Models, m)
+		b.usage(r.Message)
 	}
 	c := bytes.TrimSpace(r.Message.Content)
 	if len(c) == 0 {
@@ -393,6 +412,58 @@ func (b *builder) attachmentRow(a *rowAttachment) {
 	}
 	b.s.part(a.Stdout)
 	b.s.part(rawString(a.Content))
+}
+
+// usage counts an assistant row's tokens. The rows of one API message
+// (one per content block) repeat its usage, so a message is counted once: a
+// row of the message already being counted adds only what grew, field by
+// field. Rows of one message are contiguous in a file (DESIGN section 18).
+func (b *builder) usage(m *rowMessage) {
+	if b.last == nil || m.Usage == nil || m.ID == "" {
+		return
+	}
+	u := m.Usage
+	cur := MsgUsage{ID: m.ID, Model: m.Model, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite5m: u.CacheCreation}
+	if u.Split != nil {
+		cur.CacheWrite5m, cur.CacheWrite1h = u.Split.M5, u.Split.H1
+	}
+	prev := MsgUsage{ID: m.ID, Model: m.Model}
+	newMsg := b.last.ID != m.ID || b.last.Model != m.Model
+	if !newMsg {
+		prev = *b.last
+	}
+	grow := func(c, p int64) (delta, max int64) {
+		if c > p {
+			return c - p, c
+		}
+		return 0, p
+	}
+	var d MsgUsage
+	d.Input, cur.Input = grow(cur.Input, prev.Input)
+	d.Output, cur.Output = grow(cur.Output, prev.Output)
+	d.CacheRead, cur.CacheRead = grow(cur.CacheRead, prev.CacheRead)
+	d.CacheWrite5m, cur.CacheWrite5m = grow(cur.CacheWrite5m, prev.CacheWrite5m)
+	d.CacheWrite1h, cur.CacheWrite1h = grow(cur.CacheWrite1h, prev.CacheWrite1h)
+	*b.last = cur
+	t := b.modelUsage(m.Model)
+	t.Input += d.Input
+	t.Output += d.Output
+	t.CacheRead += d.CacheRead
+	t.CacheWrite5m += d.CacheWrite5m
+	t.CacheWrite1h += d.CacheWrite1h
+	if newMsg {
+		t.Messages++
+	}
+}
+
+func (b *builder) modelUsage(model string) *ModelUsage {
+	for i := range b.e.Usage {
+		if b.e.Usage[i].Model == model {
+			return &b.e.Usage[i]
+		}
+	}
+	b.e.Usage = append(b.e.Usage, ModelUsage{Model: model})
+	return &b.e.Usage[len(b.e.Usage)-1]
 }
 
 // leaks adds a finding for each pattern leak watch finds in text, at most
