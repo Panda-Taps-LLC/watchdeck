@@ -52,7 +52,7 @@ const (
 	metaFile    = "meta.json"
 	textDir     = "text"
 	lockFile    = ".lock"
-	metaVersion = 4 // 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
+	metaVersion = 5 // 5: token usage per model; 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
 	titleLen    = 240
 )
 
@@ -83,6 +83,34 @@ type FileState struct {
 	Size   int64     `json:"size"`
 	Mtime  time.Time `json:"mtime"`
 	Offset int64     `json:"offset"` // byte position after the last complete line read
+	// Last is the message the file's newest assistant rows belong to, so an
+	// append that continues it is not counted twice.
+	Last MsgUsage `json:"last_msg"`
+}
+
+// ModelUsage is the tokens one model used in a session, each API message
+// counted once (DESIGN section 18). CacheWrite5m and CacheWrite1h are cache
+// writes by lifetime; a row without the split counts as a 5-minute write.
+type ModelUsage struct {
+	Model        string `json:"model"`
+	Input        int64  `json:"input"`
+	Output       int64  `json:"output"`
+	CacheRead    int64  `json:"cache_read"`
+	CacheWrite5m int64  `json:"cache_write_5m"`
+	CacheWrite1h int64  `json:"cache_write_1h"`
+	Messages     int64  `json:"messages"`
+}
+
+// MsgUsage is what has been counted so far for one message id: the largest
+// value each field reached over its rows.
+type MsgUsage struct {
+	ID           string `json:"id,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Input        int64  `json:"input,omitempty"`
+	Output       int64  `json:"output,omitempty"`
+	CacheRead    int64  `json:"cache_read,omitempty"`
+	CacheWrite5m int64  `json:"cache_write_5m,omitempty"`
+	CacheWrite1h int64  `json:"cache_write_1h,omitempty"`
 }
 
 // Entry is one session in the index.
@@ -118,6 +146,13 @@ type Entry struct {
 	// set when more were found. A finding never holds the matched text.
 	Findings       []Finding `json:"findings,omitempty"`
 	FindingsCapped bool      `json:"findings_capped,omitempty"`
+	// Usage is the tokens per model, main file and subagent files together,
+	// in first-seen order. UsagePartial is set when the index did not read
+	// every row (a tail read or a skipped line): the totals are then a floor.
+	// LastMsg is the main file's FileState.Last.
+	Usage        []ModelUsage `json:"usage,omitempty"`
+	UsagePartial bool         `json:"usage_partial,omitempty"`
+	LastMsg      MsgUsage     `json:"last_msg"`
 }
 
 // MaxFindings is the most findings one entry keeps.
@@ -488,6 +523,7 @@ func (ix *Index) rebuild(ref *transcript.SessionFiles) error {
 	}
 	s := &sink{w: w, cap: ix.o.TextCap}
 	b := ix.newBuilder(e, s)
+	b.last = &e.LastMsg
 	off, err := b.readFile(ref.Main.Resolved, true, 0)
 	if err != nil {
 		tmp.Close()
@@ -496,11 +532,15 @@ func (ix *Index) rebuild(ref *transcript.SessionFiles) error {
 	e.Offset = off
 	for _, f := range ref.SubagentFiles {
 		b.agent = agentOf(f.Name)
+		var last MsgUsage
+		b.last = &last
+		before := append([]ModelUsage(nil), e.Usage...)
 		off, err := b.readFile(f.Resolved, false, 0)
 		if err != nil {
-			continue // a subagent file that vanished between listing and reading
+			e.Usage = before // nothing of a file that is not recorded is counted
+			continue         // a subagent file that vanished between listing and reading
 		}
-		e.SubagentFiles = append(e.SubagentFiles, FileState{Name: f.Name, Size: f.Size, Mtime: f.ModTime, Offset: off})
+		e.SubagentFiles = append(e.SubagentFiles, FileState{Name: f.Name, Size: f.Size, Mtime: f.ModTime, Offset: off, Last: last})
 	}
 	ix.finishEntry(e, s)
 	if err := w.Flush(); err != nil {
@@ -547,6 +587,7 @@ func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
 	ne.Models = append([]string(nil), e.Models...)
 	ne.Skills = append([]string(nil), e.Skills...)
 	ne.Findings = append([]Finding(nil), e.Findings...)
+	ne.Usage = append([]ModelUsage(nil), e.Usage...)
 	ne.SubagentFiles = nil
 	s := &sink{w: w, n: e.TextBytes, cap: ix.o.TextCap, capped: e.TextCapped}
 	b := ix.newBuilder(&ne, s)
@@ -555,6 +596,7 @@ func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
 		return err // the text file is truncated back to TextBytes by the next reconcile
 	}
 	if ref.Main.Size != e.Size || !ref.Main.ModTime.Equal(e.Mtime) {
+		b.last = &ne.LastMsg
 		off, err := b.readFile(ref.Main.Resolved, true, e.Offset)
 		if err != nil {
 			return fail(err)
@@ -573,11 +615,13 @@ func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
 			continue
 		}
 		b.agent = agentOf(sf.Name)
+		last := prev.Last // the zero value for a new file
+		b.last = &last
 		off, err := b.readFile(sf.Resolved, false, prev.Offset) // prev.Offset is 0 for a new file
 		if err != nil {
 			return fail(err)
 		}
-		ne.SubagentFiles = append(ne.SubagentFiles, FileState{Name: sf.Name, Size: sf.Size, Mtime: sf.ModTime, Offset: off})
+		ne.SubagentFiles = append(ne.SubagentFiles, FileState{Name: sf.Name, Size: sf.Size, Mtime: sf.ModTime, Offset: off, Last: last})
 	}
 	ix.finishEntry(&ne, s)
 	if err := w.Flush(); err != nil {
@@ -595,6 +639,7 @@ func (ix *Index) finishEntry(e *Entry, s *sink) {
 	e.TextCapped = s.capped
 	e.Subagents = len(e.SubagentFiles)
 	e.Truncated = e.TailRead || e.TextCapped
+	e.UsagePartial = e.TailRead || e.SkippedLines > 0
 	if e.Models == nil {
 		e.Models = []string{}
 	}
