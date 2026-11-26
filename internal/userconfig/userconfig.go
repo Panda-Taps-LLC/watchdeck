@@ -33,6 +33,16 @@ type Config struct {
 // UI holds the dashboard settings.
 type UI struct {
 	Autostart *bool `yaml:"autostart"`
+	// Notify: desktop notifications for new inbox items (DESIGN section 19).
+	Notify *bool `yaml:"notify"`
+}
+
+// NotifyUI reports the ui.notify answer and whether one was given.
+func (c Config) NotifyUI() (on, set bool) {
+	if c.UI.Notify == nil {
+		return false, false
+	}
+	return *c.UI.Notify, true
 }
 
 // AutostartUI reports the ui.autostart answer and whether one was given.
@@ -84,6 +94,19 @@ func SetAutostartUI(path string, on bool) error {
 			ui = map[string]any{}
 		}
 		ui["autostart"] = on
+		raw["ui"] = ui
+		return true
+	})
+}
+
+// SetNotifyUI writes ui.notify, as SetAutostartUI writes ui.autostart.
+func SetNotifyUI(path string, on bool) error {
+	return update(path, func(raw map[string]any) bool {
+		ui, _ := raw["ui"].(map[string]any)
+		if ui == nil {
+			ui = map[string]any{}
+		}
+		ui["notify"] = on
 		raw["ui"] = ui
 		return true
 	})

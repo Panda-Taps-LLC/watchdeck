@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/hook"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/notify"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 )
@@ -79,6 +80,13 @@ type Options struct {
 	// nil under --no-transcripts. Leak items are listed even with the
 	// activity log off.
 	Leaks func(since time.Time) []rulebook.Leak
+
+	// Notify, when set, is offered the open inbox items as they change
+	// (notify.go, DESIGN section 19); cmd/watchdeck builds it with the
+	// platform's notifier and ui.notify as its switch. NotifyEvery is the
+	// polling period (0: 5 s; tests).
+	Notify      *notify.Watcher
+	NotifyEvery time.Duration
 
 	Now      func() time.Time              // tests; default time.Now
 	Settings func() (user, project string) // tests; default ClaudeSettings() and the project root's .claude/settings.json ("" when no project)
@@ -367,6 +375,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
+	if s.opts.Notify != nil {
+		go s.notifyLoop(ctx)
+	}
 	err := srv.Serve(ln)
 	close(stop)
 	<-done
