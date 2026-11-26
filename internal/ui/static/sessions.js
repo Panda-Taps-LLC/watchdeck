@@ -341,13 +341,14 @@ function sessionsPage() {
     );
   }
 
-  // Columns: State, Session (project, then branch · model, path on hover), Title, Last active, Tools, Denials.
+  // Columns: State, Session (project, then branch · model, path on hover), Title, Last active, Tools, Cost, Denials.
   const COLUMNS = [
     ["state", ""],
     ["session", ""],
     ["title", "sx-titlecell"],
     ["last", ""],
     ["tools", "num sx-tools"],
+    ["cost", "num sx-cost"],
     ["denials", "num"],
   ];
 
@@ -372,9 +373,20 @@ function sessionsPage() {
       ),
       h("td", { class: "nowrap src", title: s.last_ts ? new Date(s.last_ts).toLocaleString() : "" }, s.last_ts ? fmt.ago(s.last_ts) : C.dash),
       h("td", { class: "nowrap num sx-tools" }, s.tool_calls ? String(s.tool_calls) : h("span", { class: "muted" }, C.zero)),
+      costCell(s.usage),
       h("td", { class: "nowrap num" }, s.denials ? denyCount(s.denials, s.last_denial, true) : h("span", { class: "muted" }, C.zero)),
     ];
     return h("tr", { class: "click", on: { click: (e) => onRowClick(e, s) } }, cells);
+  }
+
+  /** costCell(u): "≈ $0.44" (tokens and the price date on hover), the tokens when a model has no price, a dash without usage. */
+  function costCell(u) {
+    if (!u || !u.tokens) return h("td", { class: "nowrap num sx-cost" }, h("span", { class: "muted" }, C.dash));
+    const priced = typeof u.cost_usd === "number";
+    const exact = Number(u.tokens).toLocaleString("en-US");
+    const text = priced ? (u.partial ? C.usage.costFloor : C.usage.cost)(fmt.usd(u.cost_usd)) : (u.partial ? C.usage.tokensFloor : C.usage.tokens)(fmt.tokens(u.tokens));
+    const title = (priced ? C.usage.title(exact, u.prices_of) : C.usage.titleNoPrice(exact)) + (u.partial ? C.usage.floor : "");
+    return h("td", { class: "nowrap num sx-cost", title }, text);
   }
 
   function onRowClick(e, s) {

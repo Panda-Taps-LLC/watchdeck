@@ -84,6 +84,8 @@
 .page-sessions .sx-table tbody tr.click:focus-within a.plain { color: var(--link); }
 .page-sessions .sx-table td.num .sx-deny { font-size: 13px; }
 @media (max-width: 760px) { .page-sessions .sx-table .sx-tools { display: none; } }
+@media (max-width: 620px) { .page-sessions .sx-table .sx-cost { display: none; } }
+.page-sessions .sx-table td.sx-cost { font-variant-numeric: tabular-nums; }
 .page-sessions .sx-table th.num { text-align: right; }
 
 /* ---- live lane map (Plan 04 Task 11, livemap.js) ----

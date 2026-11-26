@@ -499,6 +499,21 @@ export const fmt = {
     if (s < 86400) return a.hours(Math.floor(s / 3600));
     return a.days(Math.floor(s / 86400));
   },
+  /** usd(n): "<$0.01", "$0.44", "$12.30", "$1,234" (COPY.common.usd); "" for a non-number. */
+  usd(n) {
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "";
+    const u = COPY.common.usd;
+    if (n > 0 && n < 0.01) return u.small;
+    return n >= 100 ? u.whole(n) : u.cents(n);
+  },
+  /** tokens(n): "950", "12k", "1.2M" (COPY.common.tokens). */
+  tokens(n) {
+    const v = Number(n) || 0;
+    const t = COPY.common.tokens;
+    if (v < 1000) return String(v);
+    if (v < 999_500) return t.k(v < 10_000 ? Math.round(v / 100) / 10 : Math.round(v / 1000));
+    return t.m(v < 10_000_000 ? Math.round(v / 100_000) / 10 : Math.round(v / 1_000_000));
+  },
   /** shortHash(h): first 8 characters. */
   shortHash(hash) {
     return (hash || "").slice(0, 8);
