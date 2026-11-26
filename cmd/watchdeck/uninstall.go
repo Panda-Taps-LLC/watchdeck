@@ -419,6 +419,21 @@ func planUninstall(hp paths.Paths, env map[string]string, o uninstallOptions) (*
 		})
 	}
 
+	if cfg, err := userconfig.Load(cfgPath); err == nil {
+		if on, _ := cfg.NotifyUI(); on {
+			p.add(uninstallStep{
+				label: "turn ui.notify off in " + displayHome(cfgPath, home),
+				what:  "ui.notify",
+				apply: func() (string, error) {
+					if err := userconfig.SetNotifyUI(cfgPath, false); err != nil {
+						return "", err
+					}
+					return "ui.notify off in " + displayHome(cfgPath, home), nil
+				},
+			})
+		}
+	}
+
 	// f. watchdeck's own dirs
 	dirs := []string{hp.ConfigDir, hp.StateDir, filepath.Dir(hp.IndexFile())}
 	if o.purge {

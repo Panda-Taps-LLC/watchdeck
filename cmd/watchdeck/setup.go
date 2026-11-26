@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/audit"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/notify"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/runner"
@@ -247,6 +248,7 @@ func runSetup(c *console, o setupOptions) int {
 	if !o.exclusionOnly {
 		next("Dashboard")
 		setupAutostart(c, hp)
+		setupNotify(c, hp, env)
 	}
 	if !o.exclusionOnly {
 		fmt.Fprintln(out)
@@ -336,6 +338,42 @@ func setupRules(c *console, hp paths.Paths, root string) (pending bool, err erro
 		return false, fmt.Errorf("adding the recommended rules to %s: %w", file, err)
 	}
 	return false, nil
+}
+
+// setupNotify asks whether the dashboard should show a desktop notification
+// when something new needs the person, and saves the answer as ui.notify.
+// As with autostart, only an answer typed on a terminal is saved, and it is
+// not asked where this system has no notifier.
+func setupNotify(c *console, hp paths.Paths, env map[string]string) {
+	out := c.out
+	if notify.System(func(k string) string { return env[k] }) == nil {
+		return
+	}
+	path := hp.ConfigFile()
+	cfg, err := userconfig.Load(path)
+	if err != nil {
+		return // setupAutostart has said so
+	}
+	cur, set := cfg.NotifyUI()
+	if c.assume || !c.tty {
+		state := "off (never asked)"
+		if set {
+			state = onOff(cur)
+		}
+		fmt.Fprintf(out, "   desktop notifications for new items: %s (rerun setup in a terminal to change it)\n", state)
+		return
+	}
+	yes, ok := c.ask("   Show a desktop notification when something new needs you (while the dashboard runs)?", cur)
+	if !ok {
+		return
+	}
+	if set && yes == cur {
+		fmt.Fprintf(out, "   notifications stay %s\n", onOff(cur))
+	} else if err := userconfig.SetNotifyUI(path, yes); err != nil {
+		fmt.Fprintf(out, "   could not save the answer: %v\n", err)
+	} else {
+		fmt.Fprintf(out, "   notifications %s (saved in %s)\n", onOff(yes), displayHome(path, hp.Home))
+	}
 }
 
 // setupAutostart asks whether the dashboard should start with each Claude

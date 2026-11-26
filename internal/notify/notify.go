@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 )
 
 // Notifier shows one notification. System returns the platform's.
@@ -155,7 +157,7 @@ func (w *Watcher) Offer(ctx context.Context, items []Item) {
 	}
 	title, body := w.pending[0].Title, w.pending[0].Body
 	if n := len(w.pending); n > 1 {
-		title, body = "watchdeck", strconv.Itoa(n)+" new items need you"
+		title, body = paths.BinaryName, strconv.Itoa(n)+" new items need you"
 	}
 	w.pending = nil
 	w.last = now()

@@ -19,11 +19,13 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mapapi"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/notify"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sessionsapi"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/ui"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/uistate"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/userconfig"
 )
 
 const uiUsage = `usage: watchdeck ui [--port N] [--no-open] [--idle MINUTES] [--no-transcripts]
@@ -308,6 +310,17 @@ func serveUI(o serveOptions, stdout, stderr io.Writer) int {
 	if !o.noTranscripts {
 		leaks = catalog.Leaks
 	}
+	// Desktop notifications for new inbox items: sent only while ui.notify
+	// is on (setup asks; Settings has the switch), read at each new item.
+	notifier := &notify.Watcher{
+		N:    notify.System(func(k string) string { return o.env[k] }),
+		Path: filepath.Join(hp.StateDir, "notified.json"),
+		Enabled: func() bool {
+			c, err := userconfig.Load(hp.ConfigFile())
+			on, _ := c.NotifyUI()
+			return err == nil && on
+		},
+	}
 	srv, err := ui.New(ui.Options{
 		Paths:         hp,
 		Cwd:           cwd,
@@ -323,6 +336,7 @@ func serveUI(o serveOptions, stdout, stderr io.Writer) int {
 		Routes:        routes,
 		Events:        catalog,
 		Leaks:         leaks,
+		Notify:        notifier,
 	})
 	if err != nil {
 		return fail(2, "%v", err)
