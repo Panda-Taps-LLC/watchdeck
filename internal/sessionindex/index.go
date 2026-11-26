@@ -92,7 +92,10 @@ type FileState struct {
 // counted once (DESIGN section 18). CacheWrite5m and CacheWrite1h are cache
 // writes by lifetime; a row without the split counts as a 5-minute write.
 type ModelUsage struct {
-	Model        string `json:"model"`
+	Model string `json:"model"`
+	// Variant is "" or one of the Variant constants: messages that may be
+	// priced differently are counted apart.
+	Variant      string `json:"variant,omitempty"`
 	Input        int64  `json:"input"`
 	Output       int64  `json:"output"`
 	CacheRead    int64  `json:"cache_read"`
@@ -101,11 +104,22 @@ type ModelUsage struct {
 	Messages     int64  `json:"messages"`
 }
 
+// Variants of a model's usage. A message sent in fast mode is VariantFast;
+// else one whose prompt (input, cache reads and cache writes together) is
+// over LongPromptTokens is VariantLong.
+const (
+	VariantLong = "long"
+	VariantFast = "fast"
+
+	LongPromptTokens = 100_000
+)
+
 // MsgUsage is what has been counted so far for one message id: the largest
 // value each field reached over its rows.
 type MsgUsage struct {
 	ID           string `json:"id,omitempty"`
 	Model        string `json:"model,omitempty"`
+	Variant      string `json:"variant,omitempty"`
 	Input        int64  `json:"input,omitempty"`
 	Output       int64  `json:"output,omitempty"`
 	CacheRead    int64  `json:"cache_read,omitempty"`

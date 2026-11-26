@@ -45,10 +45,11 @@ type rowMessage struct {
 // rowUsage is the usage block of an assistant row. Every row of one API
 // message repeats it.
 type rowUsage struct {
-	Input         int64 `json:"input_tokens"`
-	Output        int64 `json:"output_tokens"`
-	CacheRead     int64 `json:"cache_read_input_tokens"`
-	CacheCreation int64 `json:"cache_creation_input_tokens"`
+	Input         int64  `json:"input_tokens"`
+	Output        int64  `json:"output_tokens"`
+	CacheRead     int64  `json:"cache_read_input_tokens"`
+	CacheCreation int64  `json:"cache_creation_input_tokens"`
+	Speed         string `json:"speed"`
 	Split         *struct {
 		M5 int64 `json:"ephemeral_5m_input_tokens"`
 		H1 int64 `json:"ephemeral_1h_input_tokens"`
@@ -427,10 +428,17 @@ func (b *builder) usage(m *rowMessage) {
 	if u.Split != nil {
 		cur.CacheWrite5m, cur.CacheWrite1h = u.Split.M5, u.Split.H1
 	}
+	switch {
+	case u.Speed == "fast":
+		cur.Variant = VariantFast
+	case cur.Input+cur.CacheRead+cur.CacheWrite5m+cur.CacheWrite1h > LongPromptTokens:
+		cur.Variant = VariantLong
+	}
 	prev := MsgUsage{ID: m.ID, Model: m.Model}
 	newMsg := b.last.ID != m.ID || b.last.Model != m.Model
 	if !newMsg {
 		prev = *b.last
+		cur.Variant = prev.Variant // settled by the message's first row
 	}
 	grow := func(c, p int64) (delta, max int64) {
 		if c > p {
@@ -445,7 +453,7 @@ func (b *builder) usage(m *rowMessage) {
 	d.CacheWrite5m, cur.CacheWrite5m = grow(cur.CacheWrite5m, prev.CacheWrite5m)
 	d.CacheWrite1h, cur.CacheWrite1h = grow(cur.CacheWrite1h, prev.CacheWrite1h)
 	*b.last = cur
-	t := b.modelUsage(m.Model)
+	t := b.modelUsage(m.Model, cur.Variant)
 	t.Input += d.Input
 	t.Output += d.Output
 	t.CacheRead += d.CacheRead
@@ -456,13 +464,13 @@ func (b *builder) usage(m *rowMessage) {
 	}
 }
 
-func (b *builder) modelUsage(model string) *ModelUsage {
+func (b *builder) modelUsage(model, variant string) *ModelUsage {
 	for i := range b.e.Usage {
-		if b.e.Usage[i].Model == model {
+		if b.e.Usage[i].Model == model && b.e.Usage[i].Variant == variant {
 			return &b.e.Usage[i]
 		}
 	}
-	b.e.Usage = append(b.e.Usage, ModelUsage{Model: model})
+	b.e.Usage = append(b.e.Usage, ModelUsage{Model: model, Variant: variant})
 	return &b.e.Usage[len(b.e.Usage)-1]
 }
 
