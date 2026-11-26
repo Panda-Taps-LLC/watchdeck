@@ -2367,3 +2367,41 @@ The Sessions table has a Cost column ("≈ $0.44"; the exact token count and the
 ### Not verified yet
 
 A session over 32 MiB from a real install; a compacted or forked session; fast mode in a real transcript (the field name comes from the usage block Claude Code writes, the pricing from the page); Safari and a screen reader (unchanged); the price of `[1m]` usage (taken to be the model's own row, as the page prices the full context window at standard rates); the walk workflow on a runner.
+
+## 19. Notifications for new inbox items (2026-11-26)
+
+The dashboard can show a desktop notification when Needs you gains an item. It is off until the person turns it on: `setup` asks one question after the autostart one (on a terminal only, default no), and Settings has a switch. Both write `ui.notify` in `config.yaml`.
+
+### What is sent
+
+One fixed sentence for the item's kind and, when known, the last path element of its project: "Claude Code's auto check stopped a call in api.", "A watchdeck rule caught a call in api.", "The sandbox refused a script in api.", "A skill asked for more than it has in api.", "A secret-shaped string appeared in a session in api.". The title is the program's name. Nothing read from a transcript or the activity log is in it: no tool, command word, target, reason, rule or leak label, and never the dashboard token. The project name passes through `notify.Clean` (control and format characters become spaces; 40 bytes at most), the whole body is cut at 160 bytes, and several new items go out as one line ("3 new items need you"). Tests: `TestNotifyOnceSaysKindAndProjectOnly`, `TestNotifyLeakCarriesNoSecret`, `TestNotifyBodyProjectNames`, `TestClean`.
+
+### When
+
+`internal/notify.Watcher` keeps the ids it has seen in `<stateDir>/notified.json` (mode 0600, 4,000 ids at most, the oldest dropped). Its first look at an inbox only records what is there, as does a look with a state file it cannot read, so installing, restarting or turning the switch on never announces a backlog. Items that arrive while `ui.notify` is off are recorded and never announced. At most one notification goes out per minute; what arrives inside the minute waits and is sent as one. A failed send is not retried. Tests: `TestFirstOfferSeedsSilently`, `TestNewItemNotifiesOnceAndCoalesces`, `TestDisabledSendsNothingAndForgets`, `TestCorruptStateSeeds`, `TestSeenIsCapped`, `TestNilNotifierIsQuiet`.
+
+Only the dashboard process notifies, never the hook. `ui.Server` runs one loop (`notifyLoop`, every 5 s) that lists the inbox in user scope, as `GET /api/needs` without a project does, when the activity log's size or time or the number of leak findings changed, or while a notification is waiting (`TestNotifyLoopFollowsTheActivityLog`). With no dashboard running nothing is sent, and what happened meanwhile is not announced when one starts.
+
+### How
+
+On macOS the notifier runs `/usr/bin/osascript` with a fixed three-line script; the title and body are its arguments (`on run argv`), so no text is ever read as script source, and the call has a 5 s timeout. On Linux it runs `notify-send` from `/usr/bin` or `/bin` when the dashboard's environment names a session bus; otherwise there is no notifier, `setup` does not ask, and the Settings switch is disabled with a sentence saying why. Other systems have none.
+
+`GET /api/config` adds `notify` (null until answered) and `notify_supported`; `POST /api/config` takes `autostart`, `notify` or both, refuses turning notifications on where there is no notifier, and answers with both values as now saved (`TestConfigNotify`). `doctor`'s dashboard line names notifications when they are on, and `uninstall` turns `ui.notify` off (`TestSetupAsksNotify`, `TestDoctorAndUninstallKnowNotify`, `TestUninstallPlansNotifyOff`). No command was added, so the list of commands the hook asks about is unchanged.
+
+### Verified (2026-11-26 UTC, this Mac, darwin arm64)
+
+The suite, `go vet`, `staticcheck` for both GOOS, the 17-row walk, `--keys` PASS (47 steps) with the new switch on the page, and the Settings page read from a full-page screenshot. `TestSystemNotifyManual` (run by hand with `WATCHDECK_NOTIFY_MANUAL=1`) sent one notification from a terminal session whose body held quotes, a backslash and a line of script source: `osascript` exited 0.
+
+### Known limits
+
+1. **A click does nothing useful.** The notification belongs to the system's script runner, so it shows under that name and a click does not open the dashboard.
+2. **Only while the dashboard runs.** Turn on autostart or the login service to have it running.
+3. **Linux is designed, not tested:** no Linux desktop has run it, and a dashboard started by the session hook or by systemd may lack the session bus variables, in which case there is no notifier.
+4. **One sentence per kind.** The notification does not say which call, on purpose; Home does.
+5. **Project names are whatever the directory is called,** shown after cleaning; a directory can be named to read like a message.
+6. **Leak items are counted, not compared:** the loop looks again when the number of findings changes, so a finding that replaces another at the same count waits for the next activity record.
+7. **User scope only:** an item that only a project's own rule file surfaces is not announced.
+
+### Not verified yet
+
+Whether the notification was seen on screen, under which name, and how Focus treats it (the person has to say); a notification from a dashboard started by the session hook or by launchd rather than a terminal; Safari and a screen reader; Linux. `--axe` passed with the new switch on the page (32 runs).

@@ -58,6 +58,7 @@ These are known and documented limits, not vulnerabilities.
 - **"Declared versus did" and denial hints are a floor.** A denial the script swallowed, or a command the hook never saw, does not appear; hints are matched from output text.
 - **A person's "No" is not recorded**, because Claude Code's `PermissionDenied` hook fires in auto mode only. A Read, Write or Edit call that Claude Code's own deny rule refused shows in the session map, from the transcript, and not in Home's Recent decisions. A Bash call that the hook's mirror of your rules denied shows in both.
 - **Rules you add have edges.** The Read rules for SSH and AWS keys cover only your home once Read is unhooked; a recommended rule you removed by hand stays removed; the plugin's hooks file registers every file tool whatever the rules need.
+- **What a notification shows.** With notifications turned on, a desktop notification names the kind of event and the project directory's name, and your system may show it on a locked screen. It never holds a command, a path, a reason or a secret. They are off until you turn them on.
 
 The full lists, each line with its test: the README's "What it does not stop", [`docs/GUIDE.md`](docs/GUIDE.md#what-this-does-not-do) "What this does not do", and the "Known limits" of sections 9 to 12 in [`docs/DESIGN.md`](docs/DESIGN.md).
 
