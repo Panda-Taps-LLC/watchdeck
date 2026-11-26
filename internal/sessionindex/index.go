@@ -85,7 +85,7 @@ type FileState struct {
 	Offset int64     `json:"offset"` // byte position after the last complete line read
 	// Last is the message the file's newest assistant rows belong to, so an
 	// append that continues it is not counted twice.
-	Last MsgUsage `json:"last_msg"`
+	Last MsgUsage `json:"last_msg,omitzero"`
 }
 
 // ModelUsage is the tokens one model used in a session, each API message
@@ -166,7 +166,9 @@ type Entry struct {
 	// LastMsg is the main file's FileState.Last.
 	Usage        []ModelUsage `json:"usage,omitempty"`
 	UsagePartial bool         `json:"usage_partial,omitempty"`
-	LastMsg      MsgUsage     `json:"last_msg"`
+	// UsageSkipped counts usage blocks that could not be counted.
+	UsageSkipped int      `json:"usage_skipped,omitempty"`
+	LastMsg      MsgUsage `json:"last_msg,omitzero"`
 }
 
 // MaxFindings is the most findings one entry keeps.
@@ -653,7 +655,7 @@ func (ix *Index) finishEntry(e *Entry, s *sink) {
 	e.TextCapped = s.capped
 	e.Subagents = len(e.SubagentFiles)
 	e.Truncated = e.TailRead || e.TextCapped
-	e.UsagePartial = e.TailRead || e.SkippedLines > 0
+	e.UsagePartial = e.TailRead || e.SkippedLines > 0 || e.UsageSkipped > 0
 	if e.Models == nil {
 		e.Models = []string{}
 	}

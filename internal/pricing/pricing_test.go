@@ -69,7 +69,7 @@ func TestLookupModelIDForms(t *testing.T) {
 		t.Errorf("claude-opus-4-20250514 input %v, want 15 (not a 4.x successor's price)", a.Input)
 	}
 	// never a guess: an id the table does not name has no price
-	for _, id := range []string{"", "<synthetic>", "unknown", "claude-opus-4-9", "claude-opus-6", "claude-haiku-5", "claude-3-opus-20240229", "claude-mythos-preview", "claude-opus-5-5-fast", "gpt-x", "claude-opus-4-2025051", "claude-opus-4-202505140"} {
+	for _, id := range []string{"", "<synthetic>", "unknown", "claude-opus-4-9", "claude-opus-6", "claude-haiku-5", "claude-3-opus-20240229", "claude-mythos-preview", "claude-opus-5-5-fast", "gpt-x", "claude-opus-4-2025051", "claude-opus-4-202505140", "claude-opus-5[x]y", "claude-opus-5[", "claude-opus-5[x]", "claude-opus-5[1m]x", "claude-opus-4-00000000", "claude-opus-4@19990101", "claude-opus-4-5-20251101-20251101"} {
 		if r, ok := Lookup(id, ""); ok {
 			t.Errorf("%q: priced as %+v", id, r)
 		}

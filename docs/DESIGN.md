@@ -2329,7 +2329,7 @@ The Sessions page shows what each session used and an estimate of what those tok
 
 A message sent in fast mode (`usage.speed`) and a message whose prompt (input, cache reads and cache writes together) is over 100,000 tokens are counted apart (`VariantFast`, `VariantLong`), because the price list prices them differently on some models.
 
-The index reads a file over 32 MiB as its head and its last 32 MiB, and skips a line over 2 MiB. Either leaves `Entry.UsagePartial` set; every surface then shows the numbers as a floor. There is no second pass over the skipped middle.
+The index reads a file over 32 MiB as its head and its last 32 MiB, and skips a line over 2 MiB or one that is not JSON. A usage block that cannot be counted is skipped too and counted in `Entry.UsageSkipped`: a field of an unexpected type, a number below 0 or above 2^40, a message without a string id, or a 65th model-and-variant row. Any of these leaves `Entry.UsagePartial` set, and every surface then shows the numbers as a floor. The id and the usage block are decoded apart from the rest of the row, so an odd one never costs the row its text, its model or its leak scan (`TestUsageOddShapesKeepTheRow`, `TestUsageModelRowsCapped`). The bound keeps every sum far from overflow. There is no second pass over a skipped middle.
 
 Tests: `TestUsageCountsEachMessageOnce`, `TestUsageAcrossAppend` (incremental equals a rebuild), `TestUsageSubagentFiles`, `TestUsageVariants`, `TestUsagePartialOnTailRead`, `TestMetaVersionFiveRebuilds`, and `TestUsageFixtureA` on the real capture (five messages in nine rows: 1,149 output tokens counted once, 2,879 if every row were added).
 
@@ -2337,13 +2337,20 @@ Tests: `TestUsageCountsEachMessageOnce`, `TestUsageAcrossAppend` (incremental eq
 
 ### Prices
 
-`internal/pricing` is a copy of the model and fast mode tables of Anthropic's pricing page (https://platform.claude.com/docs/en/about-claude/pricing) as read on 2026-11-26 (`pricing.TableDate`). `Lookup(model, variant)` answers for the exact model ids the table names, with a date suffix or a bracketed suffix stripped; any other id has no price, never a guessed one. The package is linked into the hook binary and is a switch, so it does no init work. `TestTableMatchesThePricingPage` pins every cell of both tables, `TestLookupModelIDForms` the id forms and the ids that must stay unpriced, and `TestCostMatchesClaudeCodeOwnFigure` reproduces the 0.01375228 USD above from the token counts.
+`internal/pricing` is a copy of the model and fast mode tables of Anthropic's pricing page (https://platform.claude.com/docs/en/about-claude/pricing) as read on 2026-11-26 (`pricing.TableDate`). `Lookup(model, variant)` answers for the exact model ids the table names, with one trailing `[1m]` and one trailing date of this century (`-20YYMMDD` or `@20YYMMDD`) stripped; any other id has no price, never a guessed one. The package is linked into the hook binary and is a switch, so it does no init work. `TestTableMatchesThePricingPage` pins every cell of both tables, `TestLookupModelIDForms` the id forms and the ids that must stay unpriced, and `TestCostMatchesClaudeCodeOwnFigure` reproduces the 0.01375228 USD above from the token counts.
 
 ### Routes and pages
 
 `GET /api/sessions` rows carry `usage` (`tokens`, the four kinds, `cost_usd`, `partial`, `prices_of`), absent when the index holds none; `GET /api/sessions/{id}` adds `usage_by_model`. `cost_usd` is null when any model of the session has no price: a sum over some of its models is never shown as the session's cost, while each priced model keeps its own (`TestUsageOfFoldsVariantsAndPrices`, `TestUsageOfUnpricedModel`, `TestRowAndDetailUsage`). The cost is computed when the row is built, so a newer price table needs no index rebuild. `watchdeck sessions --json` prints the index entry, so it has the token rows but no cost.
 
 The Sessions table has a Cost column ("≈ $0.44"; the exact token count and the price date on hover; the tokens alone when a model has no price; "≥" when the numbers are a floor; hidden below 620 px). The session page has a tag beside its totals ("167k tokens · ≈ $0.44") with each model on hover. The fixture generator derives each message's usage from its id, so fixture homes show costs without changing what the seed produces elsewhere. The route walk passed (17 rows) and both pages were read from screenshots on 2026-11-26.
+
+### Verified at the close (2026-11-26 UTC, this Mac, darwin arm64)
+
+- `go vet ./...` and the whole suite; the walk's 17 rows, `--keys` PASS (47 steps) and `--axe` PASS (32 route and scheme runs).
+- Fast path, four runs of `scripts/measure-hook.sh` against the commit before this work (200 spawns, a reviewer and the walks running on the machine for the first three): no-opinion median deltas −0.34, −0.26, +0.08 and +0.01 ms (5.53 ms in the last run), p95 deltas −0.80, −0.54, +0.17 and +0.08 ms; the stripped binary grew 17,216 bytes to 11,754,386; no package of this module has init work.
+- `docs/images` retaken by `scripts/screenshots.sh` at `--now 2026-11-26T23:24:46Z` and the five changed images read (`docs/images/README.md`). The session map image shows the usage tag; the Sessions image is the top of the page, so the Cost column is below its fold.
+- A separate reviewer with a fresh context read the diff and returned PASS WITH FIXES. Taken: the lenient decoding and the bounds above (a badly typed usage block had dropped the whole row, and huge counts overflowed), the stricter id forms in `pricing.canonical` (`claude-opus-5[x]y` and `claude-opus-4-00000000` had been priced), a floor for a block without a message id, `last_msg` left out of the JSON when empty, the cap on model rows, and the wording of what "≥" means. Left as limit 8: the variant of a message is settled by its first row.
 
 ### Known limits
 
@@ -2354,7 +2361,9 @@ The Sessions table has a Cost column ("≈ $0.44"; the exact token count and the
 5. **Rows of one message are assumed contiguous in a file,** as in every capture so far (16 messages in four captures). A message whose rows were interleaved with another's would be counted twice.
 6. **The session page's tag is read when the page opens** and does not follow a live session; the Sessions table does.
 7. **The long-prompt threshold is the price list's 100,000 tokens,** applied to every model, and priced differently only where the list does.
+8. **A message's variant is settled by its first row.** If a later row of the same message carried a larger prompt, it would stay in the variant the first row chose. No capture shows rows of one message differing.
+9. **A floor has several causes** (a tail read, a skipped line, a skipped usage block) and the pages do not say which.
 
 ### Not verified yet
 
-A session over 32 MiB from a real install; a compacted or forked session; fast mode in a real transcript (the field name comes from the usage block Claude Code writes, the pricing from the page); Safari and a screen reader (unchanged); the hook fast path (two packages changed that the hook links but does not call; to be measured at the close of this round).
+A session over 32 MiB from a real install; a compacted or forked session; fast mode in a real transcript (the field name comes from the usage block Claude Code writes, the pricing from the page); Safari and a screen reader (unchanged); the price of `[1m]` usage (taken to be the model's own row, as the page prices the full context window at standard rates); the walk workflow on a runner.

@@ -2,14 +2,14 @@
 
 Every image here was taken from a throwaway fixture home, never from a real `~/.claude`, real skills or a real session's settings.
 
-## Screenshots (2026-10-29 UTC)
+## Screenshots (2026-11-26 UTC)
 
-`scripts/screenshots.sh` took all seven in one run on 2026-10-29 UTC (the last of the day's runs, after the review fix wave), after Home's rows became one sentence and one button each with a decision sheet behind the button, and the embedded fonts left the binary (DESIGN §16); every image changed, the Rules and Sessions ones only in their monospace face. The previous set, from 2026-10-27 UTC, followed the Mac-native restyle of 2026-10-26 (DESIGN §15); the one before, from 2026-10-25 UTC for Plan 08, showed the earlier top-bar look. The script runs `scripts/walk.sh` once, which builds the binary into a temp dir under `/var/tmp`, builds a fixture home there and starts the dashboard against it.
+`scripts/screenshots.sh` took all seven in one run on 2026-11-26 UTC (after tokens and cost per session were added; `needs-resolve.png` and `home-leak.png` came out byte-identical to the 2026-10-29 images, the other five changed), after Home's rows became one sentence and one button each with a decision sheet behind the button, and the embedded fonts left the binary (DESIGN §16); every image changed, the Rules and Sessions ones only in their monospace face. The previous set, from 2026-10-27 UTC, followed the Mac-native restyle of 2026-10-26 (DESIGN §15); the one before, from 2026-10-25 UTC for Plan 08, showed the earlier top-bar look. The script runs `scripts/walk.sh` once, which builds the binary into a temp dir under `/var/tmp`, builds a fixture home there and starts the dashboard against it.
 
 Fixture flags, passed to `scripts/fixture-home.sh`:
 
 ```
---many 400 --live 3 --installed --seed 7 --now 2026-10-29T00:25:08Z
+--many 400 --live 3 --installed --seed 7 --now 2026-11-26T23:24:46Z
 ```
 
 Dashboard state, from `--installed`: Protected, watchdeck's hooks installed in the fixture's own settings file, and the 12 recommended Claude Code rules installed. Session A, the real canary capture (project `/Users/you/proj`), is live, with three live copies of it in `/Users/you/work/infra`, `web` and `api`, each with its own timing, so the page reads "4 live". Home reads "36 things need you". Session C, the real deny capture, is ended. The 400 synthetic ended sessions name only `/Users/you/work/...` projects. The live markers are stamped when the fixture is built, so the lanes were live during the shots.
@@ -29,11 +29,11 @@ Capture settings:
 
 | Image | Size | Route and state |
 |---|---|---|
-| `sessions-live.png` | 121 KB | `#/sessions`: the live strip with four lanes (infra, web, api, proj), a row per live session with its denial count and Open map, and the list behind them reading "100 of 407 sessions" |
+| `sessions-live.png` | 122 KB | `#/sessions`: the live strip with four lanes (infra, web, api, proj), a row per live session with its denial count and Open map, and the list behind them reading "100 of 407 sessions" |
 | `needs-resolve.png` | 136 KB | `#/` with `confirm-open`: Home says "watchdeck is watching 4 live sessions. 36 things need you."; every Needs row is one sentence, one muted line and one button ("Keep stopping it…", "Ask me next time…", "Let it through…"); the first row's decision sheet (a `pipe-to-shell/curl-pipe-shell` ask) is open at the top edge: the shield, "A watchdeck rule caught Bash · curl.", "In proj, 1 min ago. Keep stopping it, or let it through?", the For popup on Always, the Rule popup on the pack rule's sentence, the file line `~/.config/watchdeck/overrides.yaml` with its backup sentence, Just acknowledge, Don't show this again, Cancel and the filled Keep stopping it |
-| `session-map.png` | 111 KB | `#/sessions/<C>/timeline` with `fit` (the map's Fit to view button pressed), every Decided by chip on: session C's four calls, two marked Deny rule and two Auto check; the header reads "denied 3" |
-| `rules.png` | 115 KB | `#/rules`: the Try a call box, the counts caption ("Counts since 29 d ago, 122 records", with the note on Claude Code Bash rules), the Temporary notice with the pause of `persistence/crontab` and End now, then the top of the OS sandbox group |
-| `rules-try.png` | 113 KB | `#/rules` with `try-open`: `curl https://example.com` tried, answered "no watchdeck rule applies; Claude Code decides as usual" and "The rules of ~/proj count too.", above the caption and the Temporary notice |
+| `session-map.png` | 113 KB | `#/sessions/<C>/timeline` with `fit` (the map's Fit to view button pressed), every Decided by chip on: session C's four calls, two marked Deny rule and two Auto check; the header reads "denied 3" and the usage tag "220k tokens · ≈ $0.76" (an estimate from the fixture's token counts) |
+| `rules.png` | 116 KB | `#/rules`: the Try a call box, the counts caption ("Counts since 44 d ago, 122 records", with the note on Claude Code Bash rules), the Temporary notice with the pause of `persistence/crontab` and End now, then the top of the OS sandbox group |
+| `rules-try.png` | 114 KB | `#/rules` with `try-open`: `curl https://example.com` tried, answered "no watchdeck rule applies; Claude Code decides as usual" and "The rules of ~/proj count too.", above the caption and the Temporary notice |
 | `home-leak.png` | 127 KB | `#/` with `leak-row` (the first "Secret seen" row scrolled to the middle): session L's two leak rows, "Slack token appeared in the reply, in proj." with an Acknowledge… button and "Slack token appeared in the result of Read · /Users/you/proj/config/notify.env, in proj." with Block reading it…, below the psql asks and above a WebFetch domain deny from a synthetic session |
 | `home-dark.png` | 113 KB | `#/` in the dark scheme: the same Home and Needs list, with no sheet |
 
