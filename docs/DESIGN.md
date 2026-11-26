@@ -2318,3 +2318,43 @@ The repository went public on 2026-11-04 with CONTRIBUTING's step 6 run in order
 ### The release (2026-11-05)
 
 The owner pushed the annotated tag `v0.1.0` at the dated commit on 2026-11-05 UTC. The release workflow ran green (run 41980022658): cosign was installed and `checksums.txt` signed (the public-repository condition was true for the first time; the log line is `Verified OK`), build provenance was attested over the checksums, and the draft held ten assets (four archives, four SBOMs, `checksums.txt`, `checksums.txt.sigstore.json`). `scripts/verify-release.sh v0.1.0 --draft` ran for real on this Mac with cosign 3.1.4 and a signed-in `gh`: PASS, the bundle verifying `checksums.txt` under the identity `release.yml@refs/tags/v0.1.0`, the four attestations verifying with the signer workflow, eight sha256 lines, four archives unpacked, `watchdeck version` from the darwin_arm64 archive printing 0.1.0. The draft was published at 06:32 UTC and is the latest release. `verify-release.sh v0.1.0 --keep` repeated the check against the published release (PASS) and `scripts/tap-formula.sh` filled the formula from the kept `checksums.txt` (`ruby -c` OK); it was committed to the new public tap `Panda-Taps-LLC/homebrew-tap` as `Formula/watchdeck.rb`, and `brew install Panda-Taps-LLC/tap/watchdeck && watchdeck version` on this Mac printed `watchdeck 0.1.0`. The installer line from CONTRIBUTING step 10, run in a throwaway `HOME` with no GitHub token, exited 0 with `signature ok (cosign bundle)` (no `gh` session there, so the cosign route) and `sha256 ok`, and the installed binary printed `watchdeck 0.1.0`. `/plugin install watchdeck --marketplace Panda-Taps-LLC/watchdeck` was checked through the CLI equivalents under a temporary `CLAUDE_CONFIG_DIR`: the marketplace added and the plugin installed at 0.1.0, enabled. So the four items the previous list carried for a real release, the tap, the marketplace line and the flip calls are verified; what remains is above.
+
+## 18. Tokens and cost per session (2026-11-26)
+
+The Sessions page shows what each session used and an estimate of what those tokens cost at API list prices. Notifications, the second half of this round, are not built yet.
+
+### Counting
+
+`internal/sessionindex` keeps `Entry.Usage`, one row per model and variant: input, output, cache read, 5-minute and 1-hour cache write tokens and a message count (index version 5, so the first run rebuilds the index once). Claude Code writes one assistant row per content block of an API message, and every one of those rows repeats the message's whole `usage` block, so adding up rows counts a message several times. The index counts a message once: it remembers the message being counted in each file (`Entry.LastMsg`, `FileState.Last`) and a further row of that message adds only what grew, field by field. Because that record is stored, an append that continues a message is not counted again. Subagent tokens come from the subagent files; nothing on the parent's tool result row is added. A row whose model is `<synthetic>` is skipped. A row without the `cache_creation` split counts its cache writes as 5-minute writes.
+
+A message sent in fast mode (`usage.speed`) and a message whose prompt (input, cache reads and cache writes together) is over 100,000 tokens are counted apart (`VariantFast`, `VariantLong`), because the price list prices them differently on some models.
+
+The index reads a file over 32 MiB as its head and its last 32 MiB, and skips a line over 2 MiB. Either leaves `Entry.UsagePartial` set; every surface then shows the numbers as a floor. There is no second pass over the skipped middle.
+
+Tests: `TestUsageCountsEachMessageOnce`, `TestUsageAcrossAppend` (incremental equals a rebuild), `TestUsageSubagentFiles`, `TestUsageVariants`, `TestUsagePartialOnTailRead`, `TestMetaVersionFiveRebuilds`, and `TestUsageFixtureA` on the real capture (five messages in nine rows: 1,149 output tokens counted once, 2,879 if every row were added).
+
+**Evidence (2026-11-26 UTC, Claude Code 2.1.332, one throwaway headless session on claude-haiku-5-5 with two tool calls in one reply, one subagent and one resumed turn):** Claude Code's own cumulative figure for the session was input 18, output 1,632, cache read 268,328, cache write 61,678 (27,792 five-minute, 33,886 one-hour) and 0.01375228 USD. One count per message id over the main file and the subagent file gives the same six numbers; adding every row gives about 1.9 times as much. The resumed turn was appended to the same file under the same session id and repeated no message id. The copied transcript was summed and deleted; it is not a fixture.
+
+### Prices
+
+`internal/pricing` is a copy of the model and fast mode tables of Anthropic's pricing page (https://platform.claude.com/docs/en/about-claude/pricing) as read on 2026-11-26 (`pricing.TableDate`). `Lookup(model, variant)` answers for the exact model ids the table names, with a date suffix or a bracketed suffix stripped; any other id has no price, never a guessed one. The package is linked into the hook binary and is a switch, so it does no init work. `TestTableMatchesThePricingPage` pins every cell of both tables, `TestLookupModelIDForms` the id forms and the ids that must stay unpriced, and `TestCostMatchesClaudeCodeOwnFigure` reproduces the 0.01375228 USD above from the token counts.
+
+### Routes and pages
+
+`GET /api/sessions` rows carry `usage` (`tokens`, the four kinds, `cost_usd`, `partial`, `prices_of`), absent when the index holds none; `GET /api/sessions/{id}` adds `usage_by_model`. `cost_usd` is null when any model of the session has no price: a sum over some of its models is never shown as the session's cost, while each priced model keeps its own (`TestUsageOfFoldsVariantsAndPrices`, `TestUsageOfUnpricedModel`, `TestRowAndDetailUsage`). The cost is computed when the row is built, so a newer price table needs no index rebuild. `watchdeck sessions --json` prints the index entry, so it has the token rows but no cost.
+
+The Sessions table has a Cost column ("≈ $0.44"; the exact token count and the price date on hover; the tokens alone when a model has no price; "≥" when the numbers are a floor; hidden below 620 px). The session page has a tag beside its totals ("167k tokens · ≈ $0.44") with each model on hover. The fixture generator derives each message's usage from its id, so fixture homes show costs without changing what the seed produces elsewhere. The route walk passed (17 rows) and both pages were read from screenshots on 2026-11-26.
+
+### Known limits
+
+1. **An estimate, not a bill.** The figure is the list price of the tokens on the Claude API. A subscription is billed differently, and other platforms, the Batch API, a data residency multiplier, priority tiers and tool charges (web search and the like) are not in it.
+2. **The table ages.** A price change or a new model needs a new build; until then a new model shows tokens only and a changed price shows the old one. The date is on every figure.
+3. **Large sessions are floors.** See "Counting": the middle of a transcript over 32 MiB is not read.
+4. **No totals across sessions.** Per-project and per-day sums are left out: whether a forked or compacted session repeats message ids in a second file is not verified.
+5. **Rows of one message are assumed contiguous in a file,** as in every capture so far (16 messages in four captures). A message whose rows were interleaved with another's would be counted twice.
+6. **The session page's tag is read when the page opens** and does not follow a live session; the Sessions table does.
+7. **The long-prompt threshold is the price list's 100,000 tokens,** applied to every model, and priced differently only where the list does.
+
+### Not verified yet
+
+A session over 32 MiB from a real install; a compacted or forked session; fast mode in a real transcript (the field name comes from the usage block Claude Code writes, the pricing from the page); Safari and a screen reader (unchanged); the hook fast path (two packages changed that the hook links but does not call; to be measured at the close of this round).

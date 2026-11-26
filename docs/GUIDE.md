@@ -301,6 +301,18 @@ The Rules page says how often each rule fired, and lets you try one call against
 
 Both are read-only: they change no policy or settings file (`TestTryWritesNothing`). Details and tests: [`DESIGN.md`](DESIGN.md) section 14, "Rule stats and the try box".
 
+## Tokens and cost
+
+The Sessions page has a Cost column, and a session's page shows its tokens beside the totals. Both come from the usage Claude Code writes into its own transcripts; watchdeck reads it locally and sends nothing anywhere.
+
+- **Tokens** are input, output, cache reads and cache writes together, each API message counted once. Hover for the exact count and, on a session's page, each model's share.
+- **The dollar figure is an estimate** of what those tokens cost at Anthropic's API list prices on the date shown in the tooltip. It is not a bill: a subscription is billed differently, and other platforms, batch discounts and tool charges are not in it.
+- **No figure, only tokens,** means the session used a model the built-in price table does not list (a model newer than your watchdeck, for example).
+- **"≥"** means part of a very large session was not read, so the numbers are a floor.
+- `watchdeck sessions --json` prints the token counts per model. `watchdeck ui --no-transcripts` turns all of this off.
+
+Details and limits: [`DESIGN.md`](DESIGN.md), section 18.
+
 ## Commands
 
 `watchdeck help` documents six commands. Everything else is listed by `watchdeck help advanced` and runs as `watchdeck advanced <command>` or, as before, bare (`watchdeck paths` and `watchdeck advanced paths` are the same command, with the same exit codes).
