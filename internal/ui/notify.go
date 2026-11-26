@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/notify"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 )
 
@@ -78,7 +79,7 @@ func (s *Server) NotifyOnce(ctx context.Context) {
 	s.opts.Notify.Offer(ctx, out)
 }
 
-const notifyTitle = "watchdeck"
+const notifyTitle = paths.BinaryName
 
 // notifyBody is one fixed sentence for the item's kind and the project's
 // last path element. It never includes the call, its target, the reason or

@@ -196,12 +196,57 @@ function settingsPage() {
     busy = false;
     if (r.ok && r.data) {
       config.autostart = !!r.data.autostart;
+      if (config.notify !== null && config.notify !== undefined) config.notify = !!r.data.notify;
       if (r.data.nonce) config.nonce = r.data.nonce;
       toast(config.autostart ? C.autostartOn : C.autostartOff, "ok");
       renderDash();
     } else {
       await loadConfig();
     }
+  }
+
+  async function toggleNotify(on) {
+    if (busy || !config) return;
+    const r = await writeWithConfirm({
+      title: on ? C.notifyOnTitle : C.notifyOffTitle,
+      body: [on ? C.notifyOnBody : C.notifyOffBody],
+      file: config.path,
+      backup: false,
+      confirmLabel: on ? C.turnOn : C.turnOff,
+      danger: false,
+      path: "/api/config",
+      payload: { notify: on },
+      nonce: config.nonce,
+      refetchNonce: loadConfig,
+      onStart: () => {
+        busy = true;
+        renderDash();
+      },
+    });
+    if (r === cancelled()) return;
+    busy = false;
+    if (r.ok && r.data) {
+      config.notify = !!r.data.notify;
+      if (config.autostart !== null && config.autostart !== undefined) config.autostart = !!r.data.autostart;
+      if (r.data.nonce) config.nonce = r.data.nonce;
+      toast(config.notify ? C.notifyOn : C.notifyOff, "ok");
+      renderDash();
+    } else {
+      await loadConfig();
+    }
+  }
+
+  function notifyBlock() {
+    if (configError || !config) return null; // the autostart card says why
+    const on = config.notify === true;
+    const can = config.notify_supported === true;
+    const note = !can ? C.notifyUnsupported : config.notify === null || config.notify === undefined ? C.notifyUnset : "";
+    return h(
+      "div",
+      { class: "card" },
+      h("div", { class: "row" }, h("span", { class: "card-title grow" }, C.notifyLabel), switchButton(C.notifyLabel, on, toggleNotify, busy || (!can && !on))),
+      h("p", { class: "src" }, C.notifyHelp, note ? " " + note : ""),
+    );
   }
 
   function autostartBlock() {
@@ -271,7 +316,7 @@ function settingsPage() {
 
   function renderDash() {
     if (!dashBody) return;
-    replace(dashBody, h("div", { class: "cards" }, autostartBlock(), rememberBlock(), themeBlock()));
+    replace(dashBody, h("div", { class: "cards" }, autostartBlock(), notifyBlock(), rememberBlock(), themeBlock()));
   }
 
   return {

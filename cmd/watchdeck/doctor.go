@@ -532,6 +532,11 @@ func doctorDashboard(add func(name, status, format string, a ...any), hp paths.P
 	if uistate.AutostartOn(hp, env) {
 		auto = "autostart on"
 	}
+	if c, err := userconfig.Load(hp.ConfigFile()); err == nil {
+		if on, _ := c.NotifyUI(); on {
+			auto += ", notifications on"
+		}
+	}
 	inst, err := uistate.Running(context.Background(), hp)
 	switch {
 	case err == nil:
