@@ -108,6 +108,9 @@ type Row struct {
 	Denials     int      `json:"denials"`
 	Asks        int      `json:"asks"`
 	Leaks       int      `json:"leaks"` // leak watch findings in the session index
+	// Usage is the session's tokens and estimated cost; absent when the
+	// index holds none (no transcript read, or --no-transcripts).
+	Usage *Usage `json:"usage,omitempty"`
 	// RunningSkill is the skill of the newest decision that rewrote a
 	// command to `watchdeck run` and has no run record yet (within 10
 	// minutes), on a live session.
@@ -149,12 +152,14 @@ type Risk struct {
 // Detail is GET /api/sessions/{id}.
 type Detail struct {
 	Row
-	Runs        int      `json:"runs"`
-	Agents      []string `json:"agent_types"` // subagent types the activity log names
-	TailRead    bool     `json:"tail_read,omitempty"`
-	TextCapped  bool     `json:"text_capped,omitempty"`
-	Risk        Risk     `json:"risk"`
-	Transcripts bool     `json:"transcripts"` // false under --no-transcripts
+	Runs       int      `json:"runs"`
+	Agents     []string `json:"agent_types"` // subagent types the activity log names
+	TailRead   bool     `json:"tail_read,omitempty"`
+	TextCapped bool     `json:"text_capped,omitempty"`
+	Risk       Risk     `json:"risk"`
+	// UsageByModel is Usage per model; empty when Usage is absent.
+	UsageByModel []ModelCost `json:"usage_by_model"`
+	Transcripts  bool        `json:"transcripts"` // false under --no-transcripts
 }
 
 // Project is one row of GET /api/projects.
@@ -587,6 +592,7 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		a.row.Truncated = e.Truncated
 		a.detail.TailRead, a.detail.TextCapped = e.TailRead, e.TextCapped
 		a.row.Leaks = len(e.Findings)
+		a.row.Usage, a.detail.UsageByModel = usageOf(e.Usage, e.UsagePartial)
 		for _, f := range e.Findings {
 			f.Target = c.tildeAll(f.Target)
 			a.detail.Risk.Leaks = append(a.detail.Risk.Leaks, f)
@@ -693,6 +699,9 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		}
 		if d.Agents == nil {
 			d.Agents = []string{}
+		}
+		if d.UsageByModel == nil {
+			d.UsageByModel = []ModelCost{}
 		}
 		if d.Risk.RuleHits == nil {
 			d.Risk.RuleHits = []RuleHit{}
