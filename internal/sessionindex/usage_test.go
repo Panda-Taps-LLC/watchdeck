@@ -174,3 +174,38 @@ func TestMetaVersionFiveRebuilds(t *testing.T) {
 		t.Errorf("usage after the rebuild: %+v", got)
 	}
 }
+
+// A message whose prompt is over LongPromptTokens, and one sent in fast
+// mode, are kept apart from the model's other messages: both can be priced
+// differently.
+func TestUsageVariants(t *testing.T) {
+	fast := func(i int, id string) string {
+		return jsonLine(map[string]any{
+			"type": "assistant", "timestamp": ts(i),
+			"message": map[string]any{"id": id, "role": "assistant", "model": modelTest, "content": []any{map[string]any{"type": "text", "text": "x"}},
+				"usage": map[string]any{"input_tokens": 200000, "output_tokens": 4, "speed": "fast"}},
+		})
+	}
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1),
+		userPrompt(0, "/p", "hello")+
+			usageRow(1, modelTest, "msg_1", 10, 1, 99990, 0, 0, true)+ // exactly the threshold: not long
+			usageRow(2, modelTest, "msg_2", 10, 2, 99990, 1, 0, true)+ // one over
+			usageRow(3, modelTest, "msg_2", 10, 3, 99990, 1, 0, true)+
+			fast(4, "msg_3"))
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sid(1))
+	want := []ModelUsage{
+		{Model: modelTest, Input: 10, Output: 1, CacheRead: 99990, Messages: 1},
+		{Model: modelTest, Variant: VariantLong, Input: 10, Output: 3, CacheRead: 99990, CacheWrite5m: 1, Messages: 1},
+		{Model: modelTest, Variant: VariantFast, Input: 200000, Output: 4, Messages: 1},
+	}
+	if len(en.Usage) != len(want) {
+		t.Fatalf("usage: %+v", en.Usage)
+	}
+	for i := range want {
+		if en.Usage[i] != want[i] {
+			t.Errorf("row %d: got %+v, want %+v", i, en.Usage[i], want[i])
+		}
+	}
+}
