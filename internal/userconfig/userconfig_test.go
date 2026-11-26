@@ -158,3 +158,34 @@ func TestInstalledAtKeepsUnknownKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestSetNotifyUIKeepsOtherKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cfg", "config.yaml")
+	if err := SetAutostartUI(path, true); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Load(path)
+	if _, set := c.NotifyUI(); set {
+		t.Fatal("notify set before any answer")
+	}
+	if err := SetNotifyUI(path, true); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on, set := c.NotifyUI(); !on || !set {
+		t.Errorf("notify %v set %v", on, set)
+	}
+	if on, set := c.AutostartUI(); !on || !set {
+		t.Errorf("autostart lost: %v %v", on, set)
+	}
+	if err := SetNotifyUI(path, false); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = Load(path)
+	if on, set := c.NotifyUI(); on || !set {
+		t.Errorf("after off: %v %v", on, set)
+	}
+}

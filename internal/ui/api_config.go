@@ -13,21 +13,26 @@ import (
 type configJSON struct {
 	Path            string  `json:"path"`
 	Autostart       *bool   `json:"autostart"`
+	Notify          *bool   `json:"notify"`           // ui.notify; null when never answered
+	NotifySupported bool    `json:"notify_supported"` // this dashboard can show a desktop notification
 	InstalledAt     *string `json:"installed_at"`
 	Nonce           string  `json:"nonce"`
 	NonceTTLSeconds int     `json:"nonce_ttl_seconds"`
 }
 
-// configRequest is the POST body. Autostart is a pointer so a missing
-// field is a 400 rather than a silent false.
+// configRequest is the POST body: autostart, notify or both. Each is a
+// pointer so a body that names neither is a 400 rather than a silent false.
 type configRequest struct {
 	Nonce     string `json:"nonce"`
 	Autostart *bool  `json:"autostart"`
+	Notify    *bool  `json:"notify"`
 }
 
 // configResult is the POST answer, with a fresh nonce for the next write.
+// Autostart and Notify are the values now in the file.
 type configResult struct {
 	Autostart bool   `json:"autostart"`
+	Notify    bool   `json:"notify"`
 	Nonce     string `json:"nonce"`
 }
 
@@ -60,6 +65,10 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 	if on, set := c.AutostartUI(); set {
 		out.Autostart = &on
 	}
+	if on, set := c.NotifyUI(); set {
+		out.Notify = &on
+	}
+	out.NotifySupported = s.notifySupported()
 	if at, ok := c.InstalledAt(); ok {
 		v := at.UTC().Format(time.RFC3339)
 		out.InstalledAt = &v
@@ -71,7 +80,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleConfigPost sets ui.autostart. The body is validated before the
+// handleConfigPost sets ui.autostart, ui.notify or both. The body is validated before the
 // nonce is spent (400 leaves it usable); a stale one is 403. Every answer
 // after the spend carries a fresh nonce.
 func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
@@ -83,8 +92,12 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "nonce is required: GET /api/config first")
 		return
 	}
-	if body.Autostart == nil {
-		writeError(w, http.StatusBadRequest, "autostart is required (true or false)")
+	if body.Autostart == nil && body.Notify == nil {
+		writeError(w, http.StatusBadRequest, "autostart or notify is required (true or false)")
+		return
+	}
+	if body.Notify != nil && *body.Notify && !s.notifySupported() {
+		writeError(w, http.StatusBadRequest, "this dashboard cannot show desktop notifications on this system")
 		return
 	}
 	spent := s.spendNonce(body.Nonce, purposeConfig)
@@ -99,11 +112,22 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	path := s.opts.Paths.ConfigFile()
 	s.mu.Lock()
-	err = userconfig.SetAutostartUI(path, *body.Autostart)
+	if body.Autostart != nil {
+		err = userconfig.SetAutostartUI(path, *body.Autostart)
+	}
+	if err == nil && body.Notify != nil {
+		err = userconfig.SetNotifyUI(path, *body.Notify)
+	}
+	var c userconfig.Config
+	if err == nil {
+		c, err = userconfig.Load(path)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, configError{Error: "write " + path + ": " + err.Error(), Nonce: fresh})
 		return
 	}
-	writeJSON(w, http.StatusOK, configResult{Autostart: *body.Autostart, Nonce: fresh})
+	auto, _ := c.AutostartUI()
+	note, _ := c.NotifyUI()
+	writeJSON(w, http.StatusOK, configResult{Autostart: auto, Notify: note, Nonce: fresh})
 }

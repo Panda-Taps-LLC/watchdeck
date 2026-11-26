@@ -58,7 +58,7 @@ func TestConfigGetShape(t *testing.T) {
 	}
 	for k := range raw {
 		switch k {
-		case "path", "autostart", "installed_at", "nonce", "nonce_ttl_seconds":
+		case "path", "autostart", "notify", "notify_supported", "installed_at", "nonce", "nonce_ttl_seconds":
 		default:
 			t.Errorf("unexpected key %q", k)
 		}
