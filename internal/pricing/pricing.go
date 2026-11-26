@@ -59,7 +59,7 @@ const (
 // Lookup returns the rates for a model id and usage variant ("" for none),
 // and false when the table does not name the model or prices no such
 // variant for it: an unknown model is never priced by a guess. A dated id
-// (claude-opus-4-5-20251101, claude-opus-4-5@20251101) and a bracketed
+// (claude-opus-4-5-20251101, claude-opus-4-5@20251101) and the long-context
 // suffix (claude-opus-5-5[1m]) resolve to the model's row.
 func Lookup(model, variant string) (Rates, bool) {
 	e, ok := base(canonical(model))
@@ -84,15 +84,15 @@ func Lookup(model, variant string) (Rates, bool) {
 	return Rates{Input: in, Output: out, CacheWrite5m: in * write5m, CacheWrite1h: in * write1h, CacheRead: in * e.read}, true
 }
 
-// canonical strips a "[...]" suffix and a date ("-YYYYMMDD" or "@YYYYMMDD").
+// canonical strips one trailing "[1m]" (the long-context form of an id) and
+// one trailing date of this century ("-20YYMMDD" or "@20YYMMDD"). Anything
+// else is left as it is, so it matches no row.
 func canonical(id string) string {
-	for i := 0; i < len(id); i++ {
-		if id[i] == '[' {
-			id = id[:i]
-			break
-		}
+	const ctx = "[1m]"
+	if n := len(id); n > len(ctx) && id[n-len(ctx):] == ctx {
+		id = id[:n-len(ctx)]
 	}
-	if n := len(id); n > 9 && (id[n-9] == '-' || id[n-9] == '@') && digits(id[n-8:]) {
+	if n := len(id); n > 9 && (id[n-9] == '-' || id[n-9] == '@') && id[n-8] == '2' && id[n-7] == '0' && digits(id[n-8:]) {
 		id = id[:n-9]
 	}
 	return id

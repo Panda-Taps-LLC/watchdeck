@@ -209,3 +209,57 @@ func TestUsageVariants(t *testing.T) {
 		}
 	}
 }
+
+// rawAssistant is an assistant row whose message fields are given as raw JSON.
+func rawAssistant(i int, id, usage string) string {
+	return `{"type":"assistant","timestamp":"` + ts(i) + `","message":{"id":` + id + `,"role":"assistant","model":"` + modelTest + `","usage":` + usage + `,"content":[{"type":"text","text":"needleword"}]}}` + "\n"
+}
+
+// A usage block or message id of an unexpected shape never costs the row:
+// its text is still indexed and its model recorded. It counts no tokens and
+// marks the totals a floor. Out-of-range numbers are refused the same way,
+// so no sum can overflow or go negative.
+func TestUsageOddShapesKeepTheRow(t *testing.T) {
+	odd := []string{
+		`{"input_tokens":"7"}`, `{"input_tokens":1.5}`, `{"input_tokens":99999999999999999999}`,
+		`{"input_tokens":-3,"output_tokens":5}`, `{"input_tokens":6000000000000000000}`,
+		`{"input_tokens":1,"speed":{}}`, `{"input_tokens":1,"cache_creation":[]}`, `[]`, `"x"`,
+	}
+	for _, u := range odd {
+		e := newEnv(t)
+		writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+rawAssistant(1, `"msg_1"`, u)+usageRow(2, modelTest, "msg_2", 1, 2, 0, 0, 0, true))
+		ix, _ := e.update(t)
+		en, _ := ix.Get(sid(1))
+		if en.SkippedLines != 0 || !contains(en.Models, modelTest) || countOccur(readText(t, e, sid(1)), "needleword") != 1 {
+			t.Errorf("%s: the row was dropped: skipped %d models %v", u, en.SkippedLines, en.Models)
+		}
+		if got := usageOf(t, en, modelTest); got != (ModelUsage{Model: modelTest, Input: 1, Output: 2, Messages: 1}) || !en.UsagePartial || en.UsageSkipped != 1 {
+			t.Errorf("%s: usage %+v partial %v skipped %d", u, got, en.UsagePartial, en.UsageSkipped)
+		}
+	}
+	// a usage block without a usable message id cannot be counted once
+	for _, id := range []string{`5`, `""`, `null`} {
+		e := newEnv(t)
+		writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+rawAssistant(1, id, `{"input_tokens":4}`))
+		ix, _ := e.update(t)
+		en, _ := ix.Get(sid(1))
+		if len(en.Usage) != 0 || !en.UsagePartial || en.SkippedLines != 0 || !contains(en.Models, modelTest) {
+			t.Errorf("id %s: usage %+v partial %v skipped lines %d", id, en.Usage, en.UsagePartial, en.SkippedLines)
+		}
+	}
+}
+
+// A transcript cannot grow the entry without bound by naming many models.
+func TestUsageModelRowsCapped(t *testing.T) {
+	e := newEnv(t)
+	body := userPrompt(0, "/p", "hello")
+	for i := 0; i < maxUsageRows+10; i++ {
+		body += usageRow(i+1, "claude-test-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "msg_"+string(rune('a'+i%26))+string(rune('a'+i/26)), 1, 1, 0, 0, 0, true)
+	}
+	writeSession(t, e.projects, "-p", sid(1), body)
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sid(1))
+	if len(en.Usage) != maxUsageRows || !en.UsagePartial {
+		t.Errorf("rows %d partial %v", len(en.Usage), en.UsagePartial)
+	}
+}

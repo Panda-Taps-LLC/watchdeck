@@ -36,24 +36,97 @@ type row struct {
 }
 
 type rowMessage struct {
-	ID      string          `json:"id"`
+	ID      json.RawMessage `json:"id"` // decoded in usage: an odd shape must not cost the row
 	Model   string          `json:"model"`
-	Usage   *rowUsage       `json:"usage"`
+	Usage   json.RawMessage `json:"usage"`   // likewise
 	Content json.RawMessage `json:"content"` // a string or an array of blocks
 }
 
 // rowUsage is the usage block of an assistant row. Every row of one API
-// message repeats it.
+// message repeats it. Each field is kept raw and read by tokens, so one odd
+// value refuses the block and nothing else.
 type rowUsage struct {
-	Input         int64  `json:"input_tokens"`
-	Output        int64  `json:"output_tokens"`
-	CacheRead     int64  `json:"cache_read_input_tokens"`
-	CacheCreation int64  `json:"cache_creation_input_tokens"`
-	Speed         string `json:"speed"`
-	Split         *struct {
-		M5 int64 `json:"ephemeral_5m_input_tokens"`
-		H1 int64 `json:"ephemeral_1h_input_tokens"`
-	} `json:"cache_creation"`
+	Input         json.RawMessage `json:"input_tokens"`
+	Output        json.RawMessage `json:"output_tokens"`
+	CacheRead     json.RawMessage `json:"cache_read_input_tokens"`
+	CacheCreation json.RawMessage `json:"cache_creation_input_tokens"`
+	Speed         json.RawMessage `json:"speed"`
+	Split         json.RawMessage `json:"cache_creation"`
+}
+
+type rowSplit struct {
+	M5 json.RawMessage `json:"ephemeral_5m_input_tokens"`
+	H1 json.RawMessage `json:"ephemeral_1h_input_tokens"`
+}
+
+// maxTokens bounds one token count of one message (about 10^12): far above
+// any real message, and small enough that no sum of counts can overflow.
+const maxTokens = 1 << 40
+
+// maxUsageRows bounds the model and variant rows one entry keeps.
+const maxUsageRows = 64
+
+// tokens reads one token count: absent or null is 0; anything but a whole
+// number in [0, maxTokens] is refused.
+func tokens(raw json.RawMessage) (int64, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0, true
+	}
+	var n int64
+	if json.Unmarshal(raw, &n) != nil || n < 0 || n > maxTokens {
+		return 0, false
+	}
+	return n, true
+}
+
+// decodeUsage reads a message's id and usage block. ok is false when either
+// has a shape that cannot be counted.
+func decodeUsage(m *rowMessage) (cur MsgUsage, ok bool) {
+	var id string
+	if json.Unmarshal(m.ID, &id) != nil || id == "" {
+		return cur, false
+	}
+	var u rowUsage
+	if json.Unmarshal(m.Usage, &u) != nil {
+		return cur, false
+	}
+	cur = MsgUsage{ID: id, Model: m.Model}
+	var oks [4]bool
+	cur.Input, oks[0] = tokens(u.Input)
+	cur.Output, oks[1] = tokens(u.Output)
+	cur.CacheRead, oks[2] = tokens(u.CacheRead)
+	cur.CacheWrite5m, oks[3] = tokens(u.CacheCreation)
+	for _, o := range oks {
+		if !o {
+			return cur, false
+		}
+	}
+	if s := bytes.TrimSpace(u.Split); len(s) > 0 && string(s) != "null" {
+		var sp rowSplit
+		if json.Unmarshal(s, &sp) != nil {
+			return cur, false
+		}
+		m5, ok5 := tokens(sp.M5)
+		h1, ok1 := tokens(sp.H1)
+		if !ok5 || !ok1 {
+			return cur, false
+		}
+		cur.CacheWrite5m, cur.CacheWrite1h = m5, h1
+	}
+	if s := bytes.TrimSpace(u.Speed); len(s) > 0 && string(s) != "null" {
+		var speed string
+		if json.Unmarshal(s, &speed) != nil {
+			return cur, false
+		}
+		if speed == "fast" {
+			cur.Variant = VariantFast
+		}
+	}
+	if cur.Variant == "" && cur.Input+cur.CacheRead+cur.CacheWrite5m+cur.CacheWrite1h > LongPromptTokens {
+		cur.Variant = VariantLong
+	}
+	return cur, true
 }
 
 type rowAttachment struct {
@@ -419,26 +492,28 @@ func (b *builder) attachmentRow(a *rowAttachment) {
 // (one per content block) repeat its usage, so a message is counted once: a
 // row of the message already being counted adds only what grew, field by
 // field. Rows of one message are contiguous in a file (DESIGN section 18).
+// A block that cannot be counted (an unexpected shape, a number out of
+// range, no message id, more model rows than maxUsageRows) counts nothing
+// and adds to UsageSkipped, which marks the totals a floor.
 func (b *builder) usage(m *rowMessage) {
-	if b.last == nil || m.Usage == nil || m.ID == "" {
+	if b.last == nil || len(bytes.TrimSpace(m.Usage)) == 0 || string(bytes.TrimSpace(m.Usage)) == "null" {
 		return
 	}
-	u := m.Usage
-	cur := MsgUsage{ID: m.ID, Model: m.Model, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite5m: u.CacheCreation}
-	if u.Split != nil {
-		cur.CacheWrite5m, cur.CacheWrite1h = u.Split.M5, u.Split.H1
+	cur, ok := decodeUsage(m)
+	if !ok {
+		b.e.UsageSkipped++
+		return
 	}
-	switch {
-	case u.Speed == "fast":
-		cur.Variant = VariantFast
-	case cur.Input+cur.CacheRead+cur.CacheWrite5m+cur.CacheWrite1h > LongPromptTokens:
-		cur.Variant = VariantLong
-	}
-	prev := MsgUsage{ID: m.ID, Model: m.Model}
-	newMsg := b.last.ID != m.ID || b.last.Model != m.Model
+	prev := MsgUsage{ID: cur.ID, Model: cur.Model}
+	newMsg := b.last.ID != cur.ID || b.last.Model != cur.Model
 	if !newMsg {
 		prev = *b.last
 		cur.Variant = prev.Variant // settled by the message's first row
+	}
+	t := b.modelUsage(cur.Model, cur.Variant)
+	if t == nil {
+		b.e.UsageSkipped++
+		return
 	}
 	grow := func(c, p int64) (delta, max int64) {
 		if c > p {
@@ -453,7 +528,6 @@ func (b *builder) usage(m *rowMessage) {
 	d.CacheWrite5m, cur.CacheWrite5m = grow(cur.CacheWrite5m, prev.CacheWrite5m)
 	d.CacheWrite1h, cur.CacheWrite1h = grow(cur.CacheWrite1h, prev.CacheWrite1h)
 	*b.last = cur
-	t := b.modelUsage(m.Model, cur.Variant)
 	t.Input += d.Input
 	t.Output += d.Output
 	t.CacheRead += d.CacheRead
@@ -464,11 +538,16 @@ func (b *builder) usage(m *rowMessage) {
 	}
 }
 
+// modelUsage is the entry's row for a model and variant, added when new;
+// nil when the entry already holds maxUsageRows.
 func (b *builder) modelUsage(model, variant string) *ModelUsage {
 	for i := range b.e.Usage {
 		if b.e.Usage[i].Model == model && b.e.Usage[i].Variant == variant {
 			return &b.e.Usage[i]
 		}
+	}
+	if len(b.e.Usage) >= maxUsageRows {
+		return nil
 	}
 	b.e.Usage = append(b.e.Usage, ModelUsage{Model: model, Variant: variant})
 	return &b.e.Usage[len(b.e.Usage)-1]

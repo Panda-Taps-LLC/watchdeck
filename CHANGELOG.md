@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Tokens and cost per session: the Sessions page has a Cost column and each session's page a usage tag, from the usage Claude Code writes into its transcripts. Every API message is counted once (its rows repeat the usage block), subagents included. The dollar figure is an estimate at Anthropic's API list prices as read on 2026-11-26, shown with that date; a session that used a model the table does not list shows tokens only, and a very large session shows a floor ("≥"). `GET /api/sessions` rows carry `usage`, the session detail `usage_by_model`, and `watchdeck sessions --json` the token counts per model. The session index moves to version 5, so the first run rebuilds it once.
+- Tokens and cost per session: the Sessions page has a Cost column and each session's page a usage tag, from the usage Claude Code writes into its transcripts. Every API message is counted once (its rows repeat the usage block), subagents included. The dollar figure is an estimate at Anthropic's API list prices as read on 2026-11-26, shown with that date; a session that used a model the table does not list shows tokens only, and a session that was not read in full shows a floor ("≥"). `GET /api/sessions` rows carry `usage`, the session detail `usage_by_model`, and `watchdeck sessions --json` the token counts per model. The session index moves to version 5, so the first run rebuilds it once.
 
 ### Changed
 

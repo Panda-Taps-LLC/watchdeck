@@ -308,7 +308,7 @@ The Sessions page has a Cost column, and a session's page shows its tokens besid
 - **Tokens** are input, output, cache reads and cache writes together, each API message counted once. Hover for the exact count and, on a session's page, each model's share.
 - **The dollar figure is an estimate** of what those tokens cost at Anthropic's API list prices on the date shown in the tooltip. It is not a bill: a subscription is billed differently, and other platforms, batch discounts and tool charges are not in it.
 - **No figure, only tokens,** means the session used a model the built-in price table does not list (a model newer than your watchdeck, for example).
-- **"≥"** means part of a very large session was not read, so the numbers are a floor.
+- **"≥"** means part of the session was not read (a very large transcript, or a row watchdeck could not use), so the numbers are a floor.
 - `watchdeck sessions --json` prints the token counts per model. `watchdeck ui --no-transcripts` turns all of this off.
 
 Details and limits: [`DESIGN.md`](DESIGN.md), section 18.
