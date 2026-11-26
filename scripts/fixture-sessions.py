@@ -59,6 +59,7 @@ import datetime as dt
 import json
 import os
 import random
+import zlib
 import re
 import sys
 
@@ -255,9 +256,20 @@ class Session:
         return base
 
 
+def usage_for(mid):
+    """Token counts for one message, derived from its id alone (zlib.crc32), so
+    the seeded random stream that shapes everything else is not consumed."""
+    h = zlib.crc32(mid.encode())
+    write = 400 + (h >> 20) % 5200
+    return {"input_tokens": 2 + h % 38, "output_tokens": 80 + (h >> 6) % 2300,
+            "cache_read_input_tokens": 18000 + (h >> 11) % 140000, "cache_creation_input_tokens": write,
+            "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": write},
+            "service_tier": "standard", "speed": "standard"}
+
+
 def assistant_msg(model, mid, content, stop):
     return {"model": model, "id": mid, "type": "message", "role": "assistant", "content": content,
-            "stop_reason": stop, "usage": {"input_tokens": 1, "output_tokens": 1}}
+            "stop_reason": stop, "usage": usage_for(mid)}
 
 
 def tool_input(rng, tool, cwd, forced=None):

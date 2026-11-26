@@ -270,7 +270,17 @@ export const COPY = {
       ["Start Claude Code anywhere. Every session, in every project, appears here."],
     ],
     noTranscripts: "Transcripts are off (--no-transcripts): only sessions that watchdeck's records or the activity log name are listed, without titles.",
-    columns: { state: "State", session: "Session", title: "Title", titleMatch: "Title and match", last: "Last active", tools: "Tools", denials: "Denials" },
+    columns: { state: "State", session: "Session", title: "Title", titleMatch: "Title and match", last: "Last active", tools: "Tools", cost: "Cost", denials: "Denials" },
+    // The Cost cell: an estimate when every model has a price, else the tokens.
+    usage: {
+      cost: (usd) => (usd.startsWith("<") ? usd : `≈ ${usd}`),
+      costFloor: (usd) => `≥ ${usd}`,
+      tokens: (n) => `${n} tok`,
+      tokensFloor: (n) => `≥ ${n} tok`,
+      title: (tokens, date) => `${tokens} tokens. Estimate at API list prices of ${date}; a subscription is billed differently.`,
+      titleNoPrice: (tokens) => `${tokens} tokens. No estimate: this session used a model the price table does not list.`,
+      floor: " Part of this session was not read, so this is a floor.",
+    },
     byHand: "watchdeck run typed by hand",
     rowLabel: (name, title) => `Open the map of ${name}${title ? `: ${title}` : ""}`,
     dash: "—",
@@ -321,6 +331,13 @@ export const COPY = {
     chipLast: "At least one kind stays shown",
     authCount: (label, n) => `${label} ${n}`,
     showing: (n) => `showing ${plural(n, "call")}`,
+    // The usage tag beside the totals: tokens and, when every model has a price, the estimate.
+    usage: {
+      tag: (tokens, cost) => (cost ? `${tokens} tokens · ${cost}` : `${tokens} tokens`),
+      model: (model, tokens, cost) => (cost ? `${model}: ${tokens} tokens, ${cost}` : `${model}: ${tokens} tokens, no price listed`),
+      note: (date) => `Estimate at API list prices of ${date}; a subscription is billed differently.`,
+      floor: "Part of this session was not read, so these are floors.",
+    },
     outcome: { allow: "allow", ask: "ask", denied: "denied", unchecked: "not checked" },
     outcomeCount: (word, n) => `${word} ${n}`,
     count: {
@@ -896,6 +913,9 @@ export const COPY = {
     pageTitle: (title) => `${title} · watchdeck`,
     pageFailed: (page, msg) => `The ${page} page failed to render: ${msg}`,
     pagesFailed: (msg) => `The dashboard pages failed to load: ${msg}`,
+    // fmt.usd and fmt.tokens (app.js).
+    usd: { small: "<$0.01", cents: (n) => `$${n.toFixed(2)}`, whole: (n) => `$${Math.round(n).toLocaleString("en-US")}` },
+    tokens: { k: (n) => `${n}k`, m: (n) => `${n}M` },
     ago: {
       now: "just now",
       seconds: (n) => `${n} s ago`,

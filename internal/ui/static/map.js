@@ -454,6 +454,9 @@ export function mapView(ctx) {
     st.project = (d && d.project) || null;
     st.projectName = (d && (d.project_name || basename(d.project))) || null;
     st.projectFor = id;
+    st.usage = (d && d.usage) || null;
+    st.usageByModel = (d && d.usage_by_model) || [];
+    if (st.graph) renderTotals();
   }
 
   function showGone() {
@@ -656,7 +659,21 @@ export function mapView(ctx) {
       if (n) tags.push(h("span", { class: "tag auth" }, icon(grp.glyph, 12), M.authCount(grp.label, n)));
     }
     if (!isAll(st.auth)) tags.push(h("span", { class: "tag shown" }, M.showing(num(g.shown))));
+    const usage = usageTag();
+    if (usage) tags.push(usage);
     ui.totals.replaceChildren(...tags);
+  }
+
+  /** usageTag(): "167k tokens · ≈ $0.44" from the session detail, each model on hover; null without usage. */
+  function usageTag() {
+    const u = st.usage;
+    if (!u || !u.tokens || st.projectFor !== st.session) return null;
+    const priced = typeof u.cost_usd === "number";
+    const lines = (st.usageByModel || []).map((m) => M.usage.model(m.model, Number(m.tokens).toLocaleString("en-US"), typeof m.cost_usd === "number" ? fmt.usd(m.cost_usd) : ""));
+    if (priced) lines.push(M.usage.note(u.prices_of));
+    if (u.partial) lines.push(M.usage.floor);
+    const cost = priced ? COPY.sessions.usage[u.partial ? "costFloor" : "cost"](fmt.usd(u.cost_usd)) : "";
+    return h("span", { class: "tag usage", title: lines.join("\n") }, M.usage.tag(fmt.tokens(u.tokens), cost));
   }
 
   function renderBanners() {
