@@ -189,3 +189,28 @@ func TestSetNotifyUIKeepsOtherKeys(t *testing.T) {
 		t.Errorf("after off: %v %v", on, set)
 	}
 }
+
+func TestSetUIWritesBothAtOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	yes, no := true, false
+	if err := SetUI(path, &yes, &no); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Load(path)
+	if a, as := c.AutostartUI(); !a || !as {
+		t.Errorf("autostart %v %v", a, as)
+	}
+	if n, ns := c.NotifyUI(); n || !ns {
+		t.Errorf("notify %v %v", n, ns)
+	}
+	if err := SetUI(path, nil, &yes); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = Load(path)
+	if a, _ := c.AutostartUI(); !a {
+		t.Error("a nil field changed autostart")
+	}
+	if n, _ := c.NotifyUI(); !n {
+		t.Error("notify not written")
+	}
+}

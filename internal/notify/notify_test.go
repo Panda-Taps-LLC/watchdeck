@@ -44,11 +44,16 @@ func TestFirstOfferSeedsSilently(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("state file: %v %v", err, fi)
 	}
-	// a second process (a restart) does not announce them either
+	// a second process (a restart) announces neither them nor what arrived
+	// while no dashboard was running; what comes after its first look is news
 	w2 := &Watcher{N: f, Enabled: w.Enabled, Path: w.Path, Now: w.Now, MinGap: time.Minute}
-	w2.Offer(context.Background(), items("a", "b"))
+	w2.Offer(context.Background(), items("a", "b", "c", "d"))
 	if len(f.got) != 0 {
 		t.Fatalf("notified after a restart: %v", f.got)
+	}
+	w2.Offer(context.Background(), items("a", "b", "c", "d", "e"))
+	if len(f.got) != 1 || f.got[0][1] != "item e" {
+		t.Fatalf("after the restart's first look: %v", f.got)
 	}
 }
 
@@ -120,19 +125,82 @@ func TestCorruptStateSeeds(t *testing.T) {
 	}
 }
 
-func TestSeenIsCapped(t *testing.T) {
-	w, _, _, _ := newWatcher(t)
+// Open items are never forgotten, however many there are, so none is
+// announced twice; ids of items no longer open are kept up to maxSeen.
+func TestOpenItemsAreNeverReannounced(t *testing.T) {
+	w, f, now, _ := newWatcher(t)
 	ctx := context.Background()
-	w.Offer(ctx, nil)
-	for i := 0; i < maxSeen+50; i += 25 {
-		var ids []string
-		for j := 0; j < 25; j++ {
-			ids = append(ids, "id-"+time.Duration(i+j).String())
-		}
+	var ids []string
+	for i := 0; i < maxSeen+10; i++ {
+		ids = append(ids, "id-"+time.Duration(i).String())
+	}
+	w.Offer(ctx, items(ids[:5]...)) // first look
+	w.Offer(ctx, items(ids...))     // 4,005 new at once
+	if len(f.got) != 1 {
+		t.Fatalf("sent %d", len(f.got))
+	}
+	for i := 0; i < 5; i++ {
+		*now = now.Add(2 * time.Minute)
 		w.Offer(ctx, items(ids...))
 	}
-	if n := len(w.seen); n != maxSeen || len(w.set) != maxSeen {
-		t.Fatalf("seen holds %d ids, set %d", n, len(w.set))
+	if len(f.got) != 1 || w.Pending() {
+		t.Fatalf("the same open items were announced again: %d sends, pending %v", len(f.got), w.Pending())
+	}
+	// resolved items leave; their ids are remembered up to the cap
+	w.Offer(ctx, items(ids[:3]...))
+	if n := len(w.seen); n > maxSeen+3 {
+		t.Fatalf("seen holds %d ids", n)
+	}
+	*now = now.Add(2 * time.Minute)
+	w.Offer(ctx, items(append(append([]string{}, ids[:3]...), ids[len(ids)-1])...)) // a recent one comes back (an undo): remembered, not news
+	if len(f.got) != 1 {
+		t.Fatalf("a remembered item was announced: %v", f.got[len(f.got)-1])
+	}
+}
+
+// What waits for the minute is counted once per item.
+func TestPendingIsDeduped(t *testing.T) {
+	w, f, now, _ := newWatcher(t)
+	ctx := context.Background()
+	w.Offer(ctx, nil)
+	w.Offer(ctx, items("a"))
+	*now = now.Add(time.Second)
+	for i := 0; i < 4; i++ {
+		w.Offer(ctx, items("a", "b", "c"))
+	}
+	*now = now.Add(2 * time.Minute)
+	w.Offer(ctx, items("a", "b", "c"))
+	if len(f.got) != 2 || !strings.HasPrefix(f.got[1][1], "2 new") {
+		t.Fatalf("sent: %v", f.got)
+	}
+}
+
+// A state file that is a FIFO, a symlink out of the state dir or oversized
+// is not read: the watcher seeds instead of blocking or following it.
+func TestStateFileIsReadSafely(t *testing.T) {
+	w, f, _, _ := newWatcher(t)
+	if err := os.MkdirAll(filepath.Dir(w.Path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(outside, []byte(`{"seen":["a"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, w.Path); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { w.Offer(context.Background(), items("a", "b")); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Offer blocked on the state file")
+	}
+	if len(f.got) != 0 {
+		t.Fatalf("sent: %v", f.got)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != `{"seen":["a"]}` {
+		t.Fatalf("the symlink's target was written: %s", b)
 	}
 }
 

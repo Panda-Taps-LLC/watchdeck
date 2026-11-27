@@ -112,12 +112,7 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	path := s.opts.Paths.ConfigFile()
 	s.mu.Lock()
-	if body.Autostart != nil {
-		err = userconfig.SetAutostartUI(path, *body.Autostart)
-	}
-	if err == nil && body.Notify != nil {
-		err = userconfig.SetNotifyUI(path, *body.Notify)
-	}
+	err = userconfig.SetUI(path, body.Autostart, body.Notify) // one write for both
 	var c userconfig.Config
 	if err == nil {
 		c, err = userconfig.Load(path)

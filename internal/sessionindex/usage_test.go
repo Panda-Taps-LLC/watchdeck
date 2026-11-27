@@ -299,3 +299,20 @@ func TestUsageSumsSaturate(t *testing.T) {
 		t.Errorf("got %+v skipped %d", u, b.e.UsageSkipped)
 	}
 }
+
+// A later row of a message that carries the real cache split replaces the
+// earlier row's reading of the flat count instead of adding to it.
+func TestUsageSplitArrivingLater(t *testing.T) {
+	row := func(i int, usage string) string {
+		return `{"type":"assistant","timestamp":"` + ts(i) + `","message":{"id":"msg_1","role":"assistant","model":"` + modelTest + `","usage":` + usage + `,"content":[{"type":"text","text":"x"}]}}` + "\n"
+	}
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+
+		row(1, `{"cache_creation_input_tokens":500,"cache_creation":{}}`)+
+		row(2, `{"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":500}}`))
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sid(1))
+	if got := usageOf(t, en, modelTest); got.CacheWrite5m != 0 || got.CacheWrite1h != 500 || got.Messages != 1 {
+		t.Errorf("got %+v, want 500 one-hour and nothing else", got)
+	}
+}

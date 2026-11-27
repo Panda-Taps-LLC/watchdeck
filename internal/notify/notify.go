@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
 // Notifier shows one notification. System returns the platform's.
@@ -35,11 +36,22 @@ const (
 // sendTimeout bounds one call of the platform's notifier.
 const sendTimeout = 5 * time.Second
 
-// maxSeen bounds the ids remembered; the oldest are dropped first.
-const maxSeen = 4000
+// maxSeen bounds the remembered ids of items that are no longer open; the
+// oldest are dropped first. maxStateBytes bounds the state file read.
+const (
+	maxSeen       = 4000
+	maxStateBytes = 4 << 20
+)
 
-// Clean makes s safe to show: control and format characters (newlines,
-// escapes, bidirectional overrides) become spaces, runs of spaces collapse,
+// escapeMarkup escapes the three characters a notification daemon that
+// renders body markup reads as markup or as an entity.
+func escapeMarkup(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}
+
+// Clean makes s safe to show: control and format characters (Unicode Cc and
+// Cf: newlines, escapes, bidirectional overrides; combining marks stay)
+// become spaces, runs of spaces collapse,
 // and the result is cut to max bytes on a rune boundary.
 func Clean(s string, max int) string {
 	var b strings.Builder
@@ -78,9 +90,9 @@ type Item struct {
 
 // Watcher remembers which inbox items it has seen (in the file at Path,
 // mode 0600) and notifies for new ones: at most one notification per
-// MinGap, several new items as one line. Its first look at an inbox, and a
-// look with a state file it cannot read, only records what is there. Items
-// that arrive while Enabled answers false are recorded and never announced.
+// MinGap, several new items as one line. The first look of each Watcher (so
+// of each dashboard process) only records what is there. Items that arrive
+// while Enabled answers false are recorded and never announced.
 type Watcher struct {
 	N       Notifier         // nil: record only
 	Enabled func() bool      // nil: on
@@ -108,7 +120,8 @@ func (w *Watcher) Pending() bool {
 }
 
 // Offer hands the watcher the open inbox items. It blocks for at most the
-// notifier's timeout.
+// notifier's timeout. The first Offer of a Watcher is record-only: a
+// dashboard that starts never announces what arrived while none ran.
 func (w *Watcher) Offer(ctx context.Context, items []Item) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -120,38 +133,44 @@ func (w *Watcher) Offer(ctx context.Context, items []Item) {
 	if gap <= 0 {
 		gap = time.Minute
 	}
-	seed := false
-	if !w.loaded {
+	first := !w.loaded
+	if first {
 		w.loaded = true
 		w.set = map[string]bool{}
 		var st state
-		b, err := os.ReadFile(w.Path)
-		if err != nil || json.Unmarshal(b, &st) != nil {
-			seed = true
-		}
-		for _, id := range st.Seen {
-			w.remember(id)
+		// a regular file of bounded size, never a FIFO or a link
+		if b, err := safeio.ReadRegular(w.Path, maxStateBytes, true); err == nil && json.Unmarshal(b, &st) == nil {
+			for _, id := range st.Seen {
+				if !w.set[id] {
+					w.set[id] = true
+					w.seen = append(w.seen, id)
+				}
+			}
 		}
 	}
+	open := make(map[string]bool, len(items))
 	var fresh []Item
 	for _, it := range items {
-		if it.ID == "" || w.set[it.ID] {
+		if it.ID == "" || open[it.ID] {
 			continue
 		}
-		w.remember(it.ID)
-		fresh = append(fresh, it)
+		open[it.ID] = true
+		if !w.set[it.ID] {
+			fresh = append(fresh, it)
+		}
 	}
-	if len(fresh) > 0 || seed {
+	changed := w.keep(items, open)
+	if changed || first {
 		w.save()
 	}
-	if seed {
+	if first {
 		return
 	}
 	if w.N == nil || (w.Enabled != nil && !w.Enabled()) {
 		w.pending = nil
 		return
 	}
-	w.pending = append(w.pending, fresh...)
+	w.pending = append(w.pending, fresh...) // fresh ids were not seen before, so each waits once
 	if len(w.pending) == 0 || (!w.last.IsZero() && now().Sub(w.last) < gap) {
 		return
 	}
@@ -166,18 +185,37 @@ func (w *Watcher) Offer(ctx context.Context, items []Item) {
 	_ = w.N.Notify(sctx, Clean(title, MaxTitle), Clean(body, MaxBody)) // a failed notification is not retried
 }
 
-func (w *Watcher) remember(id string) {
-	if w.set[id] {
-		return
-	}
-	w.set[id] = true
-	w.seen = append(w.seen, id)
-	if over := len(w.seen) - maxSeen; over > 0 {
-		for _, old := range w.seen[:over] {
-			delete(w.set, old)
+// keep rebuilds the remembered ids: every open item, however many, so an
+// open item is never news twice, after the newest maxSeen ids of items no
+// longer open (an item that comes back, by an undo, is not news either). It
+// reports whether the remembered ids changed.
+func (w *Watcher) keep(items []Item, open map[string]bool) bool {
+	next := make([]string, 0, len(w.seen)+len(items))
+	for _, id := range w.seen {
+		if !open[id] {
+			next = append(next, id)
 		}
-		w.seen = append([]string(nil), w.seen[over:]...)
 	}
+	if over := len(next) - maxSeen; over > 0 {
+		next = next[over:]
+	}
+	added := map[string]bool{}
+	for _, it := range items {
+		if it.ID != "" && !added[it.ID] {
+			added[it.ID] = true
+			next = append(next, it.ID)
+		}
+	}
+	changed := len(next) != len(w.seen)
+	set := make(map[string]bool, len(next))
+	for i, id := range next {
+		set[id] = true
+		if !changed && w.seen[i] != id {
+			changed = true
+		}
+	}
+	w.seen, w.set = next, set
+	return changed
 }
 
 // save writes the state file through a temp file and a rename; a failure is

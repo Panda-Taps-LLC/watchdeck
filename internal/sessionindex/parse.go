@@ -552,11 +552,22 @@ func (b *builder) usage(m *rowMessage) {
 	d.Input, cur.Input = grow(cur.Input, prev.Input)
 	d.Output, cur.Output = grow(cur.Output, prev.Output)
 	d.CacheRead, cur.CacheRead = grow(cur.CacheRead, prev.CacheRead)
-	d.CacheWrite5m, cur.CacheWrite5m = grow(cur.CacheWrite5m, prev.CacheWrite5m)
-	d.CacheWrite1h, cur.CacheWrite1h = grow(cur.CacheWrite1h, prev.CacheWrite1h)
+	// Cache writes are one quantity read two ways: a row that reports at
+	// least as much as the message's rows so far replaces their split (a
+	// later row may carry the split an earlier one lacked); a smaller one
+	// changes nothing. The deltas can be negative for one lifetime.
+	if cur.CacheWrite5m+cur.CacheWrite1h >= prev.CacheWrite5m+prev.CacheWrite1h {
+		d.CacheWrite5m, d.CacheWrite1h = cur.CacheWrite5m-prev.CacheWrite5m, cur.CacheWrite1h-prev.CacheWrite1h
+	} else {
+		cur.CacheWrite5m, cur.CacheWrite1h = prev.CacheWrite5m, prev.CacheWrite1h
+	}
 	*b.last = cur
 	full := false
 	add := func(sum *int64, n int64) {
+		if n < 0 {
+			*sum = max(*sum+n, 0)
+			return
+		}
 		if *sum > maxTotal-n {
 			*sum, full = maxTotal, true
 			return
