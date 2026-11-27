@@ -112,6 +112,28 @@ func SetNotifyUI(path string, on bool) error {
 	})
 }
 
+// SetUI writes ui.autostart, ui.notify or both in one rewrite of the file;
+// a nil field is left as it is.
+func SetUI(path string, autostart, notify *bool) error {
+	return update(path, func(raw map[string]any) bool {
+		if autostart == nil && notify == nil {
+			return false
+		}
+		ui, _ := raw["ui"].(map[string]any)
+		if ui == nil {
+			ui = map[string]any{}
+		}
+		if autostart != nil {
+			ui["autostart"] = *autostart
+		}
+		if notify != nil {
+			ui["notify"] = *notify
+		}
+		raw["ui"] = ui
+		return true
+	})
+}
+
 // SetInstalledAt records t (UTC, RFC 3339) as installed_at, keeping every
 // other key (the rewrite drops comments and may reorder keys, as
 // SetAutostartUI does). It never overwrites a date that is already

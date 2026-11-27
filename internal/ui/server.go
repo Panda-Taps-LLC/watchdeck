@@ -375,12 +375,17 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	if s.opts.Notify != nil {
-		go s.notifyLoop(ctx)
-	}
+	notified := make(chan struct{})
+	go func() {
+		defer close(notified)
+		if s.opts.Notify != nil {
+			s.notifyLoop(ctx)
+		}
+	}()
 	err := srv.Serve(ln)
 	close(stop)
 	<-done
+	<-notified // closing is closed by now, so the loop has ended or is ending its last send
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
