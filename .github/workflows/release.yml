@@ -24,7 +24,7 @@ jobs:
         with:
           go-version: stable
       - name: Install syft (one SBOM per archive)
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       - name: Install cosign (public repository only)
         if: ${{ github.event.repository.visibility == 'public' }}
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
