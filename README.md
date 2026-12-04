@@ -25,7 +25,7 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 <sub>The left half of the GIF is a rendering of a terminal, labelled demo. The right half is the dashboard on a fixture home with synthetic sessions. How both were made: [docs/images/README.md](docs/images/README.md).</sub>
 
-**Status:** v0.1.0, 2026-11-04. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
+**Status:** v0.2.0, 2026-12-04. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
 
 ## What it does
 
@@ -35,9 +35,6 @@ Besides the map and the one-click rule:
 - **Rules that cover every route.** One rule for a path, a domain or a command is written as every rule that reaches it (Claude Code's own rule, a search rule, a shell rule) and removed as one; skill scripts are not covered.
 - **Allow for a while.** Pause one of watchdeck's own rules for an hour or a session, or widen a skill's sandbox for up to eight hours; it ends by itself and never allows what Claude Code refused.
 - **Rule counts and a try box.** Each rule shows how often it fired and when, and you can try a command, a path or a URL against your saved rules before a session does.
-
-On `main` and coming in the next release (build from source to have them now):
-
 - **Tokens and cost.** Each session shows its tokens and an estimated cost at Anthropic's API list prices as read on 2026-11-26, subagents included; a model the price table does not list shows tokens only. [Guide](docs/GUIDE.md#tokens-and-cost).
 - **Notifications.** A desktop notification when Needs you gains an item, off until you say yes in `setup` or Settings; one fixed sentence and the project's name, never a command, a path or a secret, and at most one a minute. macOS is checked by hand; Linux is untested. [Guide](docs/GUIDE.md#notifications).
 
