@@ -385,7 +385,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	err := srv.Serve(ln)
 	close(stop)
 	<-done
-	<-notified // closing is closed by now, so the loop has ended or is ending its last send
+	select { // closing is closed by now; a pass in flight gets a moment, a stuck one is left behind
+	case <-notified:
+	case <-time.After(notifyJoinTimeout):
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

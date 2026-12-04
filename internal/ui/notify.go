@@ -16,6 +16,10 @@ import (
 // notifyEveryDefault is how often the dashboard looks for new inbox items.
 const notifyEveryDefault = 5 * time.Second
 
+// notifyJoinTimeout is how long Serve waits at shutdown for the loop's
+// pass in flight; a pass stuck reading the inbox is left behind.
+const notifyJoinTimeout = time.Second
+
 // notifySupported reports a dashboard that can show a desktop notification.
 func (s *Server) notifySupported() bool { return s.opts.Notify != nil && s.opts.Notify.N != nil }
 
@@ -31,8 +35,24 @@ func (s *Server) notifyLoop(ctx context.Context) {
 	defer t.Stop()
 	last := ""
 	first := true
+	over := func() bool {
+		select {
+		case <-ctx.Done():
+			return true
+		case <-s.closing:
+			return true
+		default:
+			return false
+		}
+	}
 	for {
+		if over() { // the ticker and the end can be ready together
+			return
+		}
 		if sig := s.notifySig(); first || sig != last || s.opts.Notify.Pending() {
+			if over() { // reading the inbox can take as long as an index build
+				return
+			}
 			first, last = false, sig
 			s.NotifyOnce(ctx)
 		}

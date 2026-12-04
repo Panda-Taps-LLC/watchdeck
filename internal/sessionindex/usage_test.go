@@ -315,4 +315,13 @@ func TestUsageSplitArrivingLater(t *testing.T) {
 	if got := usageOf(t, en, modelTest); got.CacheWrite5m != 0 || got.CacheWrite1h != 500 || got.Messages != 1 {
 		t.Errorf("got %+v, want 500 one-hour and nothing else", got)
 	}
+	// the other order: a later row without the split does not undo it
+	writeSession(t, e.projects, "-p", sid(2), userPrompt(0, "/p", "hello")+
+		row(1, `{"cache_creation_input_tokens":500,"cache_creation":{"ephemeral_1h_input_tokens":500}}`)+
+		row(2, `{"cache_creation_input_tokens":500}`))
+	ix, _ = e.update(t)
+	en, _ = ix.Get(sid(2))
+	if got := usageOf(t, en, modelTest); got.CacheWrite5m != 0 || got.CacheWrite1h != 500 || got.Messages != 1 {
+		t.Errorf("split first: got %+v, want 500 one-hour and nothing else", got)
+	}
 }

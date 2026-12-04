@@ -26,5 +26,5 @@ func System(env func(string) string) Notifier {
 }
 
 func (l linux) Notify(ctx context.Context, title, body string) error {
-	return exec.CommandContext(ctx, l.bin, "--app-name="+paths.BinaryName, "--", escapeMarkup(title), escapeMarkup(body)).Run()
+	return exec.CommandContext(ctx, l.bin, "--app-name="+paths.BinaryName, "--", title, escapeMarkup(body)).Run() // the summary is plain text; only the body is markup
 }

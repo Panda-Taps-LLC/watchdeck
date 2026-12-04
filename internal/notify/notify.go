@@ -171,6 +171,13 @@ func (w *Watcher) Offer(ctx context.Context, items []Item) {
 		return
 	}
 	w.pending = append(w.pending, fresh...) // fresh ids were not seen before, so each waits once
+	still := w.pending[:0]
+	for _, it := range w.pending { // what was resolved while it waited is no longer news
+		if open[it.ID] {
+			still = append(still, it)
+		}
+	}
+	w.pending = still
 	if len(w.pending) == 0 || (!w.last.IsZero() && now().Sub(w.last) < gap) {
 		return
 	}

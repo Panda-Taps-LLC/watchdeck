@@ -552,11 +552,14 @@ func (b *builder) usage(m *rowMessage) {
 	d.Input, cur.Input = grow(cur.Input, prev.Input)
 	d.Output, cur.Output = grow(cur.Output, prev.Output)
 	d.CacheRead, cur.CacheRead = grow(cur.CacheRead, prev.CacheRead)
-	// Cache writes are one quantity read two ways: a row that reports at
-	// least as much as the message's rows so far replaces their split (a
-	// later row may carry the split an earlier one lacked); a smaller one
-	// changes nothing. The deltas can be negative for one lifetime.
-	if cur.CacheWrite5m+cur.CacheWrite1h >= prev.CacheWrite5m+prev.CacheWrite1h {
+	// Cache writes are one quantity read two ways: a row that reports more
+	// than the message's rows so far replaces their split, and so does one
+	// that reports the same with at least as much in the one-hour lifetime
+	// (a count without a split is read as five-minute, so a later row may
+	// carry the split an earlier one lacked, and a later row without it
+	// does not undo it); any other row changes nothing. The deltas can be
+	// negative for one lifetime.
+	if cs, ps := cur.CacheWrite5m+cur.CacheWrite1h, prev.CacheWrite5m+prev.CacheWrite1h; cs > ps || (cs == ps && cur.CacheWrite1h >= prev.CacheWrite1h) {
 		d.CacheWrite5m, d.CacheWrite1h = cur.CacheWrite5m-prev.CacheWrite5m, cur.CacheWrite1h-prev.CacheWrite1h
 	} else {
 		cur.CacheWrite5m, cur.CacheWrite1h = prev.CacheWrite5m, prev.CacheWrite1h
