@@ -72,6 +72,26 @@ func TestNotifyOnceSaysKindAndProjectOnly(t *testing.T) {
 	}
 }
 
+// Once the server is closing, a pass still in flight offers nothing: no
+// notification and no state write after the dashboard stopped.
+func TestNotifyOnceAfterClosingOffersNothing(t *testing.T) {
+	o := fixtureOptions(t)
+	f := &fakeNotifier{}
+	o.Notify = &notify.Watcher{N: f, Path: filepath.Join(o.Paths.StateDir, "notified.json")}
+	s, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s.NotifyOnce(ctx)
+	appendRec(t, o.Paths.Activity, activity.Record{Kind: activity.KindDenied, SessionID: "s1", ToolUseID: "t1", ToolName: "Bash", Argv0: "curl", Cwd: o.Cwd})
+	s.closingOnce.Do(func() { close(s.closing) })
+	s.NotifyOnce(ctx)
+	if got := f.sent(); len(got) != 0 {
+		t.Fatalf("sent after closing: %v", got)
+	}
+}
+
 // A leak item's notification names no pattern, target or secret
 // (TestLeakSurfacesCarryNoSecret's rule, for this surface).
 func TestNotifyLeakCarriesNoSecret(t *testing.T) {

@@ -92,6 +92,11 @@ func (s *Server) NotifyOnce(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	select {
+	case <-s.closing: // listing can outlast the shutdown; a stopped dashboard says nothing
+		return
+	default:
+	}
 	out := make([]notify.Item, 0, len(items))
 	for _, it := range items {
 		out = append(out, notify.Item{ID: it.ID, Title: notifyTitle, Body: notifyBody(it)})
