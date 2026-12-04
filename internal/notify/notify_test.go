@@ -204,6 +204,34 @@ func TestStateFileIsReadSafely(t *testing.T) {
 	}
 }
 
+// An item resolved while it waited for the minute is not announced, and is
+// not counted in a coalesced notification.
+func TestResolvedWhileWaitingIsNotAnnounced(t *testing.T) {
+	w, f, now, _ := newWatcher(t)
+	ctx := context.Background()
+	w.Offer(ctx, nil)
+	w.Offer(ctx, items("a"))
+	*now = now.Add(10 * time.Second)
+	w.Offer(ctx, items("a", "b", "c", "d"))
+	w.Offer(ctx, items("a", "c")) // b and d resolved inside the gap
+	*now = now.Add(2 * time.Minute)
+	w.Offer(ctx, items("a", "c"))
+	if len(f.got) != 2 || f.got[1][1] != "item c" {
+		t.Fatalf("sent: %v", f.got)
+	}
+	*now = now.Add(10 * time.Second)
+	w.Offer(ctx, items("a", "c", "e"))
+	w.Offer(ctx, items("a", "c")) // e resolved
+	if w.Pending() {
+		t.Fatal("a resolved item still waits")
+	}
+	*now = now.Add(2 * time.Minute)
+	w.Offer(ctx, items("a", "c"))
+	if len(f.got) != 2 {
+		t.Fatalf("a resolved item was announced: %v", f.got)
+	}
+}
+
 func TestNilNotifierIsQuiet(t *testing.T) {
 	w, _, _, _ := newWatcher(t)
 	w.N = nil
