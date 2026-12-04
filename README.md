@@ -36,6 +36,11 @@ Besides the map and the one-click rule:
 - **Allow for a while.** Pause one of watchdeck's own rules for an hour or a session, or widen a skill's sandbox for up to eight hours; it ends by itself and never allows what Claude Code refused.
 - **Rule counts and a try box.** Each rule shows how often it fired and when, and you can try a command, a path or a URL against your saved rules before a session does.
 
+On `main` and coming in the next release (build from source to have them now):
+
+- **Tokens and cost.** Each session shows its tokens and an estimated cost at Anthropic's API list prices as read on 2026-11-26, subagents included; a model the price table does not list shows tokens only. [Guide](docs/GUIDE.md#tokens-and-cost).
+- **Notifications.** A desktop notification when Needs you gains an item, off until you say yes in `setup` or Settings; one fixed sentence, never a command, a path or a secret, and at most one a minute. macOS is checked by hand; Linux is untested. [Guide](docs/GUIDE.md#notifications).
+
 ## What you see
 
 ![Sessions: a live strip of each running session's recent calls, a row per live session with its denial count and Open map, and the list of every session behind them](docs/images/sessions-live.png)
