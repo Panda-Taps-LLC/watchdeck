@@ -4,8 +4,8 @@
 
 import type { WatchdeckCallNode, WatchdeckHint, WatchdeckNode } from '../types'
 
-import { deniedWhat as deniedText, ensureParent, ensureSkill, findCall, findNode } from './tree.ts'
-import { denialOfLabel, normaliseUngranted, outcomeOfRecord, isSkillName, parseRewrite, skillNames } from './trailer.ts'
+import { deniedWhat as deniedText, ensureParent, ensureSkill, findCall, findNode } from './tree'
+import { denialOfLabel, normaliseUngranted, outcomeOfRecord, isSkillName, parseRewrite, skillNames } from './trailer'
 
 /** One record of the JSONL log; every field optional, `kind` decides. */
 export type ActivityRecord = {

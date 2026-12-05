@@ -18,12 +18,13 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 limit=409600
-names=(sessions-live needs-resolve session-map rules rules-try home-leak home-dark)
+names=(sessions-live sessions-cost needs-resolve session-map rules rules-try home-leak home-dark)
 
 echo "screenshots: --now $now, into $out"
 "$repo/scripts/walk.sh" --many 400 --live 3 --installed --seed 7 --now "$now" \
   --screenshots "$out" \
   --shot 'sessions-live=#/sessions' \
+  --shot 'sessions-cost=#/sessions#cost-column' \
   --shot 'needs-resolve=#/#confirm-open' \
   --shot 'session-map=#/sessions/<C>/timeline#fit' \
   --shot 'rules=#/rules' \

@@ -1,6 +1,6 @@
 // Generated from activity.jsonl beside this file: the test kit has no fs,
 // so the tests read the fixture through this module. Keep the two identical:
-//   bun -e "import {ACTIVITY_JSONL as a} from './activity.ts'; console.log(a === await Bun.file('activity.jsonl').text())"
+//   bun -e "import {ACTIVITY_JSONL as a} from './activity'; console.log(a === await Bun.file('activity.jsonl').text())"
 
 export const ACTIVITY_JSONL = [
   "{\"v\":1,\"kind\":\"skill_invoked\",\"ts\":\"2026-10-12T21:31:08.100Z\",\"session_id\":\"sess-1\",\"tool_use_id\":\"toolu_fixture_00\",\"permission_mode\":\"default\",\"cwd\":\"/Users/you/proj\",\"tool_name\":\"Skill\",\"skill\":\"canary-request\",\"tool_input\":{\"skill\":\"canary-request\",\"args\":\"net\"}}",

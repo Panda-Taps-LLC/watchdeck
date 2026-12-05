@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -47,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -57,7 +57,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -69,7 +69,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -81,7 +81,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -92,7 +92,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -103,7 +103,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]
@@ -114,7 +114,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh",
             "timeout": 5
           }
         ]

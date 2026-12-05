@@ -125,8 +125,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
-      - name: Install Claude Code 2.1.304
-        run: npm install -g @anthropic-ai/claude-code@2.1.304
+      - name: Install Claude Code 2.1.337
+        run: npm install -g @anthropic-ai/claude-code@2.1.337
       - name: Isolate Claude Code's config
         run: |
           mkdir -p "$RUNNER_TEMP/claude-config"

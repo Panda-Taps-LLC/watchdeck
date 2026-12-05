@@ -2,8 +2,8 @@
 // runs the confirm flow: a `ui.press` handler, `$.ui.ask` answering exactly
 // "Grant", then `$.process.run` of an argv this function accepted.
 
-import { isUnder } from './bin.ts'
-import { isSkillName } from './trailer.ts'
+import { isUnder } from './bin'
+import { isSkillName } from './trailer'
 
 /** One argument in single quotes, an embedded quote as `'\''`: always quoted. */
 export function shellQuote(arg: string): string {

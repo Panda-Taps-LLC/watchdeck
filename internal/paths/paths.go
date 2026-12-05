@@ -151,7 +151,7 @@ func ProjectRoot(cwd, home string) string {
 // text/<sha256 of the session id>.txt, dirs 0700 and files 0600.
 func (p Paths) SessionIndexDir() string { return filepath.Join(p.StateDir, sessionIndexDir) }
 
-// HookCandidates are the install dirs plugin/bin/hook.sh tries after PATH, in order.
+// HookCandidates are the install dirs plugin/hooks/hook.sh tries after PATH, in order.
 func HookCandidates(home string) []string {
 	return []string{
 		filepath.Join(home, ".local", "share", BinaryName, "bin", BinaryName),

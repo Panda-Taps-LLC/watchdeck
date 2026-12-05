@@ -33,15 +33,15 @@ import {
   parseActivityOutput,
   parseJsonl,
   type ActivityPage,
-} from './activity.ts'
-import { candidateDirs, isUnder, missingReason, parseVersionOutput, type BinRoots } from './bin.ts'
-import { quoteArgv, validateGrantArgv } from './grant.ts'
+} from './activity'
+import { candidateDirs, isUnder, missingReason, parseVersionOutput, type BinRoots } from './bin'
+import { quoteArgv, validateGrantArgv } from './grant'
 import {
   DEBOUNCE_MS,
   isDenialOutcome,
   live,
-} from './state.ts'
-import { bounded, buildCard, countsOf, deniedWhat, ensureParent, ensureSkill, findCall, promptNode, summaryOf } from './tree.ts'
+} from './state'
+import { bounded, buildCard, countsOf, deniedWhat, ensureParent, ensureSkill, findCall, promptNode, summaryOf } from './tree'
 import {
   findDenialMarkers,
   firstLine,
@@ -50,7 +50,7 @@ import {
   outcomeForExit,
   parseRewrite,
   parseTrailer,
-} from './trailer.ts'
+} from './trailer'
 
 type Engine = EngineInterface
 
