@@ -2411,3 +2411,13 @@ Fast path for the 0.2.0 tag, 2026-12-04, three runs of `scripts/measure-hook.sh`
 ### Not verified yet
 
 Under which name the notification is listed and how Focus treats it; a notification from a dashboard started by the session hook or by launchd rather than a terminal; Safari and a screen reader; Linux. `--axe` passed with the new switch on the page (32 runs).
+
+## 20. The v0.2.0 release (2026-12-05)
+
+Sections 18 and 19 are what the release adds. The annotated tag `v0.2.0` was pushed on 2026-12-04 UTC at the dated commit, after the `ci` run on that commit was green (run 47444615044). The release workflow ran green (run 47444846244) and left a draft with ten assets (four archives, four SBOMs, `checksums.txt`, `checksums.txt.sigstore.json`). `scripts/verify-release.sh v0.2.0 --draft` on this Mac: PASS, the bundle verifying `checksums.txt` under the identity `release.yml@refs/tags/v0.2.0`, the four attestations verifying with the signer workflow, eight sha256 lines, four archives unpacked, `watchdeck version` from the darwin_arm64 archive printing 0.2.0. The draft was published on 2026-12-05 at 01:03 UTC and is the latest release. `verify-release.sh v0.2.0 --keep` repeated the check against the published release (PASS) and `scripts/tap-formula.sh` filled the formula from the kept `checksums.txt` (`ruby -c` OK); it was committed to the tap, and `brew upgrade Panda-Taps-LLC/tap/watchdeck` on this Mac went from 0.1.0 to 0.2.0, `watchdeck version` printing `watchdeck 0.2.0`. The installer line from CONTRIBUTING step 10, run in a throwaway `HOME` with no GitHub token, exited 0 with `signature ok (cosign bundle)` and `sha256 ok`, and the installed binary printed `watchdeck 0.2.0`; the installer's `gh` route has still run against stubs only. The marketplace line was checked through the CLI equivalents under a temporary `CLAUDE_CONFIG_DIR` with Claude Code 2.1.332: the marketplace added and the plugin installed, enabled. The plugin is unchanged from v0.1.0 and keeps version 0.1.0.
+
+### Not verified at this release
+
+- **The plugin under a current Claude Code.** CI pins Claude Code 2.1.304, where `claude plugin validate plugin --strict` and `claude plugin test plugin` pass. Under 2.1.332 on this Mac the unchanged plugin fails the strict validation and two of the fifty band tests; this is not investigated, so whether the band draws correctly there is not known.
+- **`watchdeck doctor --prove` on the owner's real install** for this release (checklist step 3).
+- Section 19's list (a notification from a dashboard started by the session hook or by launchd, Linux) and section 18's are unchanged.
