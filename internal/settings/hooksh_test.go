@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,6 +67,56 @@ func TestHookShSkipsPlantedBinary(t *testing.T) {
 	} {
 		if got := run(c.path); got != c.want {
 			t.Errorf("PATH=%s: ran %q, want %q", c.path, got, c.want)
+		}
+	}
+}
+
+// TestPluginHookCommandsResolve: every command in the plugin's hooks.json,
+// read by a shell with CLAUDE_PLUGIN_ROOT set as Claude Code sets it, names
+// an executable file of the plugin. A wrong path there fails quietly for
+// every plugin install.
+func TestPluginHookCommandsResolve(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell")
+	}
+	root, err := filepath.Abs(filepath.Join("..", "..", "plugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "hooks", "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var commands []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if c, ok := x["command"].(string); ok {
+				commands = append(commands, c)
+			}
+			for _, c := range x {
+				walk(c)
+			}
+		case []any:
+			for _, c := range x {
+				walk(c)
+			}
+		}
+	}
+	walk(doc)
+	if len(commands) == 0 {
+		t.Fatal("hooks.json has no command hooks")
+	}
+	for _, c := range commands {
+		cmd := exec.Command("/bin/sh", "-c", "test -f "+c+" && test -x "+c)
+		cmd.Env = append(os.Environ(), "CLAUDE_PLUGIN_ROOT="+root)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("command %s does not name an executable file under %s: %v %s", c, root, err, out)
 		}
 	}
 }
