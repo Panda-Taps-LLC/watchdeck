@@ -3,10 +3,10 @@
 
 import { expect, test } from 'claude-code/testing'
 
-import { candidateDirs, isUnder } from '../hooks/bin.ts'
-import { quoteArgv, quoteIfNeeded, shellQuote, unsafeWriteReason, validateGrantArgv, type GrantContext } from '../hooks/grant.ts'
-import { findDenialMarkers, parseRewrite, parseTrailer } from '../hooks/trailer.ts'
-import { buildFix } from '../hooks/tree.ts'
+import { candidateDirs, isUnder } from '../hooks/bin'
+import { quoteArgv, quoteIfNeeded, shellQuote, unsafeWriteReason, validateGrantArgv, type GrantContext } from '../hooks/grant'
+import { findDenialMarkers, parseRewrite, parseTrailer } from '../hooks/trailer'
+import { buildFix } from '../hooks/tree'
 
 const BIN = '/opt/sp-test/bin/watchdeck'
 const CTX: GrantContext = { bin: BIN, skills: ['canary-request'], home: '/Users/you', cwd: '/Users/you/proj', tmpdir: '/sp-test/tmp' }

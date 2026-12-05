@@ -4,7 +4,7 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { askCanaryRequest, calls, deniedNetwork, ENV, startSession, world } from './harness.ts'
+import { askCanaryRequest, calls, deniedNetwork, ENV, startSession, world } from './harness'
 
 const PROBE = 'python3 .claude/skills/canary-request/scripts/probe.py net'
 

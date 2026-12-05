@@ -33,7 +33,7 @@ import (
 const doctorUsage = `usage: watchdeck doctor [--json] [--plugin] [--exit-zero] [--prove]
 
 Checks the install and prints one pass/warn/fail line per check: the binary
-(on PATH, and what the plugin's bin/hook.sh would find), the hooks in the
+(on PATH, and what the plugin's hook.sh would find), the hooks in the
 user and project settings and their settings.local.json (missing,
 incomplete, duplicated, different binaries), the plugin and settings hooks
 both active, two decisions logged for one tool call since the settings last
@@ -79,7 +79,7 @@ type doctorReport struct {
 // doctorDupWindow is how many recent decision records the duplicate check reads.
 const doctorDupWindow = 2000
 
-// hookCandidates are the install dirs plugin/bin/hook.sh tries after PATH, in order.
+// hookCandidates are the install dirs plugin/hooks/hook.sh tries after PATH, in order.
 func hookCandidates(home string) []string { return paths.HookCandidates(home) }
 
 func cmdDoctor(args []string, stdout, stderr io.Writer) int {

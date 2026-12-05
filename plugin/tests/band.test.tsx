@@ -1,14 +1,14 @@
 // The band above the prompt (Spec C §1.6, D5): one row while a denial is
-// pending, with digit hotkeys (1 grant, 2 open the dashboard, 3 fix); the
-// engine's own band otherwise.
+// pending, with digit hotkeys (1 grant, 2 open the dashboard, 3 fix); no row
+// of its own otherwise.
 
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 
-import { engineBand } from './engine.tsx'
-import { askCanaryRequest, BIN, decisionLog, deniedNetwork, ENV, readLog, startSession, SURFACES, world, type World } from './harness.ts'
+import { engineBand } from './engine'
+import { askCanaryRequest, BIN, decisionLog, deniedNetwork, ENV, readLog, startSession, SURFACES, world, type World } from './harness'
 
 const BAND = (bodyColumns: number) => ({
-  hasSurvey: false,
+  hasSurvey: false, isCollapsed: false,
   isWorking: false,
   maxRows: 4,
   bodyColumns,
@@ -42,7 +42,7 @@ test('with the log record, the band draws 1: grant and 2: open', async ($, on) =
   mock.env(on, ENV)
   mock.store(on)
   const w = world(on, { decide: askCanaryRequest, bash: deniedNetwork, log: decisionLog(['canary-request: network: all']) })
-  const engine = engineBand(on)
+  engineBand(on)
   await startSession($)
   await deny($, w)
   await readLog(w)
@@ -55,7 +55,6 @@ test('with the log record, the band draws 1: grant and 2: open', async ($, on) =
     expect((await ui.find({ key: 'band-open' }))?.props).toMatchObject({ hotkey: '2', plain: true })
     await ui.unmount()
   }
-  expect(engine.drawn).toBe(0)
 })
 
 test('the band narrows: no fix under 60 columns, counts only under 40', async ($, on) => {
@@ -102,23 +101,23 @@ test('no denial pending: the band hands over to the engine', async ($, on) => {
   mock.env(on, ENV)
   mock.store(on)
   world(on, { bash: () => ({ text: 'hello' }) })
-  const engine = engineBand(on)
+  engineBand(on)
   await startSession($)
   await $.tool.call({ tool: 'Bash', command: 'echo hello' })
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ plugin: 'watchdeck', surface, component: 'AbovePrompt', props: BAND(120) })
     expect(await ui.find({ type: 'Text', text: 'engine band' })).toBeDefined()
     expect(await ui.find({ key: 'band-open' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /watchdeck/ })).toBeUndefined()
     await ui.unmount()
   }
-  expect(engine.drawn).toBe(2)
 })
 
 test('the next prompt clears the denial band, without calling the binary', async ($, on) => {
   mock.env(on, ENV)
   mock.store(on)
   const w = world(on, { decide: askCanaryRequest, bash: deniedNetwork })
-  const engine = engineBand(on)
+  engineBand(on)
   await startSession($)
   await deny($, w)
   const shown = await $.ui.mount({ plugin: 'watchdeck', surface: SURFACES[0], component: 'AbovePrompt', props: BAND(120) })
@@ -136,8 +135,8 @@ test('the next prompt clears the denial band, without calling the binary', async
     const ui = await $.ui.mount({ plugin: 'watchdeck', surface, component: 'AbovePrompt', props: BAND(120) })
     expect(await ui.find({ key: 'band-open' })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: 'engine band' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /watchdeck/ })).toBeUndefined()
     await ui.unmount()
   }
-  expect(engine.drawn).toBe(SURFACES.length)
   expect(w.runs.length).toBe(runsBefore)
 })

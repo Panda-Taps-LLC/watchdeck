@@ -3,8 +3,8 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { engineBand } from './engine.tsx'
-import { askCanaryRequest, BIN, calls, deniedNetwork, ENV, startSession, SURFACES, world } from './harness.ts'
+import { engineBand } from './engine'
+import { askCanaryRequest, BIN, calls, deniedNetwork, ENV, startSession, SURFACES, world } from './harness'
 
 test('process.run rejects: binary missing, status says so, calls pass through', async ($, on) => {
   mock.env(on, ENV)
@@ -53,19 +53,19 @@ test('no binary: the band stays the engine\'s and nothing runs', async ($, on) =
   mock.env(on, ENV)
   mock.store(on)
   const w = world(on, { binaryOnDisk: false })
-  const engine = engineBand(on)
+  engineBand(on)
   await startSession($)
   for (const surface of SURFACES) {
     const band = await $.ui.mount({
       plugin: 'watchdeck',
       surface,
       component: 'AbovePrompt',
-      props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 120, scroll: { offset: 0, bodyRows: 4 }, view: {} },
+      props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 120, scroll: { offset: 0, bodyRows: 4 }, view: {} },
     })
     expect(await band.find({ type: 'Text', text: 'engine band' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: /watchdeck/ })).toBeUndefined()
     await band.unmount()
   }
-  expect(engine.drawn).toBe(SURFACES.length)
   expect(w.runs).toHaveLength(0)
 })
 
@@ -75,14 +75,17 @@ test('2 with the binary gone since the band was drawn: a toast, no throw, nothin
   const w = world(on, { decide: askCanaryRequest, bash: deniedNetwork })
   engineBand(on)
   let gone = false
-  on('state.get', ($, e, next) => (gone && e.key === 'binary' ? { value: { state: 'missing' } } : next(e)))
+  on('state.get', async ($, e, next) => {
+    const r = await next(e)
+    return gone && e.key === 'binary' && r.value ? { value: { value: { state: 'missing' }, version: r.value.version } } : r
+  })
   await startSession($)
   await $.tool.call({ tool: 'Bash', command: 'python3 .claude/skills/canary-request/scripts/probe.py net' })
   const band = await $.ui.mount({
     plugin: 'watchdeck',
     surface: SURFACES[0],
     component: 'AbovePrompt',
-    props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 120, scroll: { offset: 0, bodyRows: 4 }, view: {} },
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 120, scroll: { offset: 0, bodyRows: 4 }, view: {} },
   })
   expect(await band.find({ key: 'band-open' })).toBeDefined()
   // the band only draws with a binary; the press re-reads it

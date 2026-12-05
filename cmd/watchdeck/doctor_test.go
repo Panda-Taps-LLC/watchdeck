@@ -14,7 +14,7 @@ import (
 // TestHookCandidatesMatchHookSh keeps the Go list of install dirs and the
 // plugin's shell fallback in step.
 func TestHookCandidatesMatchHookSh(t *testing.T) {
-	b, err := os.ReadFile("../../plugin/bin/hook.sh")
+	b, err := os.ReadFile("../../plugin/hooks/hook.sh")
 	if err != nil {
 		t.Fatal(err)
 	}

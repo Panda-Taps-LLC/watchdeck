@@ -567,7 +567,7 @@ func TestIsOurHookNames(t *testing.T) {
 		{entry("/tmp/build/watchdeck_darwin_arm64", "hook"), true},
 		{entry("/tmp/build/watchdeck-dev"), false},
 		{entry("/tmp/build/watchdeck-dev", "run"), false},
-		{entry(`"${CLAUDE_PLUGIN_ROOT}"/bin/hook.sh`), false},
+		{entry(`"${CLAUDE_PLUGIN_ROOT}"/hooks/hook.sh`), false},
 		{entry("/Users/example/.config/iterm2/cc-status"), false},
 		{entry("/x/other", "hook"), false},
 		{entry("/x/mywatchdeck", "hook"), false},
@@ -651,7 +651,7 @@ func TestPluginHooksJSONShape(t *testing.T) {
 	if len(hooks) != len(events())+1 { // + PostToolUse (PluginExtra)
 		t.Fatalf("hooks has keys %v, want exactly %v and %s", hooks, events(), EventPost)
 	}
-	const cmd = `"${CLAUDE_PLUGIN_ROOT}"/bin/hook.sh`
+	const cmd = `"${CLAUDE_PLUGIN_ROOT}"/hooks/hook.sh`
 	check := func(event string, matchers ...string) {
 		t.Helper()
 		gs, ok := hooks[event].([]any)
@@ -1019,7 +1019,7 @@ func TestRegistrationAbsent(t *testing.T) {
 }
 
 func TestRegistrationPluginShellNotOurs(t *testing.T) {
-	p := writeSettings(t, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/bin/hook.sh"}]}]}}`)
+	p := writeSettings(t, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/hook.sh"}]}]}}`)
 	if _, found, err := Registration(p); err != nil || found {
 		t.Fatalf("found=%v err=%v; the plugin's hook.sh is not ours", found, err)
 	}

@@ -5,11 +5,11 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { engineBand } from './engine.tsx'
-import { askCanaryRequest, BIN, deniedNetwork, ENV, startSession, SURFACES, world } from './harness.ts'
+import { engineBand } from './engine'
+import { askCanaryRequest, BIN, deniedNetwork, ENV, startSession, SURFACES, world } from './harness'
 
 const BAND = (bodyColumns: number) => ({
-  hasSurvey: false,
+  hasSurvey: false, isCollapsed: false,
   isWorking: false,
   maxRows: 4,
   bodyColumns,
@@ -52,7 +52,7 @@ test('Fix runs exactly the setup argv once, then the band hands back to the engi
   mock.env(on, ENV)
   mock.store(on)
   const w = world(on, { settings: SANDBOX_ON, answer: 'Fix' })
-  const engine = engineBand(on)
+  engineBand(on)
   await startSession($)
   const ui = await $.ui.mount({ plugin: 'watchdeck', surface: 'terminal', component: 'AbovePrompt', props: BAND(120) })
   await ui.press({ key: 'band-fix' })
@@ -63,7 +63,7 @@ test('Fix runs exactly the setup argv once, then the band hands back to the engi
   const after = await $.ui.mount({ plugin: 'watchdeck', surface: 'terminal', component: 'AbovePrompt', props: BAND(120) })
   expect(await after.find({ key: 'band-fix' })).toBeUndefined()
   expect(await after.find({ type: 'Text', text: 'engine band' })).toBeDefined()
-  expect(engine.drawn).toBeGreaterThan(0)
+  expect(await after.find({ type: 'Text', text: /watchdeck/ })).toBeUndefined()
   await after.unmount()
 })
 

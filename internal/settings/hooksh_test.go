@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestHookShSkipsPlantedBinary: plugin/bin/hook.sh never runs a watchdeck
+// TestHookShSkipsPlantedBinary: plugin/hooks/hook.sh never runs a watchdeck
 // found on PATH under the project (cwd) or $TMPDIR, or by a relative PATH
 // entry (review 2026-10-14). A sandboxed skill script may write the project,
 // and PATH often holds a project dir (.venv/bin, node_modules/.bin), so a
@@ -17,7 +17,7 @@ func TestHookShSkipsPlantedBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sh")
 	}
-	script, err := filepath.Abs(filepath.Join("..", "..", "plugin", "bin", "hook.sh"))
+	script, err := filepath.Abs(filepath.Join("..", "..", "plugin", "hooks", "hook.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,8 +4,8 @@
 
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 
-import { ACTIVITY_JSONL } from './fixtures/activity.ts'
-import { BIN, calls, ENV, SESSION, startSession, world } from './harness.ts'
+import { ACTIVITY_JSONL } from './fixtures/activity'
+import { BIN, calls, ENV, SESSION, startSession, world } from './harness'
 
 const LINES = ACTIVITY_JSONL.split('\n').filter(l => l.trim() !== '')
 

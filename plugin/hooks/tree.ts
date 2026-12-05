@@ -12,8 +12,8 @@ import type {
   WatchdeckSkillNode,
 } from '../types'
 
-import { quoteIfNeeded } from './grant.ts'
-import { parseUngranted, type Denial } from './trailer.ts'
+import { quoteIfNeeded } from './grant'
+import { parseUngranted, type Denial } from './trailer'
 
 export const MAX_NODES = 500
 export const SUMMARY_MAX = 200
