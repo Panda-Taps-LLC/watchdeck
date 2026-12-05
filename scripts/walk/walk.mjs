@@ -107,7 +107,7 @@ const DEFAULT_SHOTS = [
   "home-leak=#/#leak-row",
   "settings=#/settings",
 ];
-const STATES = ["confirm-open", "chips-filtered", "fit", "try-open", "leak-row"];
+const STATES = ["confirm-open", "chips-filtered", "fit", "try-open", "leak-row", "cost-column"];
 const SHOT_RE = /^([\w.-]+)=(#\/[^#@]*)(@dark)?(?:#([\w-]+))?$/;
 
 function parseShot(spec) {
@@ -349,6 +349,13 @@ async function applyState(page, state) {
     const row = page.locator("li.home-need", { hasText: "Secret seen" }).first();
     await row.waitFor({ state: "visible", timeout: 20000 });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.mouse.move(0, 0); // no hover outline in the picture
+  } else if (state === "cost-column") {
+    // the list of every session, its header row at the top of the picture
+    const head = page.locator("th.sx-cost").first();
+    await head.waitFor({ state: "visible", timeout: 20000 });
+    await page.locator("td.sx-cost", { hasText: "$" }).first().waitFor({ state: "attached", timeout: 20000 });
+    await head.evaluate((el) => el.scrollIntoView({ block: "start" }));
     await page.mouse.move(0, 0); // no hover outline in the picture
   }
   await page.waitForTimeout(300);

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- README: a second Sessions image shows the list with its Cost column (`docs/images/sessions-cost.png`).
+
 ### Fixed
 
 - The plugin passes Claude Code's strict validation again under Claude Code 2.1.337: its own files are imported without a `.ts` extension, and the shell fallback moved from `plugin/bin/hook.sh` to `plugin/hooks/hook.sh`. The band's tests no longer assume the band is a single row. Plugin version 0.1.1; CI checks the plugin under 2.1.337.
