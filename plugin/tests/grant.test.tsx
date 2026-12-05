@@ -4,9 +4,9 @@
 
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 
-import { askCanaryRequest, askWith, BIN, calls, decisionLog, deniedNetwork, ENV, readLog, startSession, SURFACES, world, type BashAnswer, type World } from './harness.ts'
+import { askCanaryRequest, askWith, BIN, calls, decisionLog, deniedNetwork, ENV, readLog, startSession, SURFACES, world, type BashAnswer, type World } from './harness'
 
-const BAND = { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} }
+const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} }
 
 async function denyAgain($: Engine, w: World, probe: string): Promise<void> {
   await $.tool.call({ tool: 'Bash', command: `python3 .claude/skills/canary-request/scripts/probe.py ${probe}` })
@@ -78,7 +78,7 @@ test('the band key 1 goes through the same confirm', async ($, on) => {
       plugin: 'watchdeck',
       surface,
       component: 'AbovePrompt',
-      props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} },
+      props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} },
     })
     await band.press({ key: 'band-grant' })
     expect(w.questions.slice(before.questions)).toEqual([QUESTION])

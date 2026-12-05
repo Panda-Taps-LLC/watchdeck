@@ -36,7 +36,7 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 	for _, want := range []string{
 		"staticcheck@v0.8.2",
 		"govulncheck@v1.8.0",
-		"@anthropic-ai/claude-code@2.1.304",
+		"@anthropic-ai/claude-code@2.1.337",
 		"claude plugin validate plugin --strict",
 		"claude plugin test plugin",
 		"sh scripts/test-install.sh",

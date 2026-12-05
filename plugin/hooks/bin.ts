@@ -25,7 +25,7 @@ export function isUnder(path: string, root: string | undefined): boolean {
 
 /**
  * Candidate directories in order: absolute PATH entries, then the install
- * dirs the plugin's bin/hook.sh also tries. Relative entries are skipped.
+ * dirs the plugin's hook.sh also tries. Relative entries are skipped.
  */
 export function candidateDirs(roots: BinRoots): string[] {
   const out: string[] = []

@@ -3,7 +3,7 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 
-import { calls, ENV, startSession, world } from './harness.ts'
+import { calls, ENV, startSession, world } from './harness'
 
 type AgentNode = { kind: 'agent'; id: string; toolUseId: string; type: string; description: string; calls: number; status: string }
 

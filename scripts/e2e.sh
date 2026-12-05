@@ -33,7 +33,7 @@ settings="$work/settings.json"
 mode="${WATCHDECK_E2E_MODE:-settings}"   # settings | plugin
 extra=()
 if [ "$mode" = "plugin" ]; then
-  # the plugin's hooks.json registers the hook; its bin/hook.sh finds watchdeck on PATH
+  # the plugin's hooks.json registers the hook; its hooks/hook.sh finds watchdeck on PATH
   cat > "$settings" <<JSON
 { "permissions": { "allow": ["Bash(watchdeck run *)", "Bash(python3 *)"] } }
 JSON

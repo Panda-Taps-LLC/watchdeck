@@ -623,7 +623,7 @@ Three commands for the first run and for troubleshooting.
   - The canary writes in its own dir (must succeed) and in a dir created under `/var/tmp` (must fail; the temp dirs are always writable, so they cannot be the target). With python3 it also connects to a listener the test opened on 127.0.0.1 (must fail).
   - Results come from the files left behind and from whether the listener saw a connection, not only from what the canary prints. Everything it creates is removed.
 - **`watchdeck doctor [--json] [--plugin] [--exit-zero]`** prints pass/warn/fail lines and exits 1 on any fail. It checks:
-  - the binary on PATH, and what `plugin/bin/hook.sh` would find;
+  - the binary on PATH, and what `plugin/hooks/hook.sh` would find;
   - each of the four settings files: hooks missing, incomplete, duplicated within the file, or pointing at a missing binary;
   - two files registering the hook, or naming different binaries (warn);
   - the plugin and a settings file both registering the hook (warn);
@@ -2418,6 +2418,16 @@ Sections 18 and 19 are what the release adds. The annotated tag `v0.2.0` was pus
 
 ### Not verified at this release
 
-- **The plugin under a current Claude Code.** CI pins Claude Code 2.1.304, where `claude plugin validate plugin --strict` and `claude plugin test plugin` pass. Under 2.1.332 on this Mac the unchanged plugin fails the strict validation and two of the fifty band tests; this is not investigated, so whether the band draws correctly there is not known.
+- **The plugin under a current Claude Code.** At the release CI pinned Claude Code 2.1.304, where `claude plugin validate plugin --strict` and `claude plugin test plugin` pass, and under 2.1.332 on this Mac the unchanged plugin failed the strict validation and two of the fifty band tests. Looked at on 2026-12-05, below.
 - **`watchdeck doctor --prove` on the owner's real install** for this release (checklist step 3).
 - Section 19's list (a notification from a dashboard started by the session hook or by launchd, Linux) and section 18's are unchanged.
+
+### The plugin under Claude Code 2.1.337 (2026-12-05)
+
+Three things had changed in Claude Code between 2.1.304 and 2.1.337, none of them in what the band draws:
+
+- **Import paths.** The validator type-checks a hooks module with its own compiler options, which no longer accept an import path ending in `.ts` or `.tsx`. The plugin's imports of its own files now carry no extension, and `plugin/tsconfig.json` no longer sets `allowImportingTsExtensions`.
+- **A `bin/` folder is a strict warning.** The shell fallback moved from `plugin/bin/hook.sh` to `plugin/hooks/hook.sh`, with the eleven commands in `hooks.json`; its text is unchanged. `TestHookCandidatesMatchHookSh` and `TestHookShSkipsPlantedBinary` read it at the new path.
+- **The band is one row per plugin.** A plugin's hook draws its own row or passes, and another plugin's row is drawn either way. Two tests counted how often a second row was asked for, taking a count of zero to mean the mod had replaced it; under 2.1.337 that row is asked for on every draw. The tests now say what they meant: when the mod passes, its text and its keys are absent from the drawing. The test props also name `isCollapsed`, and the `state.get` stand-in answers in the shape the engine reads.
+
+With these, `claude plugin validate plugin --strict` passes and `claude plugin test plugin` gives 50 pass, 0 fail under both 2.1.337 and 2.1.304 on this Mac (2.1.304 from npm into a throwaway prefix, with a temporary `CLAUDE_CONFIG_DIR`). CI pins 2.1.337 from here (`TestCIJobsPinTheirContract`). The plugin's version is 0.1.1. Not verified: the band in an interactive session under 2.1.337; the tests draw it through the test kit only.

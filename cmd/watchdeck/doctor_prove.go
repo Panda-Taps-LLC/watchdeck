@@ -141,7 +141,7 @@ func resolveRegistration(hp paths.Paths, root string, pluginOn bool, pluginID st
 		if id == "" {
 			id = "--plugin"
 		}
-		return prove.Hook{}, fmt.Sprintf("hooks come from the plugin (%s); prove covers settings-file registrations only and does not run the plugin's bin/hook.sh (known limit); the binary check shows which binary it would find", id)
+		return prove.Hook{}, fmt.Sprintf("hooks come from the plugin (%s); prove covers settings-file registrations only and does not run the plugin's hook.sh (known limit); the binary check shows which binary it would find", id)
 	}
 	msg := fmt.Sprintf("no hooks registered in %s: run %s setup", strings.Join(shown, ", "), paths.BinaryName)
 	if len(unreadable) > 0 {
