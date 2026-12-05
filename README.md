@@ -44,6 +44,10 @@ Besides the map and the one-click rule:
 
 <sub>Every session, live ones first, with the last calls of each as a lane.</sub>
 
+![Sessions, further down the page: the list of every session with the columns State, Session, Title, Last active, Tools, Cost and Denials; each Cost cell is an estimate such as ≈ $0.44](docs/images/sessions-cost.png)
+
+<sub>The list behind them, with each session's estimated cost at API list prices.</sub>
+
 ![Rules: the Try a call box, the caption saying what the rule counts cover, and a Temporary notice with one paused rule and End now, above the OS sandbox group](docs/images/rules.png)
 
 <sub>Everything that limits an agent on this machine, strongest first; try a call against it, or add a rule in one step.</sub>

@@ -2431,3 +2431,7 @@ Three things had changed in Claude Code between 2.1.304 and 2.1.337, none of the
 - **The band is one row per plugin.** A plugin's hook draws its own row or passes, and another plugin's row is drawn either way. Two tests counted how often a second row was asked for, taking a count of zero to mean the mod had replaced it; under 2.1.337 that row is asked for on every draw. The tests now say what they meant: when the mod passes, its text and its keys are absent from the drawing. The test props also name `isCollapsed`, and the `state.get` stand-in answers in the shape the engine reads.
 
 With these, `claude plugin validate plugin --strict` passes and `claude plugin test plugin` gives 50 pass, 0 fail under both 2.1.337 and 2.1.304 on this Mac (2.1.304 from npm into a throwaway prefix, with a temporary `CLAUDE_CONFIG_DIR`). CI pins 2.1.337 from here (`TestCIJobsPinTheirContract`). The plugin's version is 0.1.1. Not verified: the band in an interactive session under 2.1.337; the tests draw it through the test kit only.
+
+### A picture of the Cost column (2026-12-05)
+
+`scripts/screenshots.sh` takes an eighth image, `sessions-cost.png`: the Sessions page with the list's header row at the top edge (the walk's new `cost-column` state), so the README shows the Cost column that the first Sessions image, one viewport of the live strip, does not reach. Taken from the fixture home on 2026-12-05 UTC and read by eye; `docs/images/README.md` has its flags.
