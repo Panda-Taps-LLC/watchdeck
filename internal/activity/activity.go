@@ -1,7 +1,8 @@
 // Package activity is watchdeck's append-only JSONL log: one record per
-// hook decision, per sandboxed run, per Skill-tool invocation and per
-// auto-mode denial. Schema v1, one JSON object per line, mode 0600 under the
-// user's state dir (paths.Paths.Activity).
+// hook decision, per sandboxed run, per Skill-tool invocation, per
+// auto-mode denial and per spend-budget event (budget.go). Schema v1, one
+// JSON object per line, mode 0600 under the user's state dir
+// (paths.Paths.Activity).
 //
 // The package does no work at init (no regexp, no maps, no templates) because
 // the PreToolUse hook links it; the hook only opens the file when it has an
@@ -35,6 +36,7 @@ const (
 	KindSkillInvoked = "skill_invoked" // the Skill tool was called (PreToolUse)
 	KindDenied       = "denied"        // auto mode denied a skill-related tool call (PermissionDenied)
 	KindRuleLog      = "rule_log"      // a pack or user rule with action log matched; the hook printed nothing (M6.4)
+	KindBudget       = "budget"        // a spend budget warned, stopped a session or could not count (Plan 11; budget.go)
 )
 
 // DecisionShadow is a decision record's Decision when shadow mode observed
@@ -112,7 +114,7 @@ func DefaultHarness(h string) string {
 // which fields appear.
 type Record struct {
 	V          int      `json:"v"`                 // Version
-	Kind       string   `json:"kind"`              // decision | run | skill_invoked | denied
+	Kind       string   `json:"kind"`              // decision | run | skill_invoked | denied | rule_log | budget
 	TS         string   `json:"ts"`                // RFC3339Nano, UTC
 	Harness    string   `json:"harness,omitempty"` // coding agent that produced the record; Read fills claude-code when absent
 	SessionID  string   `json:"session_id,omitempty"`
@@ -178,8 +180,23 @@ type Record struct {
 
 	// Temporary allows (Plan 08), additive: the ids of the temporaries
 	// that paused a rule hit on this call, sorted and comma-joined. A
-	// paused hit is in Rules with action log; it decided nothing.
+	// paused hit is in Rules with action log; it decided nothing. On a
+	// budget record: the ids of the budget temporaries in force (the
+	// session's extras, a pause), in the same form.
 	Temporary string `json:"temporary,omitempty"`
+
+	// Spend budget (Plan 11), additive, on kind budget only; ValidBudget
+	// is the whole rule. Event is what happened (warn | stop | unknown),
+	// Scope the cap it concerns (session | day), SpentMicro the estimated
+	// spend and CapMicro the cap, both in micro-dollars (USD times
+	// 1,000,000), the cap with the extras in force added. Floor holds
+	// cause words when the figure is a floor (an unpriced model, a skipped
+	// line, …); empty when the figure is whole.
+	Event      string `json:"event,omitempty"`
+	Scope      string `json:"scope,omitempty"`
+	SpentMicro int64  `json:"spent_micro,omitempty"`
+	CapMicro   int64  `json:"cap_micro,omitempty"`
+	Floor      string `json:"floor,omitempty"`
 
 	// join bookkeeping
 	JoinedBy string `json:"joined_by,omitempty"` // run only: "write" (on disk) | "heuristic" (set by the reader) | absent
@@ -213,10 +230,16 @@ func Now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 // It creates the directory (0700) and the file (0600), rotates when the file
 // has grown past MaxBytes, and writes the line with a single write call so
 // concurrent appenders never interleave. V is set to Version, TS to Now()
-// when empty, and Offset is dropped.
+// when empty, and Offset is dropped. A budget record that ValidBudget
+// refuses is an error and nothing is written.
 func Append(path string, r Record) error {
 	if path == "" {
 		return nil
+	}
+	if r.Kind == KindBudget {
+		if err := ValidBudget(r); err != nil {
+			return err
+		}
 	}
 	r.V = Version
 	if r.TS == "" {
