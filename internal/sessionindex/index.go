@@ -39,6 +39,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
 
@@ -89,43 +90,21 @@ type FileState struct {
 }
 
 // ModelUsage is the tokens one model used in a session, each API message
-// counted once (DESIGN section 18). CacheWrite5m and CacheWrite1h are cache
-// writes by lifetime; a row without the split counts as a 5-minute write.
-type ModelUsage struct {
-	Model string `json:"model"`
-	// Variant is "" or one of the Variant constants: messages that may be
-	// priced differently are counted apart.
-	Variant      string `json:"variant,omitempty"`
-	Input        int64  `json:"input"`
-	Output       int64  `json:"output"`
-	CacheRead    int64  `json:"cache_read"`
-	CacheWrite5m int64  `json:"cache_write_5m"`
-	CacheWrite1h int64  `json:"cache_write_1h"`
-	Messages     int64  `json:"messages"`
-}
+// counted once (DESIGN section 18). The type and the counting live in
+// internal/tally; the alias keeps the stored shape.
+type ModelUsage = tally.ModelUsage
 
-// Variants of a model's usage. A message sent in fast mode is VariantFast;
-// else one whose prompt (input, cache reads and cache writes together) is
-// over LongPromptTokens is VariantLong.
+// Variants of a model's usage (tally.VariantLong, tally.VariantFast).
 const (
-	VariantLong = "long"
-	VariantFast = "fast"
+	VariantLong = tally.VariantLong
+	VariantFast = tally.VariantFast
 
-	LongPromptTokens = 100_000
+	LongPromptTokens = tally.LongPromptTokens
 )
 
 // MsgUsage is what has been counted so far for one message id: the largest
 // value each field reached over its rows.
-type MsgUsage struct {
-	ID           string `json:"id,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Variant      string `json:"variant,omitempty"`
-	Input        int64  `json:"input,omitempty"`
-	Output       int64  `json:"output,omitempty"`
-	CacheRead    int64  `json:"cache_read,omitempty"`
-	CacheWrite5m int64  `json:"cache_write_5m,omitempty"`
-	CacheWrite1h int64  `json:"cache_write_1h,omitempty"`
-}
+type MsgUsage = tally.MsgUsage
 
 // Entry is one session in the index.
 type Entry struct {

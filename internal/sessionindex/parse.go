@@ -14,6 +14,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/leakscan"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
 
@@ -36,7 +37,7 @@ type row struct {
 }
 
 type rowMessage struct {
-	ID      json.RawMessage `json:"id"`      // decoded in usage: an odd shape must not cost the row
+	ID      json.RawMessage `json:"id"`      // decoded by tally.Row: an odd shape must not cost the row
 	Model   json.RawMessage `json:"model"`   // likewise; read through model()
 	Usage   json.RawMessage `json:"usage"`   // likewise
 	Content json.RawMessage `json:"content"` // a string or an array of blocks
@@ -51,106 +52,11 @@ func (m *rowMessage) model() string {
 	return s
 }
 
-// rowUsage is the usage block of an assistant row. Every row of one API
-// message repeats it. Each field is kept raw and read by tokens, so one odd
-// value refuses the block and nothing else.
-type rowUsage struct {
-	Input         json.RawMessage `json:"input_tokens"`
-	Output        json.RawMessage `json:"output_tokens"`
-	CacheRead     json.RawMessage `json:"cache_read_input_tokens"`
-	CacheCreation json.RawMessage `json:"cache_creation_input_tokens"`
-	Speed         json.RawMessage `json:"speed"`
-	Split         json.RawMessage `json:"cache_creation"`
-}
-
-type rowSplit struct {
-	M5 json.RawMessage `json:"ephemeral_5m_input_tokens"`
-	H1 json.RawMessage `json:"ephemeral_1h_input_tokens"`
-}
-
-// maxTokens bounds one token count of one message (about 10^12), far above
-// any real message; maxTotal is where a model row's sum stops (add), so no
-// number of messages can wrap it.
+// The bounds of the counting, which lives in internal/tally.
 const (
-	maxTokens = 1 << 40
-	maxTotal  = 1 << 60
+	maxTotal     = tally.MaxTotal
+	maxUsageRows = tally.MaxRows
 )
-
-// hasJSON reports a raw value that is present and not null.
-func hasJSON(raw json.RawMessage) bool {
-	raw = bytes.TrimSpace(raw)
-	return len(raw) > 0 && string(raw) != "null"
-}
-
-// maxUsageRows bounds the model and variant rows one entry keeps.
-const maxUsageRows = 64
-
-// tokens reads one token count: absent or null is 0; anything but a whole
-// number in [0, maxTokens] is refused.
-func tokens(raw json.RawMessage) (int64, bool) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || string(raw) == "null" {
-		return 0, true
-	}
-	var n int64
-	if json.Unmarshal(raw, &n) != nil || n < 0 || n > maxTokens {
-		return 0, false
-	}
-	return n, true
-}
-
-// decodeUsage reads a message's id and usage block. ok is false when either
-// has a shape that cannot be counted.
-func decodeUsage(m *rowMessage) (cur MsgUsage, ok bool) {
-	var id string
-	if json.Unmarshal(m.ID, &id) != nil || id == "" {
-		return cur, false
-	}
-	var u rowUsage
-	if json.Unmarshal(m.Usage, &u) != nil {
-		return cur, false
-	}
-	cur = MsgUsage{ID: id, Model: m.model()}
-	var oks [4]bool
-	cur.Input, oks[0] = tokens(u.Input)
-	cur.Output, oks[1] = tokens(u.Output)
-	cur.CacheRead, oks[2] = tokens(u.CacheRead)
-	cur.CacheWrite5m, oks[3] = tokens(u.CacheCreation)
-	for _, o := range oks {
-		if !o {
-			return cur, false
-		}
-	}
-	if s := bytes.TrimSpace(u.Split); len(s) > 0 && string(s) != "null" {
-		var sp rowSplit
-		if json.Unmarshal(s, &sp) != nil {
-			return cur, false
-		}
-		m5, ok5 := tokens(sp.M5)
-		h1, ok1 := tokens(sp.H1)
-		if !ok5 || !ok1 {
-			return cur, false
-		}
-		// a split smaller than the flat count leaves the rest a 5-minute write
-		if rest := cur.CacheWrite5m - m5 - h1; rest > 0 {
-			m5 += rest
-		}
-		cur.CacheWrite5m, cur.CacheWrite1h = m5, h1
-	}
-	if s := bytes.TrimSpace(u.Speed); len(s) > 0 && string(s) != "null" {
-		var speed string
-		if json.Unmarshal(s, &speed) != nil {
-			return cur, false
-		}
-		if speed == "fast" {
-			cur.Variant = VariantFast
-		}
-	}
-	if cur.Variant == "" && cur.Input+cur.CacheRead+cur.CacheWrite5m+cur.CacheWrite1h > LongPromptTokens {
-		cur.Variant = VariantLong
-	}
-	return cur, true
-}
 
 type rowAttachment struct {
 	Type      string          `json:"type"`
@@ -235,6 +141,10 @@ type builder struct {
 	// last is the message being counted in the file being read (the entry's
 	// LastMsg or a subagent FileState's Last); nil counts nothing.
 	last *MsgUsage
+	// hasUsage is tally.Has for the line being read: only such a line is
+	// decoded for tokens, so the index and every other reader of
+	// internal/tally count the same lines.
+	hasUsage bool
 }
 
 type toolRef struct {
@@ -314,6 +224,7 @@ func (b *builder) scan(lr *transcript.LineReader, isMain, metaOnly bool) {
 			}
 			continue
 		}
+		b.hasUsage = tally.Has(line)
 		b.row(&r, isMain, metaOnly)
 	}
 }
@@ -436,13 +347,11 @@ func (b *builder) assistantRow(r *row) {
 	if r.Message == nil {
 		return
 	}
-	switch m := r.Message.model(); {
-	case m == "<synthetic>":
-	case m != "":
+	if m := r.Message.model(); m != "" && m != "<synthetic>" {
 		b.e.Models = addUnique(b.e.Models, m)
+	}
+	if b.hasUsage {
 		b.usage(r.Message)
-	case hasJSON(r.Message.Usage):
-		b.e.UsageSkipped++ // tokens with no model to count them under
 	}
 	c := bytes.TrimSpace(r.Message.Content)
 	if len(c) == 0 {
@@ -515,94 +424,28 @@ func (b *builder) attachmentRow(a *rowAttachment) {
 	b.s.part(rawString(a.Content))
 }
 
-// usage counts an assistant row's tokens. The rows of one API message
-// (one per content block) repeat its usage, so a message is counted once: a
-// row of the message already being counted adds only what grew, field by
-// field. Rows of one message are contiguous in a file (DESIGN section 18).
-// A block that cannot be counted (an unexpected shape, a number out of
-// range, no message id, more model rows than maxUsageRows) counts nothing
-// and adds to UsageSkipped, which marks the totals a floor.
+// usage counts an assistant row's tokens by the rules of internal/tally: a
+// message is counted once, and a further row of the message being counted
+// (b.last) adds only what grew. A block that cannot be counted (an
+// unexpected shape, a number out of range, no message id, tokens without a
+// model, more model rows than maxUsageRows) counts nothing and adds to
+// UsageSkipped, which marks the totals a floor.
 func (b *builder) usage(m *rowMessage) {
-	if b.last == nil || !hasJSON(m.Usage) {
-		return
-	}
-	cur, ok := decodeUsage(m)
-	if !ok {
-		b.e.UsageSkipped++
-		return
-	}
-	prev := MsgUsage{ID: cur.ID, Model: cur.Model}
-	newMsg := b.last.ID != cur.ID || b.last.Model != cur.Model
-	if !newMsg {
-		prev = *b.last
-		cur.Variant = prev.Variant // settled by the message's first row
-	}
-	t := b.modelUsage(cur.Model, cur.Variant)
-	if t == nil {
-		b.e.UsageSkipped++
-		return
-	}
-	grow := func(c, p int64) (delta, max int64) {
-		if c > p {
-			return c - p, c
-		}
-		return 0, p
-	}
-	var d MsgUsage
-	d.Input, cur.Input = grow(cur.Input, prev.Input)
-	d.Output, cur.Output = grow(cur.Output, prev.Output)
-	d.CacheRead, cur.CacheRead = grow(cur.CacheRead, prev.CacheRead)
-	// Cache writes are one quantity read two ways: a row that reports more
-	// than the message's rows so far replaces their split, and so does one
-	// that reports the same with at least as much in the one-hour lifetime
-	// (a count without a split is read as five-minute, so a later row may
-	// carry the split an earlier one lacked, and a later row without it
-	// does not undo it); any other row changes nothing. The deltas can be
-	// negative for one lifetime.
-	if cs, ps := cur.CacheWrite5m+cur.CacheWrite1h, prev.CacheWrite5m+prev.CacheWrite1h; cs > ps || (cs == ps && cur.CacheWrite1h >= prev.CacheWrite1h) {
-		d.CacheWrite5m, d.CacheWrite1h = cur.CacheWrite5m-prev.CacheWrite5m, cur.CacheWrite1h-prev.CacheWrite1h
-	} else {
-		cur.CacheWrite5m, cur.CacheWrite1h = prev.CacheWrite5m, prev.CacheWrite1h
-	}
-	*b.last = cur
-	full := false
-	add := func(sum *int64, n int64) {
-		if n < 0 {
-			*sum = max(*sum+n, 0)
-			return
-		}
-		if *sum > maxTotal-n {
-			*sum, full = maxTotal, true
-			return
-		}
-		*sum += n
-	}
-	add(&t.Input, d.Input)
-	add(&t.Output, d.Output)
-	add(&t.CacheRead, d.CacheRead)
-	add(&t.CacheWrite5m, d.CacheWrite5m)
-	add(&t.CacheWrite1h, d.CacheWrite1h)
-	if full {
-		b.e.UsageSkipped++
-	}
-	if newMsg {
-		t.Messages++
-	}
+	b.count(tally.Row("assistant", &tally.Message{ID: m.ID, Model: m.Model, Usage: m.Usage}))
 }
 
-// modelUsage is the entry's row for a model and variant, added when new;
-// nil when the entry already holds maxUsageRows.
-func (b *builder) modelUsage(model, variant string) *ModelUsage {
-	for i := range b.e.Usage {
-		if b.e.Usage[i].Model == model && b.e.Usage[i].Variant == variant {
-			return &b.e.Usage[i]
+// count adds one usage block to the entry, against b.last.
+func (b *builder) count(cur MsgUsage, res tally.Result) {
+	switch res {
+	case tally.Count:
+		if _, _, ok := (*tally.Tally)(&b.e.Usage).Add(b.last, cur); !ok {
+			b.e.UsageSkipped++
 		}
+	case tally.Skip:
+		b.e.UsageSkipped++
+	case tally.BadLine:
+		b.e.SkippedLines++
 	}
-	if len(b.e.Usage) >= maxUsageRows {
-		return nil
-	}
-	b.e.Usage = append(b.e.Usage, ModelUsage{Model: model, Variant: variant})
-	return &b.e.Usage[len(b.e.Usage)-1]
 }
 
 // leaks adds a finding for each pattern leak watch finds in text, at most
