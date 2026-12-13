@@ -14,6 +14,14 @@ import (
 // registration is a snapshot of the policy at install time: a gate added
 // later needs `enforce install` again, which `doctor` and `enforce status`
 // point out.
+//
+// A spend budget in the user policy file (Plan 11) needs the hook on every
+// tool: policy.Matchers.All is then true and ExtraFor names the one
+// PreToolUse * group, which replaces our Bash, Skill and tool groups (one
+// spawn per call). A budget set after the install is the same snapshot
+// case: until `enforce install` runs again the budget is checked only on
+// the tools already registered and at each prompt. The plugin's static
+// hooks.json has no * group (PluginUncovered reports it).
 const (
 	EventPost      = "PostToolUse"
 	MatcherFiles   = "Read|Write|Edit|MultiEdit|NotebookEdit"

@@ -1,0 +1,153 @@
+package settings
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+)
+
+// TestBudgetNeedsAnyToolRegistration (Plan 11, R17): a spend budget in the
+// user policy file needs the hook on every tool, because any call can be
+// the one that reaches a cap. NeededExtra then names the one PreToolUse *
+// group, whatever else the policy gates; the need holds while the budget
+// is paused, a project file's budget alone does not create it, and the
+// plugin's static registration does not cover it.
+func TestBudgetNeedsAnyToolRegistration(t *testing.T) {
+	dir := t.TempDir()
+	up := filepath.Join(dir, "overrides.yaml")
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	anyTool := Extra{Pre: []string{MatcherAnyTool}}
+
+	write(up, "version: 2\nbudget: {session: 5}\n")
+	if e := NeededExtra(up, "", nil); !reflect.DeepEqual(e, anyTool) {
+		t.Fatalf("budget: %+v", e)
+	}
+	if e := NeededExtra(up, "", allTwins); !reflect.DeepEqual(e, anyTool) {
+		t.Fatalf("budget, native rules installed: %+v", e)
+	}
+	// with every pack off and nothing else gated, the budget alone needs it
+	write(up, "version: 2\nbudget: {day: 20}\npacks: {secrets-read: off, persistence: off, cred-in-write: off}\n")
+	if e := NeededExtra(up, "", allTwins); !reflect.DeepEqual(e, anyTool) {
+		t.Fatalf("budget only: %+v", e)
+	}
+	// other gates do not add groups beside the wildcard (one spawn per call);
+	// the PostToolUse group is separate
+	write(up, `version: 2
+budget: {session: 5, day: 20, warn: 70}
+packs: {prompt-injection: on}
+subjects:
+  - {kind: mcp, name: github, tools: {'delete_*': deny}}
+  - {kind: tool, name: web, match: {tools: [WebFetch]}, domains: {deny: ['*.pastebin.com']}}
+`)
+	if e := NeededExtra(up, "", nil); !reflect.DeepEqual(e, Extra{Pre: []string{MatcherAnyTool}, Post: []string{MatcherPostWeb}}) {
+		t.Fatalf("budget with gates: %+v", e)
+	}
+	// a pause switches the budget off for a while, not the registration
+	now := time.Now().UTC().Truncate(time.Second)
+	write(up, "version: 2\nbudget: {session: 5}\ntemporary:\n  - {id: t-00000001, kind: budget_pause, until: \""+
+		now.Add(time.Hour).Format(time.RFC3339)+"\", added: \""+now.Format(time.RFC3339)+"\"}\n")
+	if e := NeededExtra(up, "", nil); !reflect.DeepEqual(e, anyTool) {
+		t.Fatalf("paused budget: %+v", e)
+	}
+	// the plugin's hooks.json has no * group: PluginUncovered says so
+	if got := PluginUncovered(NeededExtra(up, "", nil)); !reflect.DeepEqual(got, []string{MatcherAnyTool}) {
+		t.Fatalf("plugin: uncovered %v, want [*]", got)
+	}
+
+	// a project file's budget does not create the need: without one in the
+	// user file there is no budget
+	proj := filepath.Join(dir, "proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pp := filepath.Join(proj, manifest.ProjectOverridesFile)
+	write(pp, "version: 2\nbudget: {session: 2}\n")
+	if err := os.Remove(up); err != nil {
+		t.Fatal(err)
+	}
+	if e := NeededExtra(up, pp, nil); !reflect.DeepEqual(e, Extra{Pre: []string{MatcherFiles}}) {
+		t.Fatalf("project-only budget: %+v", e)
+	}
+	// a user file that does not parse has no budget; it registers the three
+	// tool groups as before
+	write(up, "version: 2\nbudget: {session: 1e3}\n")
+	if e := NeededExtra(up, "", nil); !reflect.DeepEqual(e, Extra{Pre: []string{MatcherFiles, MatcherWeb, MatcherMCP}}) {
+		t.Fatalf("malformed budget: %+v", e)
+	}
+}
+
+// TestBudgetInstallRoundTrip: an install made before the budget was set
+// lacks the * group (ExtraStatus names it missing: what a "run enforce
+// install again" note reads); installing with the budget's need moves our
+// hook into the one * group and keeps the five other registrations, the
+// prompt hook among them; with the budget removed the next install goes
+// back to the specific groups; uninstall restores the file byte for byte.
+func TestBudgetInstallRoundTrip(t *testing.T) {
+	p := copyFixture(t)
+	orig, _ := os.ReadFile(p)
+	up := filepath.Join(t.TempDir(), "overrides.yaml")
+
+	if _, err := InstallWith(p, testBinary, NeededExtra(up, "", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(up, []byte("version: 2\nbudget: {session: 5}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	need := NeededExtra(up, "", nil)
+	if _, missing, err := ExtraStatus(p, need); err != nil || !reflect.DeepEqual(missing, []string{"PreToolUse *"}) {
+		t.Fatalf("before the install: missing %v %v", missing, err)
+	}
+	ch, err := InstallWith(p, testBinary, need)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Removed) != 3 || !strings.Contains(strings.Join(ch.Added, "\n"), "(matcher *)") {
+		t.Fatalf("change: %+v", ch)
+	}
+	if present, missing, err := ExtraStatus(p, need); err != nil || len(missing) != 0 || !reflect.DeepEqual(present, []string{"PreToolUse *"}) {
+		t.Fatalf("after the install: present %v missing %v %v", present, missing, err)
+	}
+	st, err := Inspect(p)
+	if err != nil || !st.Complete || !st.PromptHook || !st.StartHook || !st.EndHook || !st.DeniedHook {
+		t.Fatalf("status: %+v %v", st, err)
+	}
+	if dups, _ := Duplicates(p); len(dups) != 0 {
+		t.Fatalf("duplicates: %v", dups)
+	}
+	if left, _ := UnhookedTools(p, []string{"Task", "Grep", "WebFetch", "mcp__x__y", "Read"}); len(left) != 0 {
+		t.Fatalf("tools without the hook: %v", left)
+	}
+	if ch, _ := InstallWith(p, testBinary, need); ch.Changed() {
+		t.Fatalf("second install changed: %+v", ch)
+	}
+
+	// the budget is removed: the next install drops the * group
+	if err := os.WriteFile(up, []byte("version: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ch, err = InstallWith(p, testBinary, NeededExtra(up, "", nil))
+	if err != nil || len(ch.Removed) != 1 || !strings.Contains(ch.Removed[0], "(matcher *)") {
+		t.Fatalf("budget removed: %+v %v", ch, err)
+	}
+	if st, _ := Inspect(p); !st.Complete {
+		t.Fatalf("status after: %+v", st)
+	}
+	if _, err := Uninstall(p); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(p)
+	if !bytes.Equal(orig, after) {
+		t.Fatalf("uninstall did not restore:\n%s", after)
+	}
+}
