@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -275,6 +276,177 @@ func TestIndexUnreadableCallsRecord(t *testing.T) {
 	en, _ := ix.Get(sid(1))
 	if en.UsagePartial || usageOf(t, en, modelTest).Input != 11 || en.Calls == nil {
 		t.Errorf("once readable: partial %v usage %+v calls %+v", en.UsagePartial, en.Usage, en.Calls)
+	}
+}
+
+// padded is line with a top-level "pad" field of n bytes added: a row that
+// is longer than a line cap and otherwise the same row.
+func padded(t *testing.T, line string, n int) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(line), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["pad"] = strings.Repeat("x", n)
+	return jsonLine(m)
+}
+
+// A line of the record over Options.MaxLine is not read, so the session's
+// totals are a floor: a "came" row loses its own tokens, a link row loses
+// the way from the next "came" row to its model. The calls after it are
+// still counted.
+func TestIndexCallsLineOverMaxLine(t *testing.T) {
+	const callModel = "claude-test-2"
+	maxLine := func(o *Options) { o.MaxLine = 1024 }
+	main := userPrompt(0, "/p", "hello") + usageRow(1, modelTest, "msg_1", 1, 2, 0, 0, 0, true)
+	second := callSent(5, "a2", callModel) + callLink(6, "b2", "a2") + callCame(7, "c2", "b2", "req_2", 7, 3)
+
+	t.Run("came row", func(t *testing.T) {
+		e := newEnv(t)
+		writeSession(t, e.projects, "-p", sid(1), main)
+		writeCalls(t, e, "-p", sid(1), callSent(2, "a1", callModel)+callLink(3, "b1", "a1")+
+			padded(t, callCame(4, "c1", "b1", "req_1", 100, 20), 4096)+second)
+		ix, _ := e.update(t, maxLine)
+		en, _ := ix.Get(sid(1))
+		if !en.UsagePartial || en.SkippedLines != 1 || en.UsageSkipped != 0 {
+			t.Errorf("partial %v skipped lines %d usage %d, want true 1 0", en.UsagePartial, en.SkippedLines, en.UsageSkipped)
+		}
+		if got, want := usageOf(t, en, callModel), (ModelUsage{Model: callModel, Input: 7, Output: 3, Messages: 1}); got != want {
+			t.Errorf("calls: %+v, want %+v", got, want)
+		}
+		// the same record under the default cap is counted in full
+		ix, _ = e.update(t, func(o *Options) { o.Dir = filepath.Join(e.root, "second", "index") })
+		en, _ = ix.Get(sid(1))
+		if got := usageOf(t, en, callModel); en.UsagePartial || got.Input != 107 || got.Messages != 2 {
+			t.Errorf("under the default cap: partial %v calls %+v", en.UsagePartial, got)
+		}
+	})
+	t.Run("link row", func(t *testing.T) {
+		e := newEnv(t)
+		writeSession(t, e.projects, "-p", sid(1), main)
+		writeCalls(t, e, "-p", sid(1), callSent(2, "a1", callModel)+padded(t, callLink(3, "b1", "a1"), 4096)+
+			callCame(4, "c1", "b1", "req_1", 100, 20)+second)
+		ix, _ := e.update(t, maxLine)
+		en, _ := ix.Get(sid(1))
+		// one line not read, and one call whose model cannot be found
+		if !en.UsagePartial || en.SkippedLines != 1 || en.UsageSkipped != 1 {
+			t.Errorf("partial %v skipped lines %d usage %d, want true 1 1", en.UsagePartial, en.SkippedLines, en.UsageSkipped)
+		}
+		if got, want := usageOf(t, en, callModel), (ModelUsage{Model: callModel, Input: 7, Output: 3, Messages: 1}); got != want {
+			t.Errorf("calls: %+v, want %+v", got, want)
+		}
+	})
+}
+
+// A record that was rewritten is read again from its start: one that is
+// shorter than what was read, and one whose mtime went back. Resuming
+// either at the stored offset, with the stored request, would keep the old
+// totals and add part of the new file to them.
+func TestIndexCallsRecordRewritten(t *testing.T) {
+	const callModel = "claude-test-2"
+	first := callSent(2, "a1", callModel) + callLink(3, "b1", "a1") + callCame(4, "c1", "b1", "req_1", 100, 20) +
+		callSent(5, "a2", callModel) + callLink(6, "b2", "a2") + callCame(7, "c2", "b2", "req_2", 7, 3)
+	for name, c := range map[string]struct {
+		rewrite string
+		mtime   time.Duration
+		want    ModelUsage
+		lastID  string
+	}{
+		"shorter": {
+			callSent(2, "x1", callModel) + callLink(3, "y1", "x1") + callCame(4, "z1", "y1", "req_9", 50, 5),
+			time.Second, ModelUsage{Model: callModel, Input: 50, Output: 5, Messages: 1}, "req_9",
+		},
+		"mtime went back": {
+			callSent(2, "x1", callModel) + callLink(3, "y1", "x1") + callCame(4, "z1", "y1", "req_7", 1000, 1) +
+				callSent(5, "x2", callModel) + callLink(6, "y2", "x2") + callCame(7, "z2", "y2", "req_8", 2000, 2) +
+				callSent(8, "x3", callModel) + callLink(9, "y3", "x3") + callCame(10, "z3", "y3", "req_9", 4000, 4),
+			-10 * time.Second, ModelUsage{Model: callModel, Input: 7000, Output: 7, Messages: 3}, "req_9",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+usageRow(1, modelTest, "msg_1", 1, 2, 0, 0, 0, true))
+			cp := writeCalls(t, e, "-p", sid(1), first)
+			ix, _ := e.update(t)
+			en, _ := ix.Get(sid(1))
+			if got := usageOf(t, en, callModel); got != (ModelUsage{Model: callModel, Input: 107, Output: 23, Messages: 2}) {
+				t.Fatalf("before the rewrite: %+v", got)
+			}
+			before, err := os.Stat(cp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cp, []byte(c.rewrite), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m := before.ModTime().Add(c.mtime)
+			if err := os.Chtimes(cp, m, m); err != nil {
+				t.Fatal(err)
+			}
+			if shorter := int64(len(c.rewrite)) < before.Size(); shorter != (name == "shorter") {
+				t.Fatalf("the rewrite is %d bytes, the record was %d", len(c.rewrite), before.Size())
+			}
+			ix, st := e.update(t)
+			if want := (Stats{Sessions: 1, Rebuilt: 1}); st != want {
+				t.Errorf("stats %+v, want %+v", st, want)
+			}
+			en, _ = ix.Get(sid(1))
+			if got := usageOf(t, en, callModel); got != c.want {
+				t.Errorf("calls %+v, want %+v", got, c.want)
+			}
+			if en.UsagePartial || en.Calls == nil || en.Calls.Offset != int64(len(c.rewrite)) || en.Calls.Last.ID != c.lastID {
+				t.Errorf("partial %v calls %+v", en.UsagePartial, en.Calls)
+			}
+			if got := usageOf(t, en, modelTest); got != (ModelUsage{Model: modelTest, Input: 1, Output: 2, Messages: 1}) {
+				t.Errorf("the session's own message: %+v", got)
+			}
+		})
+	}
+}
+
+// Reading more of a record does not touch the state it resumes from. An
+// append works on a copy of the entry and commits on success, and an Entry
+// handed out by Get shares the state's rows, so the rows a read starts from
+// must stay as they were; at the bound of tally.MaxOpenCalls a read drops
+// the oldest row by moving the others down in place.
+func TestReadCallsLeavesPreviousStateAlone(t *testing.T) {
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+usageRow(1, modelTest, "msg_1", 1, 2, 0, 0, 0, true))
+	record := callSent(0, "u0", modelTest)
+	for i := 1; i < tally.MaxOpenCalls; i++ {
+		record += callLink(i, fmt.Sprintf("u%d", i), fmt.Sprintf("u%d", i-1))
+	}
+	cp := writeCalls(t, e, "-p", sid(1), record)
+	ix, _ := e.update(t)
+	en, _ := ix.Get(sid(1))
+	prev := en.Calls
+	if prev == nil || len(prev.Pairing.Open) != tally.MaxOpenCalls {
+		t.Fatalf("the state is not at the bound: %+v", prev)
+	}
+	held := *prev
+	held.Pairing = prev.Pairing.Clone()
+
+	appendFile(t, cp, callSent(100, "v0", modelTest)+callLink(101, "v1", "v0")+callCame(102, "v2", "v1", "req_1", 5, 5))
+	refs, err := transcript.DiscoverAll(e.projects)
+	if err != nil || len(refs) != 1 || refs[0].Calls == nil {
+		t.Fatalf("discover: %v %+v", err, refs)
+	}
+	ne := en
+	ne.Usage = append([]ModelUsage(nil), en.Usage...)
+	b := ix.newBuilder(&ne, &sink{})
+	cs, err := b.readCalls(refs[0].Calls, prev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open := cs.Pairing.Open; len(open) != tally.MaxOpenCalls || open[len(open)-1].UUID != "v2" || open[0].UUID != "u3" || cs.Last.ID != "req_1" {
+		t.Fatalf("the new state: last %+v open %d rows, first %+v", cs.Last, len(open), open[0])
+	}
+	if !reflect.DeepEqual(*prev, held) {
+		t.Errorf("the read changed the state it resumed from: first row %+v, was %+v; offset %d, was %d",
+			prev.Pairing.Open[0], held.Pairing.Open[0], prev.Offset, held.Offset)
+	}
+	if got := usageOf(t, en, modelTest); got.Input != 1 {
+		t.Errorf("the entry the copy was made from: %+v", got)
 	}
 }
 
