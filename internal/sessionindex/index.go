@@ -53,7 +53,7 @@ const (
 	metaFile    = "meta.json"
 	textDir     = "text"
 	lockFile    = ".lock"
-	metaVersion = 5 // 5: token usage per model; 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
+	metaVersion = 6 // 6: the model-calls record is counted; 5: token usage per model; 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
 	titleLen    = 240
 )
 
@@ -87,6 +87,14 @@ type FileState struct {
 	// Last is the message the file's newest assistant rows belong to, so an
 	// append that continues it is not counted twice.
 	Last MsgUsage `json:"last_msg,omitzero"`
+}
+
+// CallsState is the resume state of a session's model-calls record
+// (transcript.SessionFiles.Calls): the file's FileState, whose Last is the
+// request being counted, and the rows a later "came" row may still reach.
+type CallsState struct {
+	FileState
+	Pairing tally.Calls `json:"pairing,omitzero"`
 }
 
 // ModelUsage is the tokens one model used in a session, each API message
@@ -139,15 +147,23 @@ type Entry struct {
 	// set when more were found. A finding never holds the matched text.
 	Findings       []Finding `json:"findings,omitempty"`
 	FindingsCapped bool      `json:"findings_capped,omitempty"`
-	// Usage is the tokens per model, main file and subagent files together,
-	// in first-seen order. UsagePartial is set when the index did not read
-	// every row (a tail read or a skipped line): the totals are then a floor.
+	// Usage is the tokens per model, main file, subagent files
+	// and the model-calls record together, in first-seen order. UsagePartial
+	// is set when the index did not read every row (a tail read, a skipped
+	// line, an unread model-calls record): the totals are then a floor.
 	// LastMsg is the main file's FileState.Last.
 	Usage        []ModelUsage `json:"usage,omitempty"`
 	UsagePartial bool         `json:"usage_partial,omitempty"`
 	// UsageSkipped counts usage blocks that could not be counted.
 	UsageSkipped int      `json:"usage_skipped,omitempty"`
 	LastMsg      MsgUsage `json:"last_msg,omitzero"`
+	// Calls is the session's model-calls record, where Claude Code writes
+	// the model calls that are no assistant row (a compaction's own call);
+	// nil when the session has none. Its tokens are in Usage, one count per
+	// request id. CallsUnread is set while the record is listed and could
+	// not be read: the totals are then a floor.
+	Calls       *CallsState `json:"calls,omitempty"`
+	CallsUnread bool        `json:"calls_unread,omitempty"`
 }
 
 // MaxFindings is the most findings one entry keeps.
@@ -455,11 +471,24 @@ func needsRebuild(e *Entry, ref *transcript.SessionFiles) bool {
 			return true
 		}
 	}
+	if c := e.Calls; c != nil {
+		f := ref.Calls
+		if f == nil || f.Size < c.Size || f.ModTime.Before(c.Mtime) || c.Offset > f.Size {
+			return true
+		}
+	}
 	return false
 }
 
 func unchanged(e *Entry, ref *transcript.SessionFiles) bool {
 	if ref.Main.Size != e.Size || !ref.Main.ModTime.Equal(e.Mtime) || len(ref.SubagentFiles) != len(e.SubagentFiles) {
+		return false
+	}
+	// a record that could not be read is tried again
+	if e.CallsUnread || (e.Calls == nil) != (ref.Calls == nil) {
+		return false
+	}
+	if c := e.Calls; c != nil && (ref.Calls.Size != c.Size || !ref.Calls.ModTime.Equal(c.Mtime)) {
 		return false
 	}
 	for i, f := range ref.SubagentFiles {
@@ -536,6 +565,11 @@ func (ix *Index) rebuild(ref *transcript.SessionFiles) error {
 			continue         // a subagent file that vanished between listing and reading
 		}
 		e.SubagentFiles = append(e.SubagentFiles, FileState{Name: f.Name, Size: f.Size, Mtime: f.ModTime, Offset: off, Last: last})
+	}
+	if ref.Calls != nil {
+		// a record that cannot be read counts nothing and is tried again
+		cs, err := b.readCalls(ref.Calls, nil)
+		e.Calls, e.CallsUnread = cs, err != nil
 	}
 	ix.finishEntry(e, s)
 	if err := w.Flush(); err != nil {
@@ -618,6 +652,18 @@ func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
 		}
 		ne.SubagentFiles = append(ne.SubagentFiles, FileState{Name: sf.Name, Size: sf.Size, Mtime: sf.ModTime, Offset: off, Last: last})
 	}
+	ne.CallsUnread = false
+	if c := ref.Calls; c != nil && (e.Calls == nil || e.Calls.Size != c.Size || !e.Calls.Mtime.Equal(c.ModTime)) {
+		cs, err := b.readCalls(c, e.Calls)
+		switch {
+		case err == nil:
+			ne.Calls = cs
+		case errors.Is(err, errShrunk):
+			return fail(err)
+		default:
+			ne.CallsUnread = true // what was counted before stays; tried again next time
+		}
+	}
 	ix.finishEntry(&ne, s)
 	if err := w.Flush(); err != nil {
 		return fail(err)
@@ -634,7 +680,7 @@ func (ix *Index) finishEntry(e *Entry, s *sink) {
 	e.TextCapped = s.capped
 	e.Subagents = len(e.SubagentFiles)
 	e.Truncated = e.TailRead || e.TextCapped
-	e.UsagePartial = e.TailRead || e.SkippedLines > 0 || e.UsageSkipped > 0
+	e.UsagePartial = e.TailRead || e.SkippedLines > 0 || e.UsageSkipped > 0 || e.CallsUnread
 	if e.Models == nil {
 		e.Models = []string{}
 	}

@@ -158,11 +158,17 @@ const toolUnknown = "unknown"
 
 const maxTarget = 120
 
-// readFile streams one file from offset from and returns the new resume
-// offset. A file read from 0 that is larger than maxRead is read as head
-// (metadata only, main file) plus its last maxRead bytes, and the entry is
-// marked TailRead.
+// readFile streams one transcript file from offset from and returns the new
+// resume offset. A file read from 0 that is larger than maxRead is read as
+// head (metadata only, main file) plus its last maxRead bytes, and the entry
+// is marked TailRead.
 func (b *builder) readFile(path string, isMain bool, from int64) (int64, error) {
+	return b.read(path, from, isMain, func(lr *transcript.LineReader, metaOnly bool) { b.scan(lr, isMain, metaOnly) })
+}
+
+// read opens path and gives scan its lines from offset from, with the
+// bounds of readFile; head asks for the metadata scan of a tail-read file.
+func (b *builder) read(path string, from int64, head bool, scan func(lr *transcript.LineReader, metaOnly bool)) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return from, err
@@ -177,12 +183,12 @@ func (b *builder) readFile(path string, isMain bool, from int64) (int64, error) 
 	discard := false
 	if from == 0 && size > b.maxRead {
 		tailStart := size - b.maxRead
-		if isMain {
-			head := b.headCap
-			if head > tailStart {
-				head = tailStart
+		if head {
+			n := b.headCap
+			if n > tailStart {
+				n = tailStart
 			}
-			b.scan(transcript.NewLineReader(bufio.NewReaderSize(io.LimitReader(f, head), 64<<10), b.maxLine), isMain, true)
+			scan(transcript.NewLineReader(bufio.NewReaderSize(io.LimitReader(f, n), 64<<10), b.maxLine), true)
 		}
 		base = tailStart
 		discard = true
@@ -198,8 +204,48 @@ func (b *builder) readFile(path string, isMain bool, from int64) (int64, error) 
 	if discard {
 		lr.Next() // the partial first line of the tail
 	}
-	b.scan(lr, isMain, false)
+	scan(lr, false)
 	return base + lr.Consumed, nil
+}
+
+// readCalls counts a session's model-calls record from prev's offset (nil:
+// from the start) and returns its new state. Only tokens are read from it:
+// nothing of the record goes to the search text or to leak watch. On an
+// error the entry's counts are as they were.
+func (b *builder) readCalls(f *transcript.FileRef, prev *CallsState) (*CallsState, error) {
+	cs := &CallsState{FileState: FileState{Name: f.Name}}
+	if prev != nil {
+		cs.Offset, cs.Last, cs.Pairing = prev.Offset, prev.Last, prev.Pairing.Clone()
+	}
+	e := b.e
+	usage, skippedUsage, skippedLines, tail := append([]ModelUsage(nil), e.Usage...), e.UsageSkipped, e.SkippedLines, e.TailRead
+	b.last = &cs.Last
+	off, err := b.read(f.Resolved, cs.Offset, false, func(lr *transcript.LineReader, _ bool) { b.scanCalls(lr, &cs.Pairing) })
+	if err != nil {
+		e.Usage, e.UsageSkipped, e.SkippedLines, e.TailRead = usage, skippedUsage, skippedLines, tail
+		return nil, err
+	}
+	cs.Size, cs.Mtime, cs.Offset = f.Size, f.ModTime, off
+	return cs, nil
+}
+
+// scanCalls reads the lines of a model-calls record. Every line goes to
+// tally.Calls: a row without tokens may link a later row to its model.
+func (b *builder) scanCalls(lr *transcript.LineReader, c *tally.Calls) {
+	for {
+		line, tooLong, partial, ok := lr.Next()
+		if !ok || partial {
+			return // a final line without a newline is read again next time
+		}
+		if tooLong {
+			b.e.SkippedLines++
+			continue
+		}
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		b.count(c.Line(line))
+	}
 }
 
 func (b *builder) scan(lr *transcript.LineReader, isMain, metaOnly bool) {
