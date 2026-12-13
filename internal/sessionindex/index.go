@@ -98,9 +98,14 @@ type FileState struct {
 // CallsState is the resume state of a session's model-calls record
 // (transcript.SessionFiles.Calls): the file's FileState, whose Last is the
 // request being counted, and the rows a later "came" row may still reach.
+// TailRead is set when the record was larger than Options.MaxRead and only
+// its tail was read: calls in the unread head are not counted. It marks the
+// totals a floor and leaves Entry.TailRead, which is about the transcript's
+// text, alone.
 type CallsState struct {
 	FileState
-	Pairing tally.Calls `json:"pairing,omitzero"`
+	TailRead bool        `json:"tail_read,omitempty"`
+	Pairing  tally.Calls `json:"pairing,omitzero"`
 }
 
 // ModelUsage is the tokens one model used in a session, each API message
@@ -155,8 +160,9 @@ type Entry struct {
 	FindingsCapped bool      `json:"findings_capped,omitempty"`
 	// Usage is the tokens per model, main file, subagent files
 	// and the model-calls record together, in first-seen order. UsagePartial
-	// is set when the index did not read every row (a tail read, a skipped
-	// line, an unread model-calls record): the totals are then a floor.
+	// is set when the index did not read every row (a tail read of a
+	// transcript file or of the model-calls record, a skipped line, an
+	// unread model-calls record): the totals are then a floor.
 	// LastMsg is the main file's FileState.Last.
 	Usage        []ModelUsage `json:"usage,omitempty"`
 	UsagePartial bool         `json:"usage_partial,omitempty"`
@@ -686,7 +692,7 @@ func (ix *Index) finishEntry(e *Entry, s *sink) {
 	e.TextCapped = s.capped
 	e.Subagents = len(e.SubagentFiles)
 	e.Truncated = e.TailRead || e.TextCapped
-	e.UsagePartial = e.TailRead || e.SkippedLines > 0 || e.UsageSkipped > 0 || e.CallsUnread
+	e.UsagePartial = e.TailRead || e.SkippedLines > 0 || e.UsageSkipped > 0 || e.CallsUnread || (e.Calls != nil && e.Calls.TailRead)
 	if e.Models == nil {
 		e.Models = []string{}
 	}

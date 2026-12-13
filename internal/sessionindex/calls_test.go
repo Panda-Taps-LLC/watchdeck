@@ -338,6 +338,58 @@ func TestIndexCallsLineOverMaxLine(t *testing.T) {
 	})
 }
 
+// A record larger than Options.MaxRead is read from its tail, so the
+// session's totals are a floor, and stay one after the record grows. The
+// transcript itself was read in full: the entry is not marked truncated.
+func TestIndexCallsRecordOverMaxRead(t *testing.T) {
+	const callModel = "claude-test-2"
+	call := func(n int) string {
+		a, b, c := fmt.Sprintf("a%d", n), fmt.Sprintf("b%d", n), fmt.Sprintf("c%d", n)
+		return callSent(10*n, a, callModel) + callLink(10*n+1, b, a) +
+			padded(t, callCame(10*n+2, c, b, fmt.Sprintf("req_%d", n), 1<<n, 1), 1000)
+	}
+	e := newEnv(t)
+	mainPath := writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+usageRow(1, modelTest, "msg_1", 1, 2, 0, 0, 0, true))
+	record := ""
+	for n := 1; n <= 6; n++ {
+		record += call(n)
+	}
+	cp := writeCalls(t, e, "-p", sid(1), record)
+	// the tail starts ten bytes before the end of the fourth call's "came"
+	// row: what is read is exactly the fifth and the sixth call
+	tail := int64(len(call(5)) + len(call(6)) + 10)
+	if st, err := os.Stat(mainPath); err != nil || st.Size() >= tail {
+		t.Fatalf("the main file must fit under the cap: %v", err)
+	}
+	opts := func(o *Options) { o.MaxRead = tail }
+	check := func(when string, ix *Index, in, msgs int64) {
+		t.Helper()
+		en, _ := ix.Get(sid(1))
+		if got, want := usageOf(t, en, callModel), (ModelUsage{Model: callModel, Input: in, Output: msgs, Messages: msgs}); got != want {
+			t.Errorf("%s: calls %+v, want %+v", when, got, want)
+		}
+		if !en.UsagePartial || en.SkippedLines != 0 || en.UsageSkipped != 0 {
+			t.Errorf("%s: partial %v skipped lines %d usage %d, want true 0 0", when, en.UsagePartial, en.SkippedLines, en.UsageSkipped)
+		}
+		if en.TailRead || en.Truncated {
+			t.Errorf("%s: tail_read %v truncated %v for a transcript that was read in full", when, en.TailRead, en.Truncated)
+		}
+		if en.Calls == nil || !en.Calls.TailRead {
+			t.Errorf("%s: the record's own state does not say it was read from its tail: %+v", when, en.Calls)
+		}
+	}
+	ix, _ := e.update(t, opts)
+	check("first read", ix, 1<<5+1<<6, 2)
+
+	appendFile(t, cp, call(7))
+	bumpMtime(t, cp, time.Second)
+	ix, st := e.update(t, opts)
+	if st.Appended != 1 {
+		t.Errorf("a grown record: %+v", st)
+	}
+	check("after an append", ix, 1<<5+1<<6+1<<7, 3)
+}
+
 // A record that was rewritten is read again from its start: one that is
 // shorter than what was read, and one whose mtime went back. Resuming
 // either at the stored offset, with the stored request, would keep the old

@@ -163,12 +163,13 @@ const maxTarget = 120
 // head (metadata only, main file) plus its last maxRead bytes, and the entry
 // is marked TailRead.
 func (b *builder) readFile(path string, isMain bool, from int64) (int64, error) {
-	return b.read(path, from, isMain, func(lr *transcript.LineReader, metaOnly bool) { b.scan(lr, isMain, metaOnly) })
+	return b.read(path, from, isMain, &b.e.TailRead, func(lr *transcript.LineReader, metaOnly bool) { b.scan(lr, isMain, metaOnly) })
 }
 
 // read opens path and gives scan its lines from offset from, with the
-// bounds of readFile; head asks for the metadata scan of a tail-read file.
-func (b *builder) read(path string, from int64, head bool, scan func(lr *transcript.LineReader, metaOnly bool)) (int64, error) {
+// bounds of readFile; head asks for the metadata scan of a tail-read file,
+// and tail is set when only the file's last maxRead bytes were read.
+func (b *builder) read(path string, from int64, head bool, tail *bool, scan func(lr *transcript.LineReader, metaOnly bool)) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return from, err
@@ -192,7 +193,7 @@ func (b *builder) read(path string, from int64, head bool, scan func(lr *transcr
 		}
 		base = tailStart
 		discard = true
-		b.e.TailRead = true
+		*tail = true
 	}
 	if from > size {
 		return from, errShrunk
@@ -210,19 +211,22 @@ func (b *builder) read(path string, from int64, head bool, scan func(lr *transcr
 
 // readCalls counts a session's model-calls record from prev's offset (nil:
 // from the start) and returns its new state. Only tokens are read from it:
-// nothing of the record goes to the search text or to leak watch. On an
-// error the entry's counts are as they were.
+// nothing of the record goes to the search text or to leak watch. A record
+// larger than maxRead is read from its tail, which is noted in the record's
+// own state and not in the entry's TailRead: the transcript's text is not
+// truncated by it, only the totals are a floor. On an error the entry's
+// counts are as they were.
 func (b *builder) readCalls(f *transcript.FileRef, prev *CallsState) (*CallsState, error) {
 	cs := &CallsState{FileState: FileState{Name: f.Name}}
 	if prev != nil {
-		cs.Offset, cs.Last, cs.Pairing = prev.Offset, prev.Last, prev.Pairing.Clone()
+		cs.Offset, cs.Last, cs.TailRead, cs.Pairing = prev.Offset, prev.Last, prev.TailRead, prev.Pairing.Clone()
 	}
 	e := b.e
-	usage, skippedUsage, skippedLines, tail := append([]ModelUsage(nil), e.Usage...), e.UsageSkipped, e.SkippedLines, e.TailRead
+	usage, skippedUsage, skippedLines := append([]ModelUsage(nil), e.Usage...), e.UsageSkipped, e.SkippedLines
 	b.last = &cs.Last
-	off, err := b.read(f.Resolved, cs.Offset, false, func(lr *transcript.LineReader, _ bool) { b.scanCalls(lr, &cs.Pairing) })
+	off, err := b.read(f.Resolved, cs.Offset, false, &cs.TailRead, func(lr *transcript.LineReader, _ bool) { b.scanCalls(lr, &cs.Pairing) })
 	if err != nil {
-		e.Usage, e.UsageSkipped, e.SkippedLines, e.TailRead = usage, skippedUsage, skippedLines, tail
+		e.Usage, e.UsageSkipped, e.SkippedLines = usage, skippedUsage, skippedLines
 		return nil, err
 	}
 	cs.Size, cs.Mtime, cs.Offset = f.Size, f.ModTime, off
