@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/money"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 )
@@ -371,6 +372,12 @@ func ListTemporaries(in Input) []TemporaryView {
 
 // temporarySentence says what a temporary does, in the Rules page's voice.
 func temporarySentence(t manifest.Temporary) string {
+	switch t.Kind {
+	case manifest.TempBudgetExtra:
+		return "Budget raised by $" + money.FormatUSD(t.ExtraMicro) + " for one session"
+	case manifest.TempBudgetPause:
+		return "Budget paused for every session"
+	}
 	if t.Kind == manifest.TempGrant {
 		var parts []string
 		g := t.Grant
