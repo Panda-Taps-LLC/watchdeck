@@ -163,6 +163,7 @@ type Policy struct {
 	ruleOv   [2]map[string]manifest.Toggle
 	rules    []Rule
 	temps    []manifest.Temporary // the user file's temporaries in force at NewAt's now
+	budget   *manifest.Budget     // the user file's budget, its session cap lowered by the project file's; nil = no budget (budget.go)
 }
 
 // Rule is a user-written rule with its source.
@@ -270,6 +271,9 @@ func New(user, project Layer) (*Policy, []Warning) { return NewAt(time.Now(), us
 //     runs in `run`; that choice is the user's): ignored;
 //   - launch an MCP server (launch is dropped);
 //   - set the mode (shadow mode is the user file's choice): ignored;
+//   - create a spend budget, raise the session cap, or set the day cap or
+//     the warning threshold: its budget.session only lowers the session cap
+//     of a user file that has a budget (mergeBudget); the rest is ignored;
 //   - disable or weaken a rule pack or a rule: a pack or rule toggle is kept
 //     only when it leaves the pack or rule enabled and its action, if set, is
 //     at least as strong as the default action of every rule it covers (and,
@@ -320,6 +324,7 @@ func NewAt(now time.Time, user, project Layer) (*Policy, []Warning) {
 	if project.File.Mode != "" {
 		warn("mode", "only the user file can set the mode")
 	}
+	p.budget = mergeBudget(user.File.Budget, project.File.Budget, warn)
 
 	p.packs[0] = cloneToggles(user.File.Packs)
 	p.ruleOv[0] = cloneToggles(user.File.RuleOverrides)

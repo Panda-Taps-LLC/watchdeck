@@ -157,15 +157,21 @@ type Matchers struct {
 	Web          bool     // PreToolUse WebFetch|WebSearch
 	MCP          bool     // PreToolUse mcp__.*
 	Other        []string // PreToolUse for other tools named by a gate or rule, sorted
-	All          bool     // a gate or rule names tools by a wildcard: PreToolUse for every tool
+	All          bool     // a gate or rule names tools by a wildcard, or the user file has a spend budget: PreToolUse for every tool
 	PostWebFetch bool     // PostToolUse WebFetch|WebSearch (the prompt-injection pack)
 }
 
 // ExtraMatchers reports which registrations the policy needs: a tool group
 // is registered only when some enabled pack rule, gate or user rule could
-// have an opinion on one of its tools.
+// have an opinion on one of its tools. A spend budget in the user file
+// (Plan 11) needs every tool: any call can be the one that reaches a cap.
+// That need does not move with the clock or the directory: it holds while
+// the budget is paused, and a project file's budget never creates it.
 func (p *Policy) ExtraMatchers(cfg rules.Config) Matchers {
 	var m Matchers
+	if p != nil && p.budget != nil {
+		m.All = true
+	}
 	for _, t := range FileTools {
 		m.Files = m.Files || p.Relevant(cfg, t)
 	}

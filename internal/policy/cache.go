@@ -28,8 +28,11 @@ import (
 // gained Mode (shadow mode); a version 1 doc from an older binary may hold
 // a parse error for a file this binary reads. 3: PolicyFile gained
 // Temporary (Plan 08); a version 2 doc may hold "unknown field" for a file
-// with a temporary: list.
-const CacheVersion = 3
+// with a temporary: list. 4: PolicyFile gained Budget and Temporary gained
+// ExtraMicro and two kinds (Plan 11); a version 3 doc may hold "unknown
+// field" for a file with a budget: block, or a kind error for one with a
+// budget temporary.
+const CacheVersion = 4
 
 // CacheFile is the cache's file name under the state dir.
 const CacheFile = "policy-cache.json"

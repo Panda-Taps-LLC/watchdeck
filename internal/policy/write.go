@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/money"
 )
 
 // Edit is one change to a policy file. Exactly one group is used:
@@ -31,6 +32,11 @@ import (
 //     empty; times are kept in UTC to the second; the same entry again is
 //     no change, another entry with its id an error) or remove the entry
 //     with that id (an unknown id is no change). Plan 08.
+//   - SetBudget / ClearBudget (Kind ""): replace the budget: block with a
+//     valid one (manifest.Budget.Validate; the same block again is no
+//     change), or remove the block together with every budget temporary
+//     (nothing to remove is no change). Plan 11; budget.go has the
+//     file-level writers.
 type Edit struct {
 	Kind Kind
 	Name string
@@ -53,6 +59,9 @@ type Edit struct {
 
 	AddTemporary *manifest.Temporary // a temporary: entry to add
 	EndTemporary string              // the id of a temporary: entry to remove
+
+	SetBudget   *manifest.Budget // the budget: block to write
+	ClearBudget bool             // remove the budget: block and every budget temporary
 }
 
 // Apply applies e to f in place. changed is false (and f untouched) when the
@@ -80,6 +89,10 @@ func Apply(f *File, e Edit) (changed bool, err error) {
 		changed, err = applyAddTemporary(&next, *e.AddTemporary)
 	case e.EndTemporary != "":
 		changed = applyEndTemporary(&next, e.EndTemporary)
+	case e.SetBudget != nil:
+		changed, err = applySetBudget(&next, *e.SetBudget)
+	case e.ClearBudget:
+		changed = applyClearBudget(&next)
 	default:
 		return false, errors.New("edit: nothing to change")
 	}
@@ -109,6 +122,42 @@ func applyMode(f *File, mode string) (bool, error) {
 	}
 	f.Mode = want
 	return true, nil
+}
+
+// applySetBudget replaces the budget: block; an invalid block is refused
+// here, before a render could round it.
+func applySetBudget(f *File, b manifest.Budget) (bool, error) {
+	if err := b.Validate(); err != nil {
+		return false, errors.New("edit: " + err.Error())
+	}
+	if f.Budget != nil && *f.Budget == b {
+		return false, nil
+	}
+	f.Budget = &b
+	return true, nil
+}
+
+// budgetTemporary reports whether t is a budget extra or a budget pause.
+func budgetTemporary(t manifest.Temporary) bool {
+	return t.Kind == manifest.TempBudgetExtra || t.Kind == manifest.TempBudgetPause
+}
+
+// applyClearBudget removes the budget: block and every budget temporary:
+// an extra or a pause left behind would come back to life with the next
+// budget.
+func applyClearBudget(f *File) bool {
+	changed := f.Budget != nil
+	f.Budget = nil
+	var keep []manifest.Temporary
+	for _, t := range f.Temporary {
+		if budgetTemporary(t) {
+			changed = true
+			continue
+		}
+		keep = append(keep, t)
+	}
+	f.Temporary = keep
+	return changed
 }
 
 // applyTemporaryCanon is t with UTC times cut to the second and its ID
@@ -311,9 +360,22 @@ func applyToggle(m *map[string]manifest.Toggle, key string, t *manifest.Toggle) 
 // check renders f as v2, parses it back strictly, requires a byte-identical
 // re-render, compiles every rule regex and requires the packs and
 // rule_overrides to be a valid internal/rules configuration (known packs
-// and rules): a file that fails here is never written.
+// and rules): a file that fails here is never written. Amounts are checked
+// before the render, which would round one the file cannot spell: the
+// budget must be valid and a temporary's extra an amount money.ParseUSD
+// returns (or 0).
 func check(f File) error {
 	f.Version = 2
+	if f.Budget != nil {
+		if err := f.Budget.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, t := range f.Temporary {
+		if t.ExtraMicro != 0 && !money.ValidUSD(t.ExtraMicro) {
+			return errors.New("temporary." + t.ID + ".extra: must be " + money.USDRule)
+		}
+	}
 	text := Render(f)
 	back, err := manifest.ParsePolicyFile([]byte(text))
 	if err != nil {
@@ -508,7 +570,9 @@ func writeBackup(path, tag string, data []byte) (string, error) {
 
 // Render writes f as a version 2 file: a header comment, version: 2,
 // mode: shadow when the file is in shadow mode (enforce, the default, is
-// never written), then packs and rule_overrides (sorted by id), rules (file order), defaults,
+// never written), the budget: block when there is one (amounts as decimal
+// dollars with two to four decimals, money.FormatUSD), then packs and
+// rule_overrides (sorted by id), rules (file order), defaults,
 // and subjects sorted by kind (skill, command, mcp, tool, agent) then name,
 // then temporary (file order).
 // Strings are double-quoted. Render(ParsePolicyFile(Render(f))) ==
@@ -519,6 +583,18 @@ func Render(f File) string {
 	b.WriteString("version: 2\n")
 	if f.Mode == manifest.ModeShadow {
 		b.WriteString("mode: shadow\n")
+	}
+	if f.Budget != nil {
+		b.WriteString("budget:\n")
+		if f.Budget.SessionMicro != 0 {
+			b.WriteString("  session: " + money.FormatUSD(f.Budget.SessionMicro) + "\n")
+		}
+		if f.Budget.DayMicro != 0 {
+			b.WriteString("  day: " + money.FormatUSD(f.Budget.DayMicro) + "\n")
+		}
+		if f.Budget.WarnPercent != 0 {
+			b.WriteString("  warn: " + strconv.Itoa(f.Budget.WarnPercent) + "\n")
+		}
 	}
 	renderToggles(&b, "packs", f.Packs)
 	renderToggles(&b, "rule_overrides", f.RuleOverrides)
@@ -590,6 +666,9 @@ func renderTemporary(b *strings.Builder, t manifest.Temporary) {
 	}
 	if t.Session != "" {
 		fmt.Fprintf(b, "    session: %q\n", t.Session)
+	}
+	if t.ExtraMicro != 0 {
+		b.WriteString("    extra: " + money.FormatUSD(t.ExtraMicro) + "\n")
 	}
 	fmt.Fprintf(b, "    until: %q\n", t.Until.UTC().Format(time.RFC3339))
 	fmt.Fprintf(b, "    added: %q\n", t.Added.UTC().Format(time.RFC3339))

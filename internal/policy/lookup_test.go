@@ -355,6 +355,9 @@ func FuzzParsePolicyFile(f *testing.F) {
 	f.Add([]byte("version: 2\n---\nversion: 2\n"))
 	f.Add([]byte("version: 2\nmode: shadow\npacks: {exfil: on}\n"))
 	f.Add([]byte("version: 2\ntemporary:\n  - {id: t-0a1b2c3d, kind: rule, rule: exfil/curl-data-file, session: s1, until: \"2026-10-24T18:00:00Z\", added: \"2026-10-24T10:00:00Z\"}\n  - {id: t-4e5f6071, kind: grant, skill: pdf, grant: {network: all}, until: \"2026-10-24T11:00:00Z\", added: \"2026-10-24T10:00:00Z\"}\n"))
+	f.Add([]byte("version: 2\nbudget: {session: 5.00, day: 20, warn: 80}\ntemporary:\n  - {id: t-0a1b2c3d, kind: budget_extra, session: s1, extra: 2.5, until: \"2026-12-13T18:00:00Z\", added: \"2026-12-13T10:00:00Z\"}\n  - {id: t-4e5f6071, kind: budget_pause, until: \"2026-12-13T11:00:00Z\", added: \"2026-12-13T10:00:00Z\"}\n"))
+	f.Add([]byte("version: 2\nbudget:\n  session: 0.0001\n  day: 100000\n"))
+	f.Add([]byte("version: 2\nbudget: {session: 1e3, day: 0x10}\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		pf, err := manifest.ParsePolicyFile(b)
 		_, oerr := manifest.ParseOverrides(b)
@@ -372,7 +375,25 @@ func FuzzParsePolicyFile(f *testing.F) {
 		if Render(back) != text {
 			t.Fatalf("render not stable")
 		}
+		// What the parser accepts, Save would write back unchanged: the
+		// amounts are ones the file can spell.
+		if pf.Budget != nil {
+			if verr := pf.Budget.Validate(); verr != nil {
+				t.Fatalf("parsed budget is invalid: %v", verr)
+			}
+		}
+		if back.Budget != nil && (pf.Budget == nil || *back.Budget != *pf.Budget) {
+			t.Fatalf("budget changed in the round trip: %+v -> %+v", pf.Budget, back.Budget)
+		}
+		for i := range back.Temporary {
+			if back.Temporary[i].ExtraMicro != pf.Temporary[i].ExtraMicro {
+				t.Fatalf("extra changed in the round trip")
+			}
+		}
 		p, _ := New(Layer{File: pf}, Layer{File: pf})
+		if v, ok := p.Budget("s1"); ok != (pf.Budget != nil) || v.SessionMicro < 0 || v.DayMicro < 0 {
+			t.Fatalf("Budget view %+v %v for %+v", v, ok, pf.Budget)
+		}
 		p.SkillGrant("pdf")
 		p.CommandSubject(string(b))
 		p.MCPToolAction("a", "b")
