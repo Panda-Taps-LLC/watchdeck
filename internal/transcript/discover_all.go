@@ -115,9 +115,8 @@ func DiscoverAll(projectsDir string) ([]SessionFiles, error) {
 				},
 				Main: FileRef{Name: name, Path: p, Resolved: resolved, Size: st.Size(), ModTime: st.ModTime()},
 			}
-			sf.SubagentFiles = listSubagentFiles(root, filepath.Join(dir, id, "subagents"))
+			sf.SubagentFiles, sf.Calls = listSubagentFiles(root, filepath.Join(dir, id, "subagents"))
 			sf.Subagents = len(sf.SubagentFiles)
-			sf.Calls = modelCallsFile(root, filepath.Join(dir, id, "subagents"))
 			out = append(out, sf)
 		}
 	}
@@ -131,19 +130,22 @@ func DiscoverAll(projectsDir string) ([]SessionFiles, error) {
 }
 
 // listSubagentFiles returns the agent-<id>.jsonl files of one session whose
-// dir and file both resolve under root; nil when the dir is missing or leads
-// outside.
-func listSubagentFiles(root, dir string) []FileRef {
+// dir and file both resolve under root, and the session's model-calls record
+// when the dir lists one; nothing when the dir is missing or leads outside.
+func listSubagentFiles(root, dir string) (files []FileRef, calls *FileRef) {
 	rdir, ok := underRoot(root, dir)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(rdir)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	var out []FileRef
 	for _, e := range entries {
+		if e.Name() == ModelCallsDir {
+			calls = modelCallsFile(root, dir, rdir)
+			continue
+		}
 		if e.IsDir() {
 			continue
 		}
@@ -159,17 +161,17 @@ func listSubagentFiles(root, dir string) []FileRef {
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		out = append(out, FileRef{Name: e.Name(), Path: p, Resolved: r, Size: st.Size(), ModTime: st.ModTime()})
+		files = append(files, FileRef{Name: e.Name(), Path: p, Resolved: r, Size: st.Size(), ModTime: st.ModTime()})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return files, calls
 }
 
 // modelCallsFile returns the model-calls record under one session's
-// subagents dir when it resolves under root to a regular file, else nil.
-func modelCallsFile(root, subagentsDir string) *FileRef {
-	p := filepath.Join(subagentsDir, ModelCallsDir, ModelCallsFile)
-	r, ok := underRoot(root, p)
+// subagents dir (dir as the caller names it, rdir resolved) when it resolves
+// under root to a regular file, else nil.
+func modelCallsFile(root, dir, rdir string) *FileRef {
+	r, ok := underRoot(root, filepath.Join(rdir, ModelCallsDir, ModelCallsFile))
 	if !ok {
 		return nil
 	}
@@ -177,5 +179,5 @@ func modelCallsFile(root, subagentsDir string) *FileRef {
 	if err != nil || !st.Mode().IsRegular() {
 		return nil
 	}
-	return &FileRef{Name: ModelCallsFile, Path: p, Resolved: r, Size: st.Size(), ModTime: st.ModTime()}
+	return &FileRef{Name: ModelCallsFile, Path: filepath.Join(dir, ModelCallsDir, ModelCallsFile), Resolved: r, Size: st.Size(), ModTime: st.ModTime()}
 }
