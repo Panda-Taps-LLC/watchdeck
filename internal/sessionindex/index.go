@@ -17,6 +17,12 @@
 // back to it, and a shorter or missing one rebuilds the entry, so text is
 // never duplicated.
 //
+// Tokens are counted by internal/tally, each API message once, from the main
+// file, the subagent files and the session's model-calls record
+// (<id>/subagents/model-calls/calls.jsonl.record, where a compaction's own
+// model call is written). That record is read for tokens only: none of its
+// text is indexed.
+//
 // Bounds: lines over transcript.DefaultMaxLine (2 MiB) are skipped; a file
 // over Options.MaxRead (32 MiB) is read as head metadata plus its last 32
 // MiB (TailRead); a session's text stops at Options.TextCap (16 MiB,
