@@ -83,6 +83,14 @@ type callCame struct {
 // record's own last (so a call is counted once per request id, by the rule
 // that counts a message once per message id).
 //
+// Known limit: like that rule, this one compares a row only with the row
+// before it. The "came" rows of one request are counted once while they
+// follow each other; a request id that comes back after another request's
+// "came" row is counted again, in full, and nothing marks the total (the
+// error is an over-count). The one capture has a single call, so whether
+// Claude Code ever writes a request twice is not known either way.
+// TestCallsRequestRepeatedAfterAnother pins the behaviour.
+//
 // A "came" row is a Skip, which makes the totals a floor, when it has no
 // usage block, is aborted, has no request id, has a usage block that cannot
 // be read, or when no "sent" row with a model is found within MaxCallChain

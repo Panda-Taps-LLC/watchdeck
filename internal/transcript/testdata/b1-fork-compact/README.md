@@ -31,6 +31,8 @@ Three rows, chained by `parentUuid`:
 
 Only `source: "compact"` from a manual `/compact` was captured. An automatic compaction and other `source` values were not.
 
+The record holds one call, so it does not show whether a request id can appear a second time after another request's row. The counting takes one count per request id only while that request's `came` rows follow each other; a request id that came back later would be counted again in full (an over-count that nothing marks). This is a known limit, pinned by `TestCallsRequestRepeatedAfterAnother`.
+
 ## Expected numbers (input / output / cache read / cache creation)
 
 - Parent, each message id once: 4 / 144 / 32,961 / 11,875 (all one-hour writes). Its `cost-state`: the same four numbers, 0.00277701 USD.
@@ -40,4 +42,4 @@ Only `source: "compact"` from a manual `/compact` was captured. An automatic com
 - Counting every assistant row of the fork instead of each message id once gives 806 output tokens, not 514.
 - Across both sessions with each message id once, the total equals the fork's figure: the parent's two ids are in the fork.
 
-Tests: `TestCallsFixture`, `TestCostMatchesFixtureCostState` and the seeds of `FuzzLines` (`internal/tally`); `TestIndexForkEqualsCostState` and `TestMetaVersionSixRebuilds` (`internal/sessionindex`); `TestDiscoverAllFindsModelCalls` (`internal/transcript`).
+Tests: `TestCallsFixture`, `TestCallsRequestRepeatedAfterAnother`, `TestCostMatchesFixtureCostState` and the seeds of `FuzzLines` (`internal/tally`); `TestIndexForkEqualsCostState` and `TestMetaVersionSixRebuilds` (`internal/sessionindex`); `TestDiscoverAllFindsModelCalls` (`internal/transcript`).

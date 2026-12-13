@@ -179,6 +179,38 @@ func TestCallsTwoCallsTwoModels(t *testing.T) {
 	}
 }
 
+// The known limit of one count per request id: a request is counted once
+// while its "came" rows follow each other, and again, in full, when it
+// comes back after another request's row. One count per id would give
+// input 10 and two calls here. The total is too high, never too low, and
+// nothing marks it.
+func TestCallsRequestRepeatedAfterAnother(t *testing.T) {
+	var c Calls
+	var rows Tally
+	var last MsgUsage
+	lines := []string{
+		sentRow("a1", "", modelTest), linkRow("b1", "a1"),
+		sentRow("a2", "", modelTest), linkRow("b2", "a2"),
+		cameRow("c1", "b1", cameUsage),
+		cameRow("c1x", "b1", cameUsage), // straight after its first row: not counted again
+		cameRow("c2", "b2", strings.Replace(cameUsage, "req_1", "req_2", 1)),
+		cameRow("c1y", "b1", cameUsage), // after another request: counted again
+	}
+	for _, l := range lines {
+		cur, res := c.Line([]byte(l))
+		if res == Skip || res == BadLine {
+			t.Fatalf("%s: result %d", l, res)
+		}
+		if res == Count {
+			rows.Add(&last, cur)
+		}
+	}
+	want := ModelUsage{Model: modelTest, Input: 15, Output: 18, CacheRead: 21, CacheWrite5m: 24, Messages: 3}
+	if len(rows) != 1 || rows[0] != want {
+		t.Errorf("rows %+v, want %+v", rows, want)
+	}
+}
+
 // The state is bounded: the oldest rows are forgotten, a chain is followed
 // for MaxCallChain links, and a loop ends.
 func TestCallsBounds(t *testing.T) {
