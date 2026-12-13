@@ -15,6 +15,11 @@ import "encoding/json"
 //
 // The "came" row has the tokens and no model; the model is on the "sent"
 // row its parent chain leads to.
+//
+// Only a manual compaction (source "compact") has been captured. A call of
+// any other source is counted the same way: it is a model call with its own
+// tokens. Whether Claude Code writes other sources there, and whether any of
+// them is also an assistant row of the session, is not verified.
 
 // MaxOpenCalls bounds the rows a Calls remembers, MaxCallChain the parent
 // links followed from a "came" row to its "sent" row (two in the capture).

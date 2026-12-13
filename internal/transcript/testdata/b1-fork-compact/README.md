@@ -40,4 +40,4 @@ Only `source: "compact"` from a manual `/compact` was captured. An automatic com
 - Counting every assistant row of the fork instead of each message id once gives 806 output tokens, not 514.
 - Across both sessions with each message id once, the total equals the fork's figure: the parent's two ids are in the fork.
 
-Tests: `TestCallsFixture` (`internal/tally`), `TestIndexForkEqualsCostState` (`internal/sessionindex`), `TestDiscoverAllFindsModelCalls` (`internal/transcript`).
+Tests: `TestCallsFixture`, `TestCostMatchesFixtureCostState` and the seeds of `FuzzLines` (`internal/tally`); `TestIndexForkEqualsCostState` and `TestMetaVersionSixRebuilds` (`internal/sessionindex`); `TestDiscoverAllFindsModelCalls` (`internal/transcript`).
