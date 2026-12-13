@@ -456,6 +456,8 @@ func (ix *Index) sync(ref *transcript.SessionFiles) action {
 	if unchanged(e, ref) {
 		return actUnchanged
 	}
+	// nothing to do but try a record again that could not be read
+	retry := e.CallsUnread && sameTranscripts(e, ref)
 	if err := ix.appendTo(e, ref); err != nil {
 		if errors.Is(err, errShrunk) {
 			if ix.rebuild(ref) == nil {
@@ -465,6 +467,9 @@ func (ix *Index) sync(ref *transcript.SessionFiles) action {
 		delete(ix.m.Sessions, ref.ID)
 		os.Remove(ix.textPath(ref.ID))
 		return actError
+	}
+	if retry && e.CallsUnread {
+		return actUnchanged // still unreadable: nothing was read, the entry is as it was
 	}
 	return actAppended
 }
@@ -493,14 +498,21 @@ func needsRebuild(e *Entry, ref *transcript.SessionFiles) bool {
 }
 
 func unchanged(e *Entry, ref *transcript.SessionFiles) bool {
-	if ref.Main.Size != e.Size || !ref.Main.ModTime.Equal(e.Mtime) || len(ref.SubagentFiles) != len(e.SubagentFiles) {
-		return false
-	}
 	// a record that could not be read is tried again
 	if e.CallsUnread || (e.Calls == nil) != (ref.Calls == nil) {
 		return false
 	}
 	if c := e.Calls; c != nil && (ref.Calls.Size != c.Size || !ref.Calls.ModTime.Equal(c.Mtime)) {
+		return false
+	}
+	return sameTranscripts(e, ref)
+}
+
+// sameTranscripts reports that the main file and the subagent files are the
+// ones the entry was read from, by size and mtime. It says nothing about
+// the model-calls record.
+func sameTranscripts(e *Entry, ref *transcript.SessionFiles) bool {
+	if ref.Main.Size != e.Size || !ref.Main.ModTime.Equal(e.Mtime) || len(ref.SubagentFiles) != len(e.SubagentFiles) {
 		return false
 	}
 	for i, f := range ref.SubagentFiles {

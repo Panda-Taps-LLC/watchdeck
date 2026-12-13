@@ -268,14 +268,56 @@ func TestIndexUnreadableCallsRecord(t *testing.T) {
 		if !ok || st.Errors != 0 || !en.UsagePartial || en.Calls != nil || usageOf(t, en, modelTest).Input != 1 {
 			t.Fatalf("pass %d: ok %v stats %+v partial %v calls %+v usage %+v", pass, ok, st, en.UsagePartial, en.Calls, en.Usage)
 		}
+		// a retry that read nothing is no change to the index: a caller that
+		// publishes on Appended must not publish on every refresh
+		if want := (Stats{Sessions: 1, Rebuilt: 1}); pass == 0 && st != want {
+			t.Errorf("pass 0: stats %+v, want %+v", st, want)
+		}
+		if want := (Stats{Sessions: 1, Unchanged: 1}); pass > 0 && st != want {
+			t.Errorf("pass %d: stats %+v, want %+v", pass, st, want)
+		}
 	}
 	if err := os.Chmod(cp, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ix, _ := e.update(t)
+	ix, st := e.update(t)
 	en, _ := ix.Get(sid(1))
-	if en.UsagePartial || usageOf(t, en, modelTest).Input != 11 || en.Calls == nil {
-		t.Errorf("once readable: partial %v usage %+v calls %+v", en.UsagePartial, en.Usage, en.Calls)
+	if en.UsagePartial || usageOf(t, en, modelTest).Input != 11 || en.Calls == nil || st.Appended != 1 {
+		t.Errorf("once readable: partial %v usage %+v calls %+v stats %+v", en.UsagePartial, en.Usage, en.Calls, st)
+	}
+}
+
+// A record that was read, then grew and cannot be read: the update that
+// finds it so changes the entry (its totals become a floor), the ones
+// after it change nothing, and what was counted before stays.
+func TestIndexCallsRecordTurnsUnreadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	e := newEnv(t)
+	writeSession(t, e.projects, "-p", sid(1), userPrompt(0, "/p", "hello")+usageRow(1, modelTest, "msg_1", 1, 2, 0, 0, 0, true))
+	cp := writeCalls(t, e, "-p", sid(1), callSent(2, "a1", modelTest)+callLink(3, "b1", "a1")+callCame(4, "c1", "b1", "req_1", 10, 0))
+	e.update(t)
+	appendFile(t, cp, callSent(5, "a2", modelTest)+callLink(6, "b2", "a2")+callCame(7, "c2", "b2", "req_2", 100, 0))
+	bumpMtime(t, cp, time.Second)
+	if err := os.Chmod(cp, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(cp, 0o600) })
+	for pass, want := range []Stats{{Sessions: 1, Appended: 1}, {Sessions: 1, Unchanged: 1}, {Sessions: 1, Unchanged: 1}} {
+		ix, st := e.update(t)
+		en, _ := ix.Get(sid(1))
+		if st != want || !en.UsagePartial || !en.CallsUnread || usageOf(t, en, modelTest).Input != 11 {
+			t.Fatalf("pass %d: stats %+v, want %+v; partial %v unread %v usage %+v", pass, st, want, en.UsagePartial, en.CallsUnread, en.Usage)
+		}
+	}
+	if err := os.Chmod(cp, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ix, st := e.update(t)
+	en, _ := ix.Get(sid(1))
+	if st.Appended != 1 || en.UsagePartial || en.CallsUnread || usageOf(t, en, modelTest).Input != 111 {
+		t.Errorf("once readable: stats %+v partial %v unread %v usage %+v", st, en.UsagePartial, en.CallsUnread, en.Usage)
 	}
 }
 
