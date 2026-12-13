@@ -3,6 +3,7 @@ package sessionsapi
 import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/pricing"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sessionindex"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
 // Usage is a session's tokens and their estimated list price (DESIGN
@@ -37,7 +38,9 @@ type ModelCost struct {
 
 // usageOf folds an index entry's per-model, per-variant counts into the
 // session total and one row per model, in first-seen order. It returns nil
-// when the entry has no usage.
+// when the entry has no usage. Each row is priced by tally.USD, the
+// function tally.Cost sums in the same order, so a spend budget and these
+// routes agree (TestCostEqualsUsageOf).
 func usageOf(rows []sessionindex.ModelUsage, partial bool) (*Usage, []ModelCost) {
 	if len(rows) == 0 {
 		return nil, nil
@@ -63,12 +66,12 @@ func usageOf(rows []sessionindex.ModelUsage, partial bool) (*Usage, []ModelCost)
 		m.CacheRead += r.CacheRead
 		m.CacheWrite += write
 		m.Tokens += r.Input + r.Output + r.CacheRead + write
-		rates, ok := pricing.Lookup(r.Model, r.Variant)
+		usd, ok := tally.USD(r)
 		if !ok {
 			unpriced[r.Model] = true
 			continue
 		}
-		*m.CostUSD += pricing.Cost(rates, pricing.Tokens{Input: r.Input, Output: r.Output, CacheRead: r.CacheRead, CacheWrite5m: r.CacheWrite5m, CacheWrite1h: r.CacheWrite1h})
+		*m.CostUSD += usd
 	}
 	u := &Usage{Partial: partial, PricesOf: pricing.TableDate}
 	total := 0.0
