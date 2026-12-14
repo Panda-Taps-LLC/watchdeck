@@ -37,6 +37,14 @@ import (
 // its date, and no budget item is older than DefaultInboxWindow. A dismiss
 // suppresses nothing later: every budget stop reads the same, so a
 // signature would silence the budget for good.
+//
+// Because times decide what is open, two rules keep a wrong time from
+// making an item that no answer closes. A record stamped more than
+// budgetSkew after the clock is left out: the hook stamps a record with
+// the time it writes it. And a resolution of a budget item is never
+// stamped before the record it answers (ResolutionTS), so a record a few
+// seconds ahead of the clock (a clock that was set back) is closed by one
+// answer.
 
 // ItemBudget is the inbox kind for the spend budget.
 const ItemBudget ItemKind = "budget"
@@ -45,11 +53,56 @@ const (
 	budgetIDPrefix = "budget:"
 	budgetWhat     = "Spend budget"
 	budgetDate     = "2006-01-02"
+	// budgetSkew is how far after the clock a record's time may be and
+	// still make an item. The hook and the reader share one machine's
+	// clock, so a record ahead of it means the clock was set back, or the
+	// line was not the hook's.
+	budgetSkew = time.Minute
+	// budgetToolMax is the longest tool name an item shows, in bytes (a
+	// tool's name is at most that long); a longer one in a record is shown
+	// as activity.BudgetToolOther.
+	budgetToolMax = 128
+	// budgetFloorOther stands in an item's floor for every word of a
+	// record's floor that is not one of budgetFloorWords.
+	budgetFloorOther = "other"
 )
 
+// budgetFloorWords are the cause words the hook writes in a record's floor:
+// the names internal/spend gives its causes (TestBudgetFloorWordsAreSpends
+// keeps the two lists the same). An item shows these and no other word.
+var budgetFloorWords = [...]string{
+	"unpriced", "skipped_line", "skipped_usage", "deadline",
+	"no_transcript", "unreadable", "day_incomplete", "outside",
+}
+
+func knownFloorWord(w string) bool {
+	for _, k := range budgetFloorWords {
+		if w == k {
+			return true
+		}
+	}
+	return false
+}
+
 // inboxClock is the clock of the budget items and of the resolutions the
-// budget writers append; tests replace it.
+// budget writers append, when the caller gives none (InboxInput.Now,
+// Input.Now); tests replace it.
 var inboxClock = time.Now
+
+// ResolutionTS is the time a resolution of it written at now carries (RFC
+// 3339 with nanoseconds, UTC): now, except for a budget item whose newest
+// record is not older than now. A budget item is open while a record is
+// newer than its newest resolution, so its resolution is stamped one
+// nanosecond after the record it answers at the earliest; a record up to
+// budgetSkew ahead of the clock is then closed by one answer all the same.
+// Every caller that resolves a budget item with Resolve passes this as the
+// resolution's TS; the budget writers here do.
+func ResolutionTS(it Item, now time.Time) string {
+	if it.Kind == ItemBudget && !it.TS.Before(now) {
+		now = it.TS.Add(time.Nanosecond)
+	}
+	return now.UTC().Format(time.RFC3339Nano)
+}
 
 // BudgetItem is what a budget item says beyond the base fields. It holds
 // numbers and fixed words only: never a command, a prompt or a path.
@@ -69,11 +122,13 @@ type BudgetItem struct {
 	CapMicro   int64  `json:"cap_micro"`
 	SpentUSD   string `json:"spent_usd"`
 	CapUSD     string `json:"cap_usd"`
-	// Floor is why the figure is a floor, as cause words (unpriced,
-	// skipped_line, …); empty when it is whole. Never null.
+	// Floor is why the figure is a floor, as cause words: those of
+	// budgetFloorWords (unpriced, skipped_line, …) and "other" for anything
+	// else a record held; empty when the figure is whole. Never null.
 	Floor []string `json:"floor"`
 	// Prompt is true when the newest record is a prompt block; false for a
-	// tool call, and then Tool is the tool's name.
+	// tool call, and then Tool is the tool's name ("other" for a name the
+	// record could not carry or one over budgetToolMax bytes).
 	Prompt bool   `json:"prompt"`
 	Tool   string `json:"tool,omitempty"`
 	// ExtraMicro is what "allow more for this session" adds (R28): the
@@ -111,14 +166,14 @@ func newBudgetFold(now time.Time, loc *time.Location) *budgetFold {
 
 // add takes one record of kind budget. A record ValidBudget refuses (a
 // hand-written line), one shadow mode only observed, one older than
-// DefaultInboxWindow and a day-scope one of an earlier local day are left
-// out.
+// DefaultInboxWindow, one stamped more than budgetSkew after the clock and
+// a day-scope one of an earlier local day are left out.
 func (f *budgetFold) add(r activity.Record) {
 	if activity.ValidBudget(r) != nil || r.Shadow {
 		return
 	}
 	t, err := time.Parse(time.RFC3339Nano, r.TS)
-	if err != nil || t.Before(f.now.Add(-DefaultInboxWindow)) {
+	if err != nil || t.Before(f.now.Add(-DefaultInboxWindow)) || t.After(f.now.Add(budgetSkew)) {
 		return
 	}
 	date := t.In(f.loc).Format(budgetDate)
@@ -146,10 +201,13 @@ func (f *budgetFold) add(r activity.Record) {
 
 // items are the open budget items: per id, the records newer than the
 // newest resolution in force. The newest of them gives the event, the
-// amounts and the time; the oldest, the record that opened the item, gives
-// the session and the project (for a day item that is the session an
-// extra goes to). The user policy file is read once, for the amounts an
-// extra would add; a file that cannot be read offers none.
+// amounts and the time. The session and the project come from the record
+// that opened the item, the oldest open one; when the item says stop, from
+// the oldest open stop, so that it names a session that was stopped and
+// not one whose warning happened to come first (for a day item that is the
+// session an extra goes to: the hook writes one day warning per session).
+// The user policy file is read once, for the amounts an extra would add; a
+// file that cannot be read offers none.
 func (f *budgetFold) items(p paths.Paths, live map[string][]Resolution) []Item {
 	if len(f.byID) == 0 {
 		return nil
@@ -177,10 +235,22 @@ func (f *budgetFold) items(p paths.Paths, live map[string][]Resolution) []Item {
 		}
 		sort.SliceStable(open, func(i, j int) bool { return open[i].ts.Before(open[j].ts) })
 		first, last := open[0].r, open[len(open)-1].r
+		if last.Event == activity.BudgetStop {
+			for _, rec := range open {
+				if rec.r.Event == activity.BudgetStop {
+					first = rec.r
+					break
+				}
+			}
+		}
+		tool := last.ToolName
+		if len(tool) > budgetToolMax {
+			tool = activity.BudgetToolOther
+		}
 		b := &BudgetItem{
 			Event: last.Event, Scope: last.Scope, Date: f.dates[id],
 			SpentMicro: last.SpentMicro, CapMicro: last.CapMicro, SpentUSD: money.FormatUSD(last.SpentMicro),
-			Floor: floorWords(last.Floor), Prompt: last.ToolName == "", Tool: last.ToolName, set: user != nil,
+			Floor: floorWords(last.Floor), Prompt: tool == "", Tool: tool, set: user != nil,
 		}
 		if b.CapMicro > 0 {
 			b.CapUSD = money.FormatUSD(b.CapMicro)
@@ -210,11 +280,21 @@ func (f *budgetFold) items(p paths.Paths, live map[string][]Resolution) []Item {
 }
 
 // floorWords splits a record's floor (words joined by one space or one
-// comma) into its words; never nil.
+// comma) into its words; never nil. Only the words of budgetFloorWords are
+// kept; whatever else the record holds becomes one budgetFloorOther at the
+// end, so the item still says the figure is a floor.
 func floorWords(s string) []string {
 	out := []string{}
+	other := false
 	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' }) {
-		out = append(out, w)
+		if knownFloorWord(w) {
+			out = append(out, w)
+		} else {
+			other = true
+		}
+	}
+	if other {
+		out = append(out, budgetFloorOther)
 	}
 	return out
 }
@@ -283,24 +363,45 @@ type BudgetResult struct {
 // elsewhere, or a write the policy refuses, returns the error with nothing
 // written.
 //
-// The open budget items are listed before the write. own, when set, is the
-// item a Home action was taken on: it gets an allow resolution naming the
-// temporaries the write added, so Undo ends exactly those. Every other
-// open item answers(it, w) accepts gets a plain acknowledge. Listing the
-// inbox is best effort: when the activity log cannot be read the budget is
-// still changed and only own is resolved. A resolution that cannot be
-// appended after the write is an error that says the budget was changed.
+// The open budget items are listed before the write, by the clock and in
+// the zone of in (Input.Now, Input.Loc). own, when set, is the id of the
+// item a Home action was taken on. It must still be open in that listing:
+// an item that was answered since the caller listed it (a second click, a
+// second process) is ErrAllowRefused with nothing written, so one item
+// never adds two extras; an inbox that cannot be listed is that listing's
+// error, with nothing written either. own gets an allow resolution naming
+// the temporaries the write added, so Undo ends exactly those. Every
+// other open item answers(it, w) accepts gets a plain acknowledge. Without
+// own, listing the inbox is best effort: when it cannot be listed the
+// budget is still changed and nothing is resolved. Each resolution is
+// stamped ResolutionTS of the item it answers. A resolution that cannot
+// be appended after the write is an error that says the budget was
+// changed.
 func budgetAct(in Input, own string, write func() (policy.BudgetWrite, error), answers func(it Item, w policy.BudgetWrite) bool) (BudgetResult, error) {
 	out := BudgetResult{TemporaryIDs: []string{}, Resolved: []string{}}
 	stateDir := in.Paths.StateDir
+	now := in.Now
+	if now.IsZero() {
+		now = inboxClock()
+	}
 	err := claudesettings.Locked(stateDir, func() error {
 		var open []Item
-		if items, err := Open(InboxInput{Paths: in.Paths}); err == nil {
-			for _, it := range items {
-				if it.Kind == ItemBudget {
-					open = append(open, it)
-				}
+		var ownItem *Item
+		items, err := Open(InboxInput{Paths: in.Paths, Now: now, Loc: in.Loc})
+		if err != nil && own != "" {
+			return err
+		}
+		for i := range items {
+			if items[i].Kind != ItemBudget {
+				continue
 			}
+			open = append(open, items[i])
+			if items[i].ID == own {
+				ownItem = &items[i]
+			}
+		}
+		if own != "" && ownItem == nil {
+			return allowRefused{"this item is no longer open; it was answered already"}
 		}
 		w, err := write()
 		if err != nil {
@@ -310,17 +411,16 @@ func budgetAct(in Input, own string, write func() (policy.BudgetWrite, error), a
 		for _, t := range w.Added {
 			out.TemporaryIDs = append(out.TemporaryIDs, t.ID)
 		}
-		ts := inboxClock().UTC().Format(time.RFC3339Nano)
-		resolve := func(r Resolution) error {
-			r.TS = ts
+		resolve := func(it Item, r Resolution) error {
+			r.ID, r.TS = it.ID, ResolutionTS(it, now)
 			if err := Resolve(stateDir, r); err != nil {
 				return fmt.Errorf("rulebook: the budget was changed, but the inbox could not be updated: %w", err)
 			}
 			out.Resolved = append(out.Resolved, r.ID)
 			return nil
 		}
-		if own != "" {
-			if err := resolve(Resolution{ID: own, Action: ResolveAllow, TemporaryIDs: out.TemporaryIDs}); err != nil {
+		if ownItem != nil {
+			if err := resolve(*ownItem, Resolution{Action: ResolveAllow, TemporaryIDs: out.TemporaryIDs}); err != nil {
 				return err
 			}
 		}
@@ -328,7 +428,7 @@ func budgetAct(in Input, own string, write func() (policy.BudgetWrite, error), a
 			if it.ID == own || answers == nil || !answers(it, w) {
 				continue
 			}
-			if err := resolve(Resolution{ID: it.ID, Action: ResolveAcknowledge}); err != nil {
+			if err := resolve(it, Resolution{Action: ResolveAcknowledge}); err != nil {
 				return err
 			}
 		}
@@ -372,7 +472,7 @@ func BudgetOff(in Input) (BudgetResult, error) {
 
 // BudgetExtend raises the budget for one session by micro micro-dollars
 // (policy.AddBudgetExtra) and resolves the open warn and stop items that
-// name that session: its session item, and a day item it opened.
+// name that session: its session item, and a day item that names it.
 func BudgetExtend(in Input, sessionID string, micro int64) (BudgetResult, error) {
 	return budgetAct(in, "", func() (policy.BudgetWrite, error) {
 		return policy.AddBudgetExtra(in.Paths.OverridesFile(), sessionID, micro)
@@ -397,12 +497,13 @@ func BudgetResume(in Input) (BudgetResult, error) {
 
 // AllowBudget is Home's allow on a budget item (R15, R28): for
 // AllowSession, one extra of it.Budget.ExtraMicro for the session the item
-// names (for a day item, the session of the record that opened it); for
-// AllowHour, a pause of the budget for an hour, for every session. The
-// item gets an allow resolution naming the temporary, so Undo ends exactly
-// that temporary; the other items the write answers (BudgetExtend,
-// BudgetPause) get a plain acknowledge. An item AllowFor does not offer
-// forWord for is ErrAllowRefused and nothing is written.
+// names (for a day item that says stop, the session of its oldest open
+// stop; see items); for AllowHour, a pause of the budget for an hour, for
+// every session. The item gets an allow resolution naming the temporary,
+// so Undo ends exactly that temporary; the other items the write answers
+// (BudgetExtend, BudgetPause) get a plain acknowledge. An item AllowFor
+// does not offer forWord for, and one that is no longer open when the
+// settings lock is held, is ErrAllowRefused and nothing is written.
 func AllowBudget(in Input, it Item, forWord string) (BudgetResult, error) {
 	if it.Kind != ItemBudget {
 		return BudgetResult{}, errors.New("rulebook: not a budget item")

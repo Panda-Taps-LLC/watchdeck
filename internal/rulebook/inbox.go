@@ -162,9 +162,10 @@ func (r Resolution) ruleIDs() []string {
 
 // InboxInput is what Open reads. A zero Since means installed_at from the
 // config file, else now - DefaultInboxWindow. A nil Book skips the "fix
-// already exists" check. Now and Loc are the clock and the zone the budget
-// items' day is reckoned in (budget.go); the zero values are the current
-// time and time.Local.
+// already exists" check. Now is the clock (the window's end, and for the
+// budget items of budget.go what is too old and what is from the future)
+// and Loc the zone a budget item's day is reckoned in; the zero values are
+// the current time and time.Local.
 type InboxInput struct {
 	Paths      paths.Paths
 	Since      time.Time
@@ -200,8 +201,9 @@ func Signature(it Item) string {
 //
 // Budget items (kind budget, budget.go) follow their own rule: one item
 // per scope and session or day, open while a record of it is newer than
-// its newest resolution in force, never older than DefaultInboxWindow, a
-// day item only on its day, and no dismissed signature hides one.
+// its newest resolution in force, never older than DefaultInboxWindow,
+// never from a record stamped more than a minute after the clock, a day
+// item only on its day, and no dismissed signature hides one.
 func Open(in InboxInput) ([]Item, error) {
 	now := in.Now
 	if now.IsZero() {

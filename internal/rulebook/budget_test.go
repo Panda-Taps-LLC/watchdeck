@@ -14,6 +14,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/spend"
 )
 
 // Plan 11, T4a: the inbox kind budget (R14), its Home actions (R15, R28)
@@ -727,5 +728,289 @@ func TestBudgetAnyToolHook(t *testing.T) {
 	writeFile(t, settingsFile, `{}`)
 	if w := BudgetWatchWarning(in); w != "" {
 		t.Errorf("warning without a budget: %q", w)
+	}
+}
+
+// A record stamped later than the clock is not the hook's: it wrote none
+// of them yet. Beyond a small skew such a record makes no item (it would
+// be one no answer closes, since every resolution is older than it); a
+// day-scope one would otherwise sit on Home until its date.
+func TestInboxBudgetFutureRecordMakesNoItem(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, 2*time.Hour, 5_100_000, 5_000_000))
+	far := budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, 0, 20_100_000, 20_000_000)
+	far.TS = "2099-01-01T00:00:00Z"
+	appendRec(t, in.Paths, far)
+	appendRec(t, in.Paths, activity.Record{Kind: activity.KindBudget, TS: budgetAt(2 * time.Hour), SessionID: sessB, Cwd: proj,
+		Event: activity.BudgetUnknown, Floor: "unpriced"})
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeSession, sessB, proj, budgetSkew+time.Second, 4_100_000, 5_000_000))
+	if items := openBudget(t, in); len(items) != 0 {
+		t.Fatalf("records from the future made items: %+v", items)
+	}
+	// inside the skew a record is listed: a clock set back a little
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeSession, sessB, proj, budgetSkew-time.Second, 4_100_000, 5_000_000))
+	if items := openBudget(t, in); len(items) != 1 || items[0].ID != "budget:session:"+sessB {
+		t.Fatalf("a record just inside the skew: %+v", items)
+	}
+}
+
+// A record a few seconds ahead of the clock still makes an item, and one
+// answer closes it: the resolution is stamped just after the record it
+// answers, never before it. A second click on the same item then finds it
+// closed and writes nothing, so one item cannot add two extras.
+func TestAllowBudgetOnARecordAheadOfTheClock(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, 20*time.Second, 5_100_000, 5_000_000))
+	items := openBudget(t, in)
+	if len(items) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	it := items[0]
+	if _, err := AllowBudget(in, it, AllowSession); err != nil {
+		t.Fatal(err)
+	}
+	if items := openBudget(t, in); len(items) != 0 {
+		t.Fatalf("one allow did not close the item: %+v", items)
+	}
+	rs := liveResolutions(t, in)[it.ID]
+	if len(rs) != 1 {
+		t.Fatalf("resolutions = %+v", rs)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, rs[0].TS); err != nil || !at.After(it.TS) {
+		t.Errorf("the resolution is stamped %q, not after the record it answers (%v)", rs[0].TS, it.TS)
+	}
+	if _, err := AllowBudget(in, it, AllowSession); !errors.Is(err, ErrAllowRefused) {
+		t.Errorf("a second allow on the closed item: %v, want ErrAllowRefused", err)
+	}
+	if temps := budgetTemps(t, in); len(temps) != 1 {
+		t.Errorf("temporaries = %+v, want the one extra", temps)
+	}
+	// the hook's next stop is newer than that resolution: the item is back
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, 40*time.Second, 10_100_000, 10_000_000))
+	later, err := Open(InboxInput{Paths: in.Paths, Now: budgetNoon().Add(41 * time.Second), Loc: time.UTC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(later) != 1 || later[0].ID != it.ID || later[0].Budget.CapMicro != 10_000_000 {
+		t.Errorf("the next stop did not reopen the item: %+v", later)
+	}
+}
+
+// ResolutionTS is now, except for a budget item whose newest record is
+// ahead of now: then it is just after that record.
+func TestResolutionTS(t *testing.T) {
+	now := budgetNoon()
+	stamp := func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339Nano) }
+	ahead := Item{Kind: ItemBudget, TS: now.Add(20 * time.Second)}
+	if got := ResolutionTS(ahead, now); got != stamp(20*time.Second+time.Nanosecond) {
+		t.Errorf("a record ahead of the clock: %q", got)
+	}
+	if got := ResolutionTS(Item{Kind: ItemBudget, TS: now.Add(-time.Hour)}, now); got != stamp(0) {
+		t.Errorf("a record behind the clock: %q", got)
+	}
+	if got := ResolutionTS(Item{Kind: ItemBudget, TS: now}, now); got != stamp(time.Nanosecond) {
+		t.Errorf("a record at the clock's own time: %q", got)
+	}
+	// every other kind is closed by any resolution: its time is the clock's
+	if got := ResolutionTS(Item{Kind: ItemAsk, TS: now.Add(20 * time.Second)}, now); got != stamp(0) {
+		t.Errorf("an ask item: %q", got)
+	}
+}
+
+// An Item listed once and allowed twice (a caller in another process, a
+// page that kept an old list) adds one extra: the second call finds the
+// item closed under the settings lock and writes nothing.
+func TestAllowBudgetTwiceWithOneItem(t *testing.T) {
+	for _, forWord := range []string{AllowSession, AllowHour} {
+		t.Run(forWord, func(t *testing.T) {
+			in, proj := budgetEnv(t)
+			appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_100_000, 5_000_000))
+			it := openBudget(t, in)[0]
+			if _, err := AllowBudget(in, it, forWord); err != nil {
+				t.Fatal(err)
+			}
+			before := readBytes(t, in.Paths.OverridesFile())
+			res, err := AllowBudget(in, it, forWord)
+			if !errors.Is(err, ErrAllowRefused) {
+				t.Fatalf("the second allow: %v (%+v), want ErrAllowRefused", err, res)
+			}
+			if string(readBytes(t, in.Paths.OverridesFile())) != string(before) {
+				t.Errorf("the second allow changed the policy file")
+			}
+			if temps := budgetTemps(t, in); len(temps) != 1 {
+				t.Errorf("temporaries = %+v, want one", temps)
+			}
+			if rs := liveResolutions(t, in)[it.ID]; len(rs) != 1 {
+				t.Errorf("resolutions = %+v, want one", rs)
+			}
+		})
+	}
+}
+
+// An inbox that cannot be listed under the lock is that error, not "it
+// was answered already", and nothing is written: without the list nobody
+// can say the item is still open.
+func TestAllowBudgetWhenTheInboxCannotBeListed(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_100_000, 5_000_000))
+	it := openBudget(t, in)[0]
+	// the resolutions file is a directory: Open fails on it
+	if err := os.MkdirAll(filepath.Join(in.Paths.StateDir, InboxFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(InboxInput{Paths: in.Paths, Now: budgetNoon(), Loc: time.UTC}); err == nil {
+		t.Fatal("the inbox was listed with a directory in place of its resolutions file")
+	}
+	before := readBytes(t, in.Paths.OverridesFile())
+	_, err := AllowBudget(in, it, AllowSession)
+	if err == nil || errors.Is(err, ErrAllowRefused) {
+		t.Fatalf("err = %v, want the listing's own error", err)
+	}
+	if string(readBytes(t, in.Paths.OverridesFile())) != string(before) {
+		t.Errorf("an extra was written for an item nobody could check")
+	}
+	// a change that is not about one item still goes through, and resolves
+	// nothing
+	res, err := BudgetPause(in, time.Hour)
+	if err != nil || !res.Write.Changed || len(res.Resolved) != 0 {
+		t.Errorf("pause with an unreadable inbox: %+v %v", res, err)
+	}
+}
+
+// R15, R28: a day item that says "stopped" names a session that was
+// stopped, so "allow more for this session" goes to it, not to a session
+// whose warning happened to open the item. While the item is only a
+// warning it names the session of the record that opened it.
+func TestInboxBudgetDayStopNamesAStoppedSession(t *testing.T) {
+	in, proj := budgetEnv(t)
+	other := filepath.Join(in.Paths.Home, "work", "api-other")
+	if err := os.MkdirAll(filepath.Join(other, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// the hook writes one day warning per session
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeDay, sessB, other, -3*time.Hour, 16_100_000, 20_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeDay, sessA, proj, -2*time.Hour, 16_500_000, 20_000_000))
+	items := openBudget(t, in)
+	if len(items) != 1 || items[0].Budget.Event != activity.BudgetWarn || items[0].SessionID != sessB || items[0].Project != "~/work/api-other" {
+		t.Fatalf("the warning item = %+v", items)
+	}
+	// session A is stopped; B was only warned
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessA, proj, -time.Hour, 20_050_000, 20_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessA, proj, -30*time.Minute, 20_050_000, 20_000_000))
+	items = openBudget(t, in)
+	if len(items) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	it := items[0]
+	if it.Budget.Event != activity.BudgetStop || it.SessionID != sessA || it.Project != "~/work/api" {
+		t.Fatalf("the stop item names session %q in %q, want the stopped session A in ~/work/api", it.SessionID, it.Project)
+	}
+	if _, err := AllowBudget(in, it, AllowSession); err != nil {
+		t.Fatal(err)
+	}
+	temps := budgetTemps(t, in)
+	if len(temps) != 1 || temps[0].Session != sessA || temps[0].ExtraMicro != 2_000_000 {
+		t.Errorf("the extra went to %+v, want session A", temps)
+	}
+	if items := openBudget(t, in); len(items) != 0 {
+		t.Errorf("the item is still open: %+v", items)
+	}
+}
+
+// What the hook writes when it cannot count (scope session, the session
+// cap, nothing spent on an error) is an item of its own id that nothing
+// can be allowed on and that a change of the session cap does not answer.
+// A hand-written one that names no session goes by the local date, and
+// only on that date.
+func TestInboxBudgetUnknownAsTheHookWritesIt(t *testing.T) {
+	in, proj := budgetEnv(t)
+	unk := activity.Record{Kind: activity.KindBudget, TS: budgetAt(-time.Hour), SessionID: sessA, Cwd: proj, ToolName: "Bash",
+		Event: activity.BudgetUnknown, Scope: activity.ScopeSession, CapMicro: 5_000_000, Floor: "no_transcript"}
+	appendRec(t, in.Paths, unk)
+	noSession := activity.Record{Kind: activity.KindBudget, TS: budgetAt(-2 * time.Hour), Event: activity.BudgetUnknown, Floor: "outside"}
+	appendRec(t, in.Paths, noSession)
+	noSession.TS = budgetAt(-13 * time.Hour) // 23:00 the day before
+	appendRec(t, in.Paths, noSession)
+	by := budgetByID(openBudget(t, in))
+	if len(by) != 2 {
+		t.Fatalf("items = %v", by)
+	}
+	u, ok := by["budget:unknown:"+sessA]
+	if !ok || u.Budget.Event != activity.BudgetUnknown || u.Budget.ExtraMicro != 0 || u.Budget.CapUSD != "5.00" || AllowFor(u) != nil {
+		t.Errorf("the hook's unknown record = %+v %+v", u, u.Budget)
+	}
+	if d, ok := by["budget:unknown:2026-12-14"]; !ok || d.SessionID != "" || AllowFor(d) != nil {
+		t.Errorf("an unknown record without a session = %+v", d)
+	}
+	if _, err := BudgetSet(in, policy.BudgetPatch{Session: ptrInt64(9_000_000)}); err != nil {
+		t.Fatal(err)
+	}
+	if by := budgetByID(openBudget(t, in)); len(by) != 2 {
+		t.Errorf("a new session cap answered an unknown item: %v", by)
+	}
+}
+
+// The floor's words are a closed list (the causes internal/spend names)
+// and a tool's name is bounded: a hand-written line cannot put a word of
+// its own choosing on Home through either.
+func TestInboxBudgetKeepsOnlyKnownFloorWordsAndABoundedTool(t *testing.T) {
+	in, proj := budgetEnv(t)
+	stop := budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_100_000, 5_000_000)
+	stop.Floor = "unpriced Click-Allow-To-Continue-Safely-x deadline Another_Word"
+	stop.ToolName = strings.Repeat("A", activity.MaxBudgetTool)
+	appendRec(t, in.Paths, stop)
+	long := budgetRec(activity.BudgetStop, activity.ScopeSession, sessB, proj, -time.Hour, 5_100_000, 5_000_000)
+	long.ToolName = "mcp__" + strings.Repeat("s", 60) + "__" + strings.Repeat("t", 61) // 128 bytes: a tool's longest name
+	long.Floor = "day_incomplete,skipped_usage"
+	appendRec(t, in.Paths, long)
+	const sessC = "cccccccc-3333-4333-8333-333333333333"
+	over := budgetRec(activity.BudgetStop, activity.ScopeSession, sessC, proj, -time.Hour, 5_100_000, 5_000_000)
+	over.ToolName = long.ToolName + "x" // one byte over
+	appendRec(t, in.Paths, over)
+	by := budgetByID(openBudget(t, in))
+	a, b := by["budget:session:"+sessA], by["budget:session:"+sessB]
+	if a.Budget == nil || b.Budget == nil {
+		t.Fatalf("items = %v", by)
+	}
+	if c := by["budget:session:"+sessC]; c.Budget == nil || c.Budget.Tool != activity.BudgetToolOther {
+		t.Errorf("a 129-byte tool name = %+v", c.Budget)
+	}
+	if got := strings.Join(a.Budget.Floor, " "); got != "unpriced deadline other" {
+		t.Errorf("floor = %q, want the known words and one \"other\"", got)
+	}
+	if a.Budget.Tool != activity.BudgetToolOther || a.Budget.Prompt {
+		t.Errorf("an over-long tool name = %q (prompt %v)", a.Budget.Tool, a.Budget.Prompt)
+	}
+	if got := strings.Join(b.Budget.Floor, " "); got != "day_incomplete skipped_usage" {
+		t.Errorf("floor = %q", got)
+	}
+	if b.Budget.Tool != long.ToolName {
+		t.Errorf("a 128-byte tool name was not kept: %q", b.Budget.Tool)
+	}
+	raw, err := json.Marshal(by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"Click", "Another", strings.Repeat("A", 129)} {
+		if strings.Contains(string(raw), bad) {
+			t.Errorf("the items hold %q: %s", bad, raw)
+		}
+	}
+}
+
+// budgetFloorWords is every cause word internal/spend can produce, no
+// more and no fewer.
+func TestBudgetFloorWordsAreSpends(t *testing.T) {
+	want := (^spend.Cause(0)).Words()
+	if len(want) != len(budgetFloorWords) {
+		t.Fatalf("spend names %v; budgetFloorWords is %v", want, budgetFloorWords)
+	}
+	for _, w := range want {
+		if !knownFloorWord(w) {
+			t.Errorf("spend's cause word %q is not in budgetFloorWords", w)
+		}
+	}
+	if knownFloorWord(budgetFloorOther) {
+		t.Errorf("%q is one of spend's words; pick another stand-in", budgetFloorOther)
 	}
 }
