@@ -139,9 +139,10 @@ jobs:
   fuzz:
     # 20 s per target. A crasher lands in <pkg>/testdata/fuzz/<Target>/<id>
     # and is uploaded; add it to the package's seed corpus with the fix.
-    # None of the three needs a sandbox binary: FuzzGatesNeverAllow skips
+    # None of the four needs a sandbox binary: FuzzGatesNeverAllow skips
     # Bash and asserts only "never allow", FuzzEval and FuzzParsePolicyFile
-    # are pure.
+    # are pure, and FuzzSpendIncrementalEqualsCold reads and writes only
+    # under the test's temp dir.
     strategy:
       fail-fast: false
       matrix:
@@ -152,6 +153,8 @@ jobs:
             pkg: ./internal/hook
           - target: FuzzParsePolicyFile
             pkg: ./internal/policy
+          - target: FuzzSpendIncrementalEqualsCold
+            pkg: ./internal/spend
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

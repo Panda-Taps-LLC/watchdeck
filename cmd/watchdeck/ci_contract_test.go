@@ -44,6 +44,7 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 		"- target: FuzzEval",
 		"- target: FuzzGatesNeverAllow",
 		"- target: FuzzParsePolicyFile",
+		"- target: FuzzSpendIncrementalEqualsCold",
 		"-fuzztime=20s",
 		`CHECK: "1"`,
 		"continue-on-error: true",
