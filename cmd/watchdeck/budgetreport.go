@@ -264,7 +264,9 @@ func budgetRecordText(r activity.Record) (status, what string) {
 		parts = append(parts, r.Scope)
 	}
 	words := strings.FieldsFunc(r.Floor, func(c rune) bool { return c == ' ' || c == ',' })
-	if r.Event != activity.BudgetUnknown || r.SpentMicro > 0 || r.CapMicro > 0 {
+	// an unknown with nothing spent is one the hook could not count at all
+	// (it writes the session cap beside it): no amount, not "$0.00 of $5.00"
+	if r.Event != activity.BudgetUnknown || r.SpentMicro > 0 {
 		amount := "$" + money.FormatUSD(r.SpentMicro)
 		if len(words) > 0 {
 			amount = "at least " + amount

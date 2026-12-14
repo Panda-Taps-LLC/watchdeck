@@ -437,7 +437,13 @@ func TestActivityKindsBudget(t *testing.T) {
 	unknown.ToolName, unknown.Floor = "Read", "no_transcript"
 	shadow := base(14*time.Second, activity.BudgetStop, activity.ScopeSession, 6_000_000, 5_000_000)
 	shadow.ToolName, shadow.Shadow, shadow.Decision, shadow.Would = "Task", true, activity.DecisionShadow, "deny"
-	for _, r := range []activity.Record{stop, block, warn, unknown, shadow} {
+	// the hook's own unknown on an error: nothing spent, the session cap
+	hookUnknown := base(15*time.Second, activity.BudgetUnknown, activity.ScopeSession, 0, 5_000_000)
+	hookUnknown.ToolName, hookUnknown.Floor = "Read", "no_transcript"
+	// and on a floor: what could be counted, at least
+	floorUnknown := base(16*time.Second, activity.BudgetUnknown, activity.ScopeSession, 3_000_000, 5_000_000)
+	floorUnknown.ToolName, floorUnknown.Floor = "Bash", "unpriced"
+	for _, r := range []activity.Record{stop, block, warn, unknown, shadow, hookUnknown, floorUnknown} {
 		if err := activity.Append(e.activityPath(), r); err != nil {
 			t.Fatal(err)
 		}
@@ -448,14 +454,16 @@ func TestActivityKindsBudget(t *testing.T) {
 		ts(11*time.Second) + "  budget         -  stop day at least $20.10 of $20.00 (unpriced, deadline)  prompt\n" +
 		ts(12*time.Second) + "  budget         -  warn session $4.02 of $5.00  mcp__github__create_issue\n" +
 		ts(13*time.Second) + "  budget         -  unknown session (no_transcript)  Read\n" +
-		ts(14*time.Second) + "  budget         -  stop session $6.00 of $5.00 (shadow: would deny)  Task\n"
+		ts(14*time.Second) + "  budget         -  stop session $6.00 of $5.00 (shadow: would deny)  Task\n" +
+		ts(15*time.Second) + "  budget         -  unknown session (no_transcript)  Read\n" +
+		ts(16*time.Second) + "  budget         -  unknown session at least $3.00 of $5.00 (unpriced)  Bash\n"
 	if code != 0 || out != want || errs != "" {
 		t.Fatalf("--kinds budget: exit %d\ngot\n%s\nwant\n%s\n%s", code, out, want, errs)
 	}
 
 	// with another kind, and in the default listing
 	_, out, _ = call(t, activityCmd, "--kinds", "denied, budget")
-	if n := strings.Count(out, "\n"); n != 6 || !strings.Contains(out, "  denied  ") {
+	if n := strings.Count(out, "\n"); n != 8 || !strings.Contains(out, "  denied  ") {
 		t.Errorf("--kinds denied,budget: %d lines\n%s", n, out)
 	}
 	if _, out, _ = call(t, activityCmd); !strings.Contains(out, "stop session $5.03 of $5.00  Bash\n") {
@@ -465,7 +473,7 @@ func TestActivityKindsBudget(t *testing.T) {
 	// --json carries the record's own fields
 	code, out, _ = call(t, activityCmd, "--kinds", "budget", "--json")
 	var page activityPage
-	if err := json.Unmarshal([]byte(out), &page); code != 0 || err != nil || len(page.Records) != 5 {
+	if err := json.Unmarshal([]byte(out), &page); code != 0 || err != nil || len(page.Records) != 7 {
 		t.Fatalf("--json: exit %d %v\n%s", code, err, out)
 	}
 	if r := page.Records[1]; r.Kind != activity.KindBudget || r.Event != activity.BudgetStop || r.Scope != activity.ScopeDay || r.SpentMicro != 20_100_000 || r.CapMicro != 20_000_000 || r.Floor != "unpriced deadline" || r.ToolName != "" {
