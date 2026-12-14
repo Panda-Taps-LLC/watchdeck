@@ -38,9 +38,10 @@ user and project settings and their settings.local.json (missing,
 incomplete, duplicated, different binaries), the plugin and settings hooks
 both active, two decisions logged for one tool call since the settings last
 changed (the hook ran twice; older ones are a warning), the sandbox
-exclusion while Claude Code's sandbox is on, when a hook was last seen, how
-many sessions the lifecycle hooks show live and idle, and a sandbox
-self-test. A settings file missing only the three lifecycle hooks (an M4
+exclusion while Claude Code's sandbox is on, the spend budget (its caps,
+an extra or a pause in force, and whether the hook checks it on every tool
+call and at each prompt), when a hook was last seen, how many sessions the
+lifecycle hooks show live and idle, and a sandbox self-test. A settings file missing only the three lifecycle hooks (an M4
 install) is a warning.
 
   --json       {"ok": bool, "checks": [{"name","status","message"}]}
@@ -173,8 +174,12 @@ func runDoctor(forcePlugin bool) doctorReport {
 	// the registrations the policy needs, per target scope (reads the Claude
 	// Code settings once each for coveredTwins)
 	userNeed, userGates, budgetSet := policyExtraParts(false)
-	extraFor := map[bool]settings.Extra{false: userNeed, true: policyExtra(true)}
+	projNeed, projGates, _ := policyExtraParts(true)
+	extraFor := map[bool]settings.Extra{false: userNeed, true: projNeed}
+	gatesFor := map[bool]settings.Extra{false: userGates, true: projGates}
 	anyToolUser := false                 // a user-scope settings file holds our hook for every tool
+	anyToolProject := false              // a project-scope one does
+	promptHook := false                  // a settings file holds our UserPromptSubmit hook
 	firstHook, firstProject := "", false // the first file with our hooks: the file-tools check reads it
 	hookCmds := map[string]string{}      // hook command -> first file that names it
 	var cmdOrder []string
@@ -205,8 +210,11 @@ func runDoctor(forcePlugin bool) doctorReport {
 			}
 			anyHooks = true
 			hookFiles = append(hookFiles, shown)
-			if !project {
-				if _, missing, err := settings.ExtraStatus(f.path, settings.Extra{Pre: []string{settings.MatcherAnyTool}}); err == nil && len(missing) == 0 {
+			promptHook = promptHook || st.PromptHook
+			if _, missing, err := settings.ExtraStatus(f.path, settings.Extra{Pre: []string{settings.MatcherAnyTool}}); err == nil && len(missing) == 0 {
+				if project {
+					anyToolProject = true
+				} else {
 					anyToolUser = true
 				}
 			}
@@ -227,8 +235,9 @@ func runDoctor(forcePlugin bool) doctorReport {
 			if bin := hookBinary(st.HookCommand); bin != "" && !isExecutable(bin) {
 				add(f.label, statusFail, "%s; but %s is missing: rerun watchdeck setup", msg, bin)
 			} else if len(missing) > 0 {
-				// M6.3: the policy has rules or gates for tools no hook sees
-				add(f.label, statusWarn, "%s; but the policy has rules for tools with no hook registered (%s): watchdeck enforce install%s adds them", msg, strings.Join(missing, ", "), projectFlag(project))
+				// M6.3: the policy has rules or gates for tools no hook sees;
+				// Plan 11 (R27): or only the spend budget wants every tool
+				add(f.label, statusWarn, "%s; but %s", msg, hooksMissingText(f.path, missing, gatesFor[project], budgetSet, project))
 			} else {
 				add(f.label, statusPass, "%s", msg)
 			}
@@ -253,7 +262,7 @@ func runDoctor(forcePlugin bool) doctorReport {
 		add("registration", statusPass, "hooks come from %s", strings.Join(hookFiles, " and "))
 	}
 	if anyHooks && !pluginOn {
-		doctorFileTools(add, hp, firstHook, firstProject, extraFor[firstProject])
+		doctorFileTools(add, hp, firstHook, firstProject, extraFor[firstProject], gatesFor[firstProject])
 	}
 	// The plugin's hooks.json is static: a gate on a tool it does not
 	// register never fires (review 2026-10-14).
@@ -314,14 +323,20 @@ func runDoctor(forcePlugin bool) doctorReport {
 	}
 
 	// shadow mode (Phase 6): watchdeck's own rules observe, nothing is enforced
-	switch on, err := policy.ShadowOn(hp.OverridesFile()); {
-	case err != nil:
-		add("shadow mode", statusWarn, "unknown: %v", err)
-	case on:
+	shadowOn, shadowErr := policy.ShadowOn(hp.OverridesFile())
+	switch {
+	case shadowErr != nil:
+		add("shadow mode", statusWarn, "unknown: %v", shadowErr)
+	case shadowOn:
 		add("shadow mode", statusWarn, "on: rules are observed, not enforced; turn enforcement on with: %s rules shadow off", paths.BinaryName)
 	default:
 		add("shadow mode", statusPass, "off: rules are enforced")
 	}
+
+	// spend budget (Plan 11): the caps, and where the hook checks them
+	doctorBudget(add, hp, budgetClock(), shadowOn, budgetHooks{
+		pluginOn: pluginOn, anyHooks: anyHooks, anyToolUser: anyToolUser, anyToolHere: anyToolProject, prompt: promptHook,
+	})
 
 	// activity: duplicates and last hook seen
 	if hp.Activity == "" {
@@ -622,8 +637,10 @@ func isExecutable(p string) bool {
 // for that file's scope), grouped into one line in policy.FileTools order:
 // hooked and needed (with the first reason), needed but not hooked (warn),
 // hooked though nothing needs it, not hooked because a native twin covers
-// its rules, and not hooked with no enabled rule for it.
-func doctorFileTools(add func(name, status, format string, a ...any), hp paths.Paths, path string, project bool, need settings.Extra) {
+// its rules, and not hooked with no enabled rule for it. When only the spend
+// budget asks for the hook on every tool (Plan 11, R27), a tool no rule
+// needs is listed apart, with the budget as its reason.
+func doctorFileTools(add func(name, status, format string, a ...any), hp paths.Paths, path string, project bool, need, gates settings.Extra) {
 	hookedList, err := settings.HookedFileTools(path)
 	if err != nil {
 		return // the per-file check already reported it
@@ -646,6 +663,11 @@ func doctorFileTools(add func(name, status, format string, a ...any), hp paths.P
 			}
 		}
 	}
+	// Plan 11 (R27): the hook on every tool is needed by a rule that names
+	// every tool (gatesWild), or only by the spend budget (budgetWild); then
+	// a file tool no rule needs is needed for the budget alone.
+	gatesWild := slices.Contains(gates.Pre, settings.MatcherAnyTool) || slices.Contains(gates.Pre, settings.MatcherAll)
+	budgetWild := wild && !gatesWild
 	_, _, root := policyFiles(hp)
 	covered, nativeAll := nativeState(hp, nativeRoot(project, root))
 	user, projectPolicy, _ := policyFiles(hp)
@@ -656,7 +678,7 @@ func doctorFileTools(add func(name, status, format string, a ...any), hp paths.P
 	}
 	reason := func(tools []string) string {
 		switch {
-		case wild:
+		case gatesWild:
 			return "a rule that names every tool"
 		case perr != nil:
 			return "a policy file that does not load"
@@ -667,6 +689,21 @@ func doctorFileTools(add func(name, status, format string, a ...any), hp paths.P
 			}
 		}
 		return "a rule"
+	}
+	// byBudget splits tools into those a rule needs and, when only the
+	// budget wants every tool, those the budget alone needs.
+	byBudget := func(ts []string) (rule, budget []string) {
+		if !budgetWild || perr != nil {
+			return ts, nil
+		}
+		for _, t := range ts {
+			if pol.FileNeed(cfg, covered, t) != "" {
+				rule = append(rule, t)
+			} else {
+				budget = append(budget, t)
+			}
+		}
+		return rule, budget
 	}
 	// nativeCovered: some enabled pack rule for t has its native twin installed
 	nativeCovered := func(t string) bool {
@@ -702,20 +739,29 @@ func doctorFileTools(add func(name, status, format string, a ...any), hp paths.P
 	install := "watchdeck enforce install" + projectFlag(project)
 	var parts []string
 	status := statusPass
-	if len(hn) > 0 {
-		parts = append(parts, fmt.Sprintf("hooked for %s (%s)", list(hn), reason(hn)))
+	hnRule, hnBudget := byBudget(hn)
+	if len(hnRule) > 0 {
+		parts = append(parts, fmt.Sprintf("hooked for %s (%s)", list(hnRule), reason(hnRule)))
 	}
-	if len(mn) > 0 {
+	if len(hnBudget) > 0 {
+		parts = append(parts, fmt.Sprintf("hooked for %s (%s)", list(hnBudget), budgetReason))
+	}
+	mnRule, mnBudget := byBudget(mn)
+	if len(mnRule) > 0 {
 		status = statusWarn
 		note := ""
 		if !nativeAll {
 			note = " (the recommended Claude Code rules are not all installed)"
 		}
-		why := reason(mn)
+		why := reason(mnRule)
 		if !strings.Contains(why, " asks before ") { // "X asks before a read" is already a sentence
 			why += " needs it"
 		}
-		parts = append(parts, fmt.Sprintf("%s not hooked but %s%s: %s", list(mn), why, note, install))
+		parts = append(parts, fmt.Sprintf("%s not hooked but %s%s: %s", list(mnRule), why, note, install))
+	}
+	if len(mnBudget) > 0 {
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("%s not hooked but %s needs %s: %s", list(mnBudget), budgetReason, pron(mnBudget), install))
 	}
 	if len(hx) > 0 {
 		parts = append(parts, fmt.Sprintf("%s hooked though nothing needs it (%s drops %s)", list(hx), install, pron(hx)))

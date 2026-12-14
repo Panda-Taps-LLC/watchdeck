@@ -1,0 +1,217 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/money"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
+)
+
+// The spend budget outside `rules budget` (Plan 11): the status screen's
+// Budget line, doctor's budget check and its wordings for a budget-only
+// need (R27), a budget record in `activity`, and a budget item in `inbox`.
+// All of them only read: the policy file, the settings files and the day
+// ledger, never a transcript (no sweep).
+
+// budgetStatusLine is the status screen's Budget line: the caps, today's
+// figure when the day ledger has one, and the pause. It is "" without a
+// budget, and for a policy file that does not load (doctor's budget check
+// says why). It writes nothing.
+func budgetStatusLine(hp paths.Paths, now time.Time) string {
+	st := rulebook.BudgetNow(rulebook.Input{Paths: hp}, now)
+	if !st.Set {
+		return ""
+	}
+	var caps []string
+	if st.SessionMicro > 0 {
+		caps = append(caps, "session $"+st.SessionUSD)
+	}
+	if st.DayMicro > 0 {
+		caps = append(caps, "day $"+st.DayUSD)
+	}
+	line := "Budget: " + strings.Join(caps, ", ")
+	if t := budgetTodayFigure(hp, now); t.counted() {
+		line += "; today " + t.amount()
+	}
+	if st.PausedUntil != "" {
+		line += "; paused until " + localTime(st.PausedUntil)
+	}
+	return line
+}
+
+// budgetReason is doctor's file-tools reason for a file tool that only the
+// spend budget needs hooked (R27).
+const budgetReason = "the spend budget"
+
+// budgetHooks is where doctor found watchdeck's hook, for the budget check.
+type budgetHooks struct {
+	pluginOn    bool // the plugin's hooks are active
+	anyHooks    bool // some settings file registers the hook
+	anyToolUser bool // a user-scope settings file registers it for every tool
+	anyToolHere bool // a project-scope settings file here does
+	prompt      bool // some settings file registers it on UserPromptSubmit
+}
+
+// doctorBudget adds the "budget" check: the user file's caps, the extras
+// and the pause in force, shadow mode, and where the hook checks the
+// budget. A budget that is paused, only observed, or not checked on every
+// tool call is a warning; nothing here fails the report.
+func doctorBudget(add func(name, status, format string, a ...any), hp paths.Paths, now time.Time, shadow bool, h budgetHooks) {
+	const name = "budget"
+	st := rulebook.BudgetNow(rulebook.Input{Paths: hp}, now)
+	switch {
+	case st.Error != "":
+		add(name, statusWarn, "unknown: %s; no budget is enforced until the policy file loads", st.Error)
+		return
+	case !st.Set:
+		add(name, statusPass, "off: no spend budget is set")
+		return
+	}
+	bin := paths.BinaryName
+	status := statusPass
+	parts := []string{budgetCaps(st.SessionMicro, st.DayMicro, st.WarnPercent)}
+	extras := 0
+	for _, t := range st.Temporaries {
+		if t.Kind == manifest.TempBudgetExtra {
+			extras++
+		}
+	}
+	if extras > 0 {
+		parts = append(parts, fmt.Sprintf("%d extra%s in force", extras, plural(extras)))
+	}
+	if st.PausedUntil != "" {
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("paused until %s: no session is warned or stopped until then (end it with: %s rules budget resume)", localTime(st.PausedUntil), bin))
+	}
+	if shadow {
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("shadow mode is on, so a stop is only recorded (%s rules shadow off)", bin))
+	}
+	// a prompt is checked only where UserPromptSubmit is registered: the
+	// plugin registers it, a settings install from before M5.2 does not
+	prompt := h.pluginOn || h.prompt
+	atPrompt := "at each prompt and "
+	if !prompt {
+		atPrompt = ""
+	}
+	switch {
+	case h.anyToolUser:
+		parts = append(parts, "checked on every tool call")
+	case h.pluginOn:
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("hook partial: the plugin's hooks do not register every tool, so the budget is checked %son the plugin's tools only: %s enforce install adds a hook for every tool", atPrompt, bin))
+	case h.anyToolHere:
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("hook partial: only this project's settings register the hook for every tool, so in other projects the budget is checked %son the tools already hooked only: %s enforce install adds it for every project", atPrompt, bin))
+	case h.anyHooks:
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("hook partial: the hook is not registered for every tool, so the budget is checked %son the tools already hooked only: %s enforce install adds it", atPrompt, bin))
+	default:
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("not checked: no hook is registered (%s setup)", bin))
+	}
+	if !prompt && (h.anyHooks || h.anyToolUser) {
+		status = statusWarn
+		parts = append(parts, fmt.Sprintf("a prompt is not checked: the hook is not registered on UserPromptSubmit, so a stopped session's next prompt is sent (%s enforce install adds it)", bin))
+	}
+	add(name, status, "%s", strings.Join(parts, "; "))
+}
+
+// hooksMissingText is the end of a settings file's doctor line when the
+// policy needs registrations the file lacks (missing, from need): which
+// tools have rules no hook sees, and, apart from those, whether only the
+// spend budget asks for the hook on every tool (R27). gates is what the
+// policy needs without the budget; the file is read again for it only
+// when the budget is part of what is missing.
+func hooksMissingText(path string, missing []string, gates settings.Extra, budget, project bool) string {
+	install := paths.BinaryName + " enforce install" + projectFlag(project)
+	anyTool := "PreToolUse " + settings.MatcherAnyTool
+	rules := func(list []string) string {
+		return fmt.Sprintf("the policy has rules for tools with no hook registered (%s)", strings.Join(list, ", "))
+	}
+	if !budget || !slices.Contains(missing, anyTool) {
+		return fmt.Sprintf("%s: %s adds them", rules(missing), install)
+	}
+	_, gm, err := settings.ExtraStatus(path, gates)
+	switch {
+	case err != nil || slices.Contains(gm, anyTool):
+		// a rule names every tool: the rule is the reason
+		return fmt.Sprintf("%s: %s adds them", rules(missing), install)
+	case len(gm) == 0:
+		return fmt.Sprintf("your spend budget needs the hook on every tool, and it is not registered for every tool here (%s): until it is, the budget is checked at each prompt and on the tools hooked here; %s adds it", anyTool, install)
+	}
+	return fmt.Sprintf("%s, and your spend budget needs the hook on every tool (%s): %s adds them", rules(gm), anyTool, install)
+}
+
+// budgetRecordText is a budget record in `activity`: the status (event,
+// scope, amounts in dollars, the floor's words, shadow) and the tool, or
+// "prompt" for a blocked prompt. A line of kind budget the hook would not
+// write shows none of its text.
+func budgetRecordText(r activity.Record) (status, what string) {
+	if activity.ValidBudget(r) != nil {
+		return "not a budget record", "-"
+	}
+	parts := []string{r.Event}
+	if r.Scope != "" {
+		parts = append(parts, r.Scope)
+	}
+	words := strings.FieldsFunc(r.Floor, func(c rune) bool { return c == ' ' || c == ',' })
+	if r.Event != activity.BudgetUnknown || r.SpentMicro > 0 || r.CapMicro > 0 {
+		amount := "$" + money.FormatUSD(r.SpentMicro)
+		if len(words) > 0 {
+			amount = "at least " + amount
+		}
+		parts = append(parts, amount)
+		if r.CapMicro > 0 {
+			parts = append(parts, "of $"+money.FormatUSD(r.CapMicro))
+		}
+	}
+	status = strings.Join(parts, " ")
+	if len(words) > 0 {
+		status += " (" + strings.Join(words, ", ") + ")"
+	}
+	switch {
+	case r.Shadow && r.Would != "":
+		status += " (shadow: would " + r.Would + ")"
+	case r.Shadow:
+		status += " (shadow)"
+	}
+	what = r.ToolName
+	if what == "" {
+		what = "prompt"
+	}
+	return status, what
+}
+
+// budgetWays are the commands that answer a budget item, from what Home
+// offers for it (rulebook.AllowFor): raise the cap for its session, or
+// pause the budget. "" when there is nothing to raise (an item that says
+// the spend could not be counted, a budget that is gone).
+func budgetWays(it rulebook.Item) string {
+	var ways []string
+	for _, w := range rulebook.AllowFor(it) {
+		switch w {
+		case rulebook.AllowSession:
+			// AllowFor offers it only for a valid session id
+			ways = append(ways, paths.BinaryName+" rules budget extend <dollars> --session "+it.SessionID)
+		case rulebook.AllowHour:
+			ways = append(ways, paths.BinaryName+" rules budget pause")
+		}
+	}
+	return strings.Join(ways, ", or ")
+}
+
+// budgetFixLine is a budget item's fix line in `inbox`.
+func budgetFixLine(it rulebook.Item, ack string) string {
+	if ways := budgetWays(it); ways != "" {
+		return ways + "; not now: " + ack
+	}
+	return "none; " + ack
+}

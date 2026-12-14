@@ -30,11 +30,12 @@ const advancedUsage = `usage: watchdeck advanced <command> [args]
              servers, so Claude Code starts them under the sandbox
   policy     check: validate overrides.yaml and the project .watchdeck.yaml,
              list ignored project entries and lint gates (exits 1 when invalid)
-  activity   show the activity log: decisions, runs, denials (--json, --summary)
+  activity   show the activity log: decisions, runs, denials, spend budget
+             warnings and stops (--json, --summary)
   paths      print the config, cache, state and Claude Code locations (--json)
   demo       run a built-in test skill whose network access is denied, and show why
-  inbox      what needs you: denials, asks and sandbox refusals since install;
-             "inbox resolve <id> add|ack|dismiss|undo"
+  inbox      what needs you: denials, asks, sandbox refusals and spend budget
+             stops since install; "inbox resolve <id> add|ack|dismiss|undo"
   allow      widen or revoke the grant for a skill (writes the user overrides
              file; same as "rules grant")
   version    print the version (--json)

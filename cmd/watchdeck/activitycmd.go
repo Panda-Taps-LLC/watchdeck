@@ -17,8 +17,9 @@ import (
 const activityUsage = `usage: watchdeck activity [--json] [--summary] [--session ID] [--after N]
                           [--tail N] [--limit N] [--since RFC3339] [--kinds k1,k2]
 
-Reads the activity log (hook decisions, sandboxed runs, Skill invocations and
-auto-mode denials), joined the way the dashboard joins it. --json prints the
+Reads the activity log (hook decisions, sandboxed runs, Skill invocations,
+auto-mode denials and the spend budget's warnings and stops), joined the way
+the dashboard joins it. --json prints the
 body of the dashboard's GET /api/activity:
   {"records":[...],"next":N,"reset":bool,"skipped":N,"path":"...","enabled":bool}
 Pass "next" back as --after to read only what was appended since. Paging
@@ -26,7 +27,10 @@ matches the API: --limit defaults to 500, --limit and --tail are capped at
 2000, and --tail applies only with --after 0. With no paging flag the text
 form shows the newest 50 records instead. --summary counts decisions, runs and denials and names
 the last denial (JSON with --json). Kinds: decision, run, skill_invoked,
-denied. WATCHDECK_ACTIVITY=off turns the log off ("enabled": false).
+denied, budget (one line per warning, stop or figure that could not be
+counted: event, scope, dollars spent of the cap, then the tool, or "prompt"
+for a blocked prompt). WATCHDECK_ACTIVITY=off turns the log off
+("enabled": false).
 Exit 0 even when the log is absent or off; 2 when it cannot be read; 3 usage.
 
 `
@@ -112,10 +116,10 @@ func cmdActivity(args []string, stdout, stderr io.Writer) int {
 				continue
 			}
 			switch k {
-			case activity.KindDecision, activity.KindRun, activity.KindSkillInvoked, activity.KindDenied:
+			case activity.KindDecision, activity.KindRun, activity.KindSkillInvoked, activity.KindDenied, activity.KindBudget:
 				o.Kinds = append(o.Kinds, k)
 			default:
-				fmt.Fprintf(stderr, "watchdeck activity: --kinds: unknown kind %q (want decision, run, skill_invoked, denied)\n", k)
+				fmt.Fprintf(stderr, "watchdeck activity: --kinds: unknown kind %q (want decision, run, skill_invoked, denied, budget)\n", k)
 				return 3
 			}
 		}
@@ -336,6 +340,9 @@ func printRecord(w io.Writer, r activity.Record) {
 	cmd := r.Command
 	if cmd == "" && r.ToolName != "" {
 		cmd = r.ToolName
+	}
+	if r.Kind == activity.KindBudget {
+		status, cmd = budgetRecordText(r)
 	}
 	fmt.Fprintf(w, "%s  %-13s  %s  %s  %s\n", clean(r.TS), clean(r.Kind), clean(recordSkills(r)), clean(status), clean(truncate(cmd, 120)))
 }
