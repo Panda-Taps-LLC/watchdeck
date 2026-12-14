@@ -1,0 +1,175 @@
+package transcript
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// ErrNotRegular is returned by SessionFilesFor when the transcript path
+// names something that is not a regular file (a FIFO, a device, a
+// directory).
+var ErrNotRegular = errors.New("transcript: session file is not a regular file")
+
+// SessionFilesFor lists one session's files from its transcript path, the
+// path a hook is given: the main file, its subagent files and its
+// model-calls record, from Stat and one directory listing. No file is
+// opened.
+//
+// The checks are DiscoverAll's: the path must resolve, through every
+// symlink, to <projects>/<escaped cwd>/<id>.jsonl with an id that passes
+// ValidID before and after the resolution (ErrBadID, ErrOutsideProjects),
+// and it must be a regular file (ErrNotRegular). A missing file or projects
+// dir is an error that satisfies errors.Is(err, fs.ErrNotExist). The
+// subagent files and the record are those beside the resolved file, each
+// resolving under the projects dir.
+//
+// The result has Source "path", the id of the resolved file, and Path as
+// the caller named it.
+func SessionFilesFor(projectsDir, transcriptPath string) (SessionFiles, error) {
+	if projectsDir == "" {
+		return SessionFiles{}, ErrNoProjectsDir
+	}
+	root, err := resolveRoot(projectsDir)
+	if err != nil {
+		return SessionFiles{}, err
+	}
+	resolved, err := resolveSessionPath(root, transcriptPath)
+	if err != nil {
+		return SessionFiles{}, err
+	}
+	st, err := os.Stat(resolved)
+	if err != nil {
+		return SessionFiles{}, err
+	}
+	if !st.Mode().IsRegular() {
+		return SessionFiles{}, ErrNotRegular
+	}
+	rdir := filepath.Dir(resolved)
+	id := strings.TrimSuffix(filepath.Base(resolved), ".jsonl")
+	sf := SessionFiles{
+		SessionRef: SessionRef{
+			ID:         id,
+			Path:       transcriptPath,
+			CwdGuess:   UnescapeProjectDirGuess(filepath.Base(rdir)),
+			ProjectDir: rdir,
+			Size:       st.Size(),
+			ModTime:    st.ModTime(),
+			Source:     "path",
+		},
+		Main: FileRef{Name: filepath.Base(transcriptPath), Path: transcriptPath, Resolved: resolved, Size: st.Size(), ModTime: st.ModTime()},
+	}
+	sf.SubagentFiles, sf.Calls = listSubagentFiles(root, filepath.Join(rdir, id, "subagents"))
+	sf.Subagents = len(sf.SubagentFiles)
+	return sf, nil
+}
+
+// ModifiedSince lists the sessions under projectsDir whose main file was
+// modified at or after t, each with its subagent files and its model-calls
+// record. It is DiscoverAll with that filter and the same checks, made
+// cheap for a caller that runs it often: a session file that is a plain
+// file in a plain project dir costs one Lstat, and only the sessions that
+// pass the filter have their subagents dir listed. Nothing is opened.
+// Results are newest first, then by id. A missing projects dir yields no
+// sessions and no error.
+//
+// The filter looks at the main file alone: a session whose subagent file
+// or record changed writes to its main file too.
+func ModifiedSince(projectsDir string, t time.Time) ([]SessionFiles, error) {
+	if projectsDir == "" {
+		return nil, ErrNoProjectsDir
+	}
+	root, err := resolveRoot(projectsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	dirs, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []SessionFiles
+	for _, d := range dirs {
+		dir := filepath.Join(projectsDir, d.Name())
+		rdir := filepath.Join(root, d.Name())
+		switch {
+		case d.Type().IsDir():
+			// a plain directory in the resolved projects dir is its own
+			// resolution
+		case d.Type()&os.ModeSymlink != 0:
+			var ok bool
+			if rdir, ok = underRoot(root, dir); !ok || filepath.Dir(rdir) != root {
+				continue
+			}
+			if st, err := os.Stat(rdir); err != nil || !st.IsDir() {
+				continue
+			}
+		default:
+			continue
+		}
+		entries, err := os.ReadDir(rdir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || !strings.HasSuffix(name, ".jsonl") || !ValidID(strings.TrimSuffix(name, ".jsonl")) {
+				continue
+			}
+			p := filepath.Join(dir, name)
+			var resolved string
+			var st os.FileInfo
+			if e.Type().IsRegular() {
+				// a plain file in a resolved dir: no link to follow, and
+				// Lstat is Stat
+				if st, err = e.Info(); err != nil || !st.Mode().IsRegular() || st.ModTime().Before(t) {
+					continue
+				}
+				resolved = filepath.Join(rdir, name)
+			} else {
+				if resolved, err = resolveSessionPath(root, p); err != nil {
+					continue
+				}
+				if st, err = os.Stat(resolved); err != nil || !st.Mode().IsRegular() || st.ModTime().Before(t) {
+					continue
+				}
+			}
+			if seen[resolved] {
+				continue
+			}
+			seen[resolved] = true
+			id := strings.TrimSuffix(filepath.Base(resolved), ".jsonl")
+			sf := SessionFiles{
+				SessionRef: SessionRef{
+					ID:         id,
+					Path:       p,
+					CwdGuess:   UnescapeProjectDirGuess(d.Name()),
+					ProjectDir: dir,
+					Size:       st.Size(),
+					ModTime:    st.ModTime(),
+					Source:     "all",
+				},
+				Main: FileRef{Name: name, Path: p, Resolved: resolved, Size: st.Size(), ModTime: st.ModTime()},
+			}
+			sf.SubagentFiles, sf.Calls = listSubagentFiles(root, filepath.Join(dir, id, "subagents"))
+			sf.Subagents = len(sf.SubagentFiles)
+			out = append(out, sf)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].ModTime.Equal(out[j].ModTime) {
+			return out[i].ModTime.After(out[j].ModTime)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
