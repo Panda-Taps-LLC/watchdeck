@@ -13,7 +13,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 )
 
-const rulesUsage = `usage: ` + paths.BinaryName + ` rules <list | explain | add | remove | set | shadow | pause | resume | recommended | reconcile | grant> [args]
+const rulesUsage = `usage: ` + paths.BinaryName + ` rules <list | explain | add | remove | set | shadow | budget | pause | resume | recommended | reconcile | grant> [args]
 
   list [--json] [--project]
       every rule on this machine, strongest first: sandbox, blocked, auto
@@ -60,6 +60,47 @@ const rulesUsage = `usage: ` + paths.BinaryName + ` rules <list | explain | add 
       Claude Code's own rules and the sandbox are unaffected. Alone it
       prints "shadow mode: on|off"; on and off write the overrides file
       after a confirm, with a .bak-<ts> backup first.
+  budget [--json]
+      the spend budget, in dollars at API list prices (an estimate): the
+      cap for one session and the cap for one local day, the percent of a
+      cap at which a session is warned, what is counted for today so far,
+      the extras and the pause in force, and whether every tool call is
+      checked. It only reads. The caps are your own file's; a project
+      file that lowers the session cap gets a line of its own. --json
+      prints {"set","session_micro","session_usd","day_micro","day_usd",
+      "warn_percent","paused_until","temporaries":[{"id","kind","session",
+      "extra_micro","extra_usd","until","sentence"}],"error","today":
+      {"date","spent_micro","spent_usd","floor":[...],"incomplete"},
+      "today_reason","any_tool_hook","file"}: an amount is micro-dollars
+      (millionths of a dollar) and, beside it, decimal dollars; "today" is
+      null without a budget ("today_reason":"no_budget"); a figure with
+      words in "floor" is a lower bound; "error" says why the file does
+      not load (exit 2).
+  budget set [--session USD|off] [--day USD|off] [--warn PCT] [--yes]
+      set the cap for one session, the cap for one day, or the warning
+      percent (1 to 99; 80 when never set). At least one flag; a flag not
+      given keeps its value. USD is digits with at most 4 decimals, such
+      as 5 or 2.50; off removes that cap. The last cap is removed by
+      budget off. At a cap the session's tool call is refused and its
+      turn ends, and its next prompts are refused, until you raise the
+      cap, extend or pause.
+  budget off [--yes]
+      remove the budget, with every extra and pause.
+  budget extend USD [--session ID] [--yes]
+      raise the budget for one session by USD, for eight hours at most;
+      extras add up. Without --session it is the one session with an open
+      budget item in the inbox; with none or several it exits 2 and names
+      the sessions. rules resume <id> ends an extra early.
+  budget pause [--for 1h|8h] [--yes]
+      switch the budget off for every session for an hour (the default)
+      or eight hours; it comes back by itself.
+  budget resume [--yes]
+      end the budget pause now.
+      Each budget change writes the overrides file after a confirm, with
+      a .bak-<ts> backup first, and closes the inbox items it answers. A
+      budget is checked on every tool call only when the hook is
+      registered for every tool; when it is not, the command says so and
+      names what to run.
   pause <id>... --for 1h|8h|session=<id> [--yes]
       pause built-in ` + paths.BinaryName + ` rules (pack:<pack>/<id>) or your own
       rules (user:<id>) for an hour, eight hours, or one session (eight
@@ -67,9 +108,9 @@ const rulesUsage = `usage: ` + paths.BinaryName + ` rules <list | explain | add 
       asks nothing. Claude Code's own rules cannot be paused. Writes the
       overrides file after a confirm; the pause ends by itself.
   pause --list
-      the pauses and timed grants in force, with their ids.
+      the pauses, timed grants and budget extras in force, with their ids.
   resume <id|all> [--yes]
-      end a pause or a timed grant now.
+      end a pause, a timed grant or a budget extra now.
   recommended [--install [--all]] [--decline ID...] [--undecline ID...] [--yes]
       the twelve recommended native rules: installed, missing or declined.
       --install adds the missing ones not declined in one step (--all adds
@@ -109,6 +150,8 @@ func cmdRules(args []string, stdout, stderr io.Writer) int {
 		return rulesSet(args[1:], stdout, stderr)
 	case "shadow":
 		return rulesShadow(args[1:], stdout, stderr)
+	case "budget":
+		return rulesBudget(args[1:], stdout, stderr)
 	case "pause":
 		return rulesPause(args[1:], stdout, stderr)
 	case "resume":
