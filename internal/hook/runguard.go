@@ -238,8 +238,10 @@ func readOnlySub(sub string, rest []string) bool {
 		}
 		if next == "budget" {
 			// `rules budget` alone or with flags only shows the budget
-			// (Plan 11). A readable word after it was already denied
-			// (typedBudgetChange); an unreadable one asks.
+			// (Plan 11), also with a redirection. Any word after it asks:
+			// a readable one the shell would run was already denied
+			// (typedBudgetChange), so here it is another program's argument
+			// or cannot be read.
 			return budgetWords(rest) == budgetShow
 		}
 		return next == "shadow" && (len(rest) < 2 || startsCommand(rest[1]))
@@ -264,23 +266,43 @@ func readOnlySub(sub string, rest []string) bool {
 	return false
 }
 
-// Model-typed `watchdeck rules budget …` (Plan 11, R12). Only the person
-// sets, raises, pauses or removes the spend budget, so a budget command the
-// model types is denied, not asked about: an ask may be settled without a
-// person in bypassPermissions and dontAsk, a deny holds in every mode.
+// Model-typed `watchdeck rules budget …` (Plan 11, R12 and R32). Only the
+// person sets, raises, pauses or removes the spend budget, so a budget
+// command the model types is denied, not asked about: an ask may be settled
+// without a person in bypassPermissions and dontAsk, a deny holds in every
+// mode.
 //
-// The deny needs a readable command: a word that ends in the binary's name
-// (any path, case or quoting, as mutatingSub reads it), the word rules,
-// the word budget, and then, after any flags, a plain word (set, off,
-// extend, pause, resume, or anything else: an amount, a word the CLI does
-// not know). `rules budget` alone or with flags only shows the budget and
-// is read-only. Where the word after budget cannot be read (an expansion,
-// a glob, a brace list, a redirection) and wherever mutatingSub cannot read
-// the command at all (the name glued to an operator or held in a variable,
-// xargs, a backslash escape another program expands), the existing ask
-// stands. Every mention in the command is checked, and before every other
-// guard, so no other watchdeck command in the same text turns the deny
-// into an ask.
+// The deny is for a command the shell would run, not for text that spells
+// one. The command is parsed (shellparse.Commands: every simple command at
+// any depth, redirections set aside) and denied when one of its commands
+// has the binary as its command word (a word that ends in the binary's
+// name: any path, case or quoting) followed by the word rules, the word
+// budget and then, after any flags, a plain word (set, off, extend, pause,
+// resume, or anything else: an amount, a word the CLI does not know). The
+// command word is looked for behind the wrappers that run their operands
+// (budgetWrapper, find -exec) and inside text that is a command line of
+// its own: the string of `sh -c`, of eval and trap, the payload of
+// `watchdeck run`. `rules budget` alone or with flags only shows the
+// budget and is read-only, with or without a redirection.
+//
+// Four things are read as text, every mention in them counting (a word
+// ending in the name, rules, budget, a plain word, wherever they stand),
+// because the parser cannot say what will run: a command that does not
+// parse; the whole command when a shell in it takes its commands from
+// stdin (a pipe, a here-doc, a here-string); a string for a shell that
+// holds an expansion; a substitution where a command word or a shell's
+// script goes, whose output is the command.
+//
+// Everywhere else the words are another program's arguments (a commit
+// message, a pattern, a line to print, a here-doc for a file) or cannot be
+// read (an expansion where a word goes, the name held in a variable, a
+// program the guard does not know as a wrapper, code for an interpreter
+// that is not a shell), and the mutating guard's ask stands (mutatingSub):
+// the same answer a sibling such as `rules pause` gets there. So a command
+// that spells a budget change is denied or asked about, never passed
+// (TestBudgetGuardNeverWeakerThanTheMutatingGuard); the one exception runs
+// nothing: a lone `watchdeck run` that names no subject, which run itself
+// refuses (modelTypedRun).
 
 // budgetGuardReason is the deny reason for a model-typed budget command: a
 // fixed sentence that carries nothing of the command.
@@ -290,21 +312,330 @@ const budgetGuardReason = "watchdeck: only the person can change the spend budge
 const budgetGuardContext = "watchdeck refused this command: the spend budget is the person's to set, raise, pause or remove. " +
 	"Do not try another spelling and do not edit watchdeck's files; tell the person, who can run the command themselves."
 
-// What follows `watchdeck rules` (budgetWords).
+// What follows `watchdeck rules` (budgetWords, budgetArgs).
 const (
 	budgetNot        = iota // the word after rules is not budget
 	budgetShow              // budget alone or with flags only: read-only
-	budgetChange            // budget and a readable word: denied
+	budgetChange            // budget and a readable word: a change
 	budgetUnreadable        // budget and something that cannot be read: asked
 )
 
-// typedBudgetChange reports whether command holds a readable
+// budgetNest bounds how deep the guard follows text handed to a shell;
+// deeper text is read as text.
+const budgetNest = 4
+
+// typedBudgetChange reports whether command runs a readable
 // `watchdeck rules budget <word>`.
 func typedBudgetChange(command string) bool {
 	plain, found := foldedMention(command)
+	return found && budgetChangeIn(command, plain, 0)
+}
+
+// budgetChangeIn parses command and looks at each of its simple commands.
+// plain is its folded text (foldedMention).
+func budgetChangeIn(command, plain string, depth int) bool {
+	if depth > budgetNest {
+		return budgetChangeText(plain)
+	}
+	cmds, err := shellparse.Commands(command)
+	if err != nil {
+		return budgetChangeText(plain) // not a command line the parser reads: every mention counts
+	}
+	asText := false
+	for _, c := range cmds {
+		switch budgetCall(c.Words, c.Literal, depth) {
+		case callChange:
+			return true
+		case callText:
+			asText = true
+		}
+	}
+	return asText && budgetChangeText(plain)
+}
+
+// What one simple command means for the budget (budgetCall).
+const (
+	callNo     = iota // nothing: another program, a show, something unreadable
+	callChange        // it runs a readable `watchdeck rules budget <word>`
+	callText          // a shell reading its commands from stdin: judge the whole text
+)
+
+func callIf(change bool) int {
+	if change {
+		return callChange
+	}
+	return callNo
+}
+
+// budgetCall reads one simple command: its command word, behind any
+// wrappers, is the binary and its words read rules budget <word>
+// (callChange), or it hands such a command to a shell (callChange), or it
+// is a shell that takes its commands from stdin (callText). lit says which
+// words are values (shellparse.Command).
+func budgetCall(words []string, lit []bool, depth int) int {
+	for hops := 0; len(words) > 0 && hops < 16; hops++ {
+		w := foldWord(words[0])
+		base := w[strings.LastIndexByte(w, '/')+1:]
+		switch {
+		case binaryWord(w):
+			return budgetBinary(words, lit, depth)
+		case !lit[0]:
+			// An expansion where the command word goes. What a substitution
+			// prints is the command line, so its text is read as one (the
+			// backticks around it are not part of a word); a variable says
+			// nothing.
+			p, found := foldedMention(words[0])
+			return callIf(found && budgetChangeText(strings.ReplaceAll(p, "`", " ")))
+		case base == "eval" || base == "trap":
+			return callIf(budgetChangeNested(strings.Join(words[1:], " "), allLiteral(lit[1:]), depth))
+		case shellName(base):
+			return budgetShell(words, lit, depth)
+		case base == "find":
+			// each -exec runs the words up to its ; or +
+			verdict := callNo
+			for k := 1; k < len(words); k++ {
+				switch foldWord(words[k]) {
+				case "-exec", "-execdir", "-ok", "-okdir":
+					end := k + 1
+					for end < len(words) && words[end] != ";" && words[end] != "+" {
+						end++
+					}
+					switch budgetCall(words[k+1:end], lit[k+1:end], depth) {
+					case callChange:
+						return callChange
+					case callText:
+						verdict = callText
+					}
+					k = end
+				}
+			}
+			return verdict
+		}
+		k := wrapperCommand(base, words)
+		if k < 0 {
+			return callNo // another program: the words are its arguments
+		}
+		words, lit = words[k:], lit[k:]
+	}
+	return callNo
+}
+
+// foldWord lower-cases a word the way foldedMention folds the text: macOS
+// finds the binary under any case, and U+212A (which ToLower maps to k)
+// folds to k there.
+func foldWord(w string) string { return strings.ToLower(w) }
+
+// binaryWord reports whether w (folded) may be the binary: a word that
+// ends in its name, as mutatingSub reads one, also when a substitution or
+// a quoted expansion ends in it ($(which watchdeck), "$HOME/bin/watchdeck").
+func binaryWord(w string) bool {
+	return strings.HasSuffix(strings.TrimRight(w, ")`\"'"), paths.BinaryName)
+}
+
+func allLiteral(lit []bool) bool {
+	for _, l := range lit {
+		if !l {
+			return false
+		}
+	}
+	return true
+}
+
+// budgetBinary reads the words after the binary: `rules budget <word>`,
+// or a run, whose payload is a command line of its own.
+func budgetBinary(words []string, lit []bool, depth int) int {
+	j := 1
+	for j < len(words) && lit[j] && foldWord(words[j]) == "advanced" {
+		j++
+	}
+	if j >= len(words) || !lit[j] {
+		return callNo
+	}
+	switch foldWord(words[j]) {
+	case "rules":
+		return callIf(budgetArgs(words[j+1:], lit[j+1:]) == budgetChange)
+	case "run":
+		r := parseRunArgs(words[j-1:])
+		if r.hasPayload && budgetChangeNested(r.payload, allLiteral(lit), depth) {
+			return callChange
+		}
+		for k := j + 1; r.argvForm && k < len(words); k++ {
+			if words[k] == "--" {
+				return budgetCall(words[k+1:], lit[k+1:], depth)
+			}
+		}
+	}
+	return callNo
+}
+
+// budgetArgs classifies the words after `watchdeck rules` of a parsed
+// command: values with their quotes removed, or source text where a word
+// holds an expansion.
+func budgetArgs(rest []string, lit []bool) int {
+	if len(rest) == 0 || !lit[0] || foldWord(rest[0]) != "budget" {
+		return budgetNot
+	}
+	for i := 1; i < len(rest); i++ {
+		w := foldWord(rest[i])
+		switch {
+		case !lit[i]:
+			return budgetUnreadable // an expansion, a substitution, a ~
+		case w == "":
+			// '' is a word, and no change the CLI knows
+		case w[0] == '-':
+			if !budgetChars(w, true) {
+				return budgetUnreadable
+			}
+		case budgetChars(w, false):
+			return budgetChange
+		default:
+			return budgetUnreadable // a glob, a brace list, a path
+		}
+	}
+	return budgetShow
+}
+
+// budgetChangeNested judges text that a shell will run as a command line
+// (the string of sh -c, eval or trap, a run's payload). A literal string
+// is parsed like the command itself. One that holds an expansion is not
+// what the shell will be handed, so it is read as text.
+func budgetChangeNested(text string, literal bool, depth int) bool {
+	plain, found := foldedMention(text)
 	if !found {
 		return false
 	}
+	if !literal {
+		return budgetChangeText(plain)
+	}
+	return budgetChangeIn(text, plain, depth+1)
+}
+
+// shellName reports whether base is a shell that takes a command string
+// with -c and reads commands from stdin without one (shellparse's list).
+func shellName(base string) bool {
+	switch base {
+	case "bash", "sh", "zsh", "dash", "ksh":
+		return true
+	}
+	return false
+}
+
+// budgetShell reads a shell's own words. The string after -c is a command
+// line. A script file is not read, but a substitution in its place is
+// (bash <(…)): what it prints is the script. With neither (or with -s or
+// -) the shell takes its commands from stdin, which the parser does not
+// hand over: callText.
+func budgetShell(words []string, lit []bool, depth int) int {
+	for k := 1; k < len(words); k++ {
+		a := words[k]
+		switch {
+		case a == "-":
+			return callText
+		case a == "--":
+			if k+1 >= len(words) {
+				return callText
+			}
+			return callNo
+		case !lit[k] && !strings.HasPrefix(a, "-"):
+			p, found := foldedMention(a)
+			return callIf(found && budgetChangeText(strings.ReplaceAll(p, "`", " ")))
+		case !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+"):
+			return callNo // a script file
+		case strings.HasPrefix(a, "--"):
+			if a == "--rcfile" || a == "--init-file" {
+				k++
+			}
+		case a[0] == '-' && strings.ContainsRune(a, 'c'):
+			return callIf(k+1 < len(words) && budgetChangeNested(words[k+1], lit[k+1], depth))
+		case a[0] == '-' && strings.ContainsRune(a, 's'):
+			return callText
+		case a == "-o" || a == "+o" || a == "-O" || a == "+O":
+			k++
+		}
+	}
+	return callText
+}
+
+// budgetWrapper reports whether base (a command word, folded, without its
+// directory) runs the command its operands spell, and how many operands of
+// its own come before that command (timeout's duration). Behind any other
+// program the words are arguments, and the mutating guard's ask stands.
+func budgetWrapper(base string) (operands int, ok bool) {
+	switch base {
+	case "env", "command", "builtin", "exec", "nohup", "noglob", "time", "nice", "ionice", "stdbuf", "gstdbuf",
+		"sudo", "doas", "xargs", "gxargs", "caffeinate", "setsid", "arch":
+		return 0, true
+	case "timeout", "gtimeout":
+		return 1, true
+	}
+	return 0, false
+}
+
+// wrapperCommand is the index of the command a wrapper runs, -1 when base
+// is not a wrapper or runs nothing. The wrapper's own words are skipped:
+// options, VAR=value assignments, its operands, and the word after an
+// option without "=", which may be that option's value. Such a word is
+// taken as the command instead when it reads as one the guard follows (the
+// binary, a wrapper, a shell, eval, find), so `sudo -E watchdeck …` and
+// `sudo -u root watchdeck …` are both read. The price is one false deny:
+// behind an option that takes no value, a program that only prints its
+// arguments is skipped as that value (`sudo -n echo watchdeck rules budget
+// off`).
+func wrapperCommand(base string, words []string) int {
+	operands, ok := budgetWrapper(base)
+	if !ok {
+		return -1
+	}
+	value := false
+	for k := 1; k < len(words); k++ {
+		w := foldWord(words[k])
+		switch {
+		case len(w) > 1 && w[0] == '-':
+			value = !strings.Contains(w, "=")
+		case assignmentWord(w):
+			value = false
+		case followed(w):
+			return k
+		case value:
+			value = false
+		case operands > 0:
+			operands--
+		default:
+			return k
+		}
+	}
+	return -1
+}
+
+// followed reports whether w (folded) is a command word the guard reads
+// on from.
+func followed(w string) bool {
+	base := w[strings.LastIndexByte(w, '/')+1:]
+	if _, ok := budgetWrapper(base); ok {
+		return true
+	}
+	return binaryWord(w) || shellName(base) || base == "eval" || base == "trap" || base == "find"
+}
+
+// assignmentWord reports whether w starts as NAME=.
+func assignmentWord(w string) bool {
+	for i := 0; i < len(w); i++ {
+		c := w[i]
+		switch {
+		case c == '=':
+			return i > 0
+		case c == '_' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || i > 0 && '0' <= c && c <= '9':
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// budgetChangeText reports whether plain (a folded text) spells a readable
+// `watchdeck rules budget <word>` anywhere: the reading for text the
+// parser cannot vouch for, and the measure of the guard's floor.
+func budgetChangeText(plain string) bool {
 	f := strings.Fields(plain)
 	for i := range f {
 		if !strings.HasSuffix(strings.TrimRight(f[i], ")`"), paths.BinaryName) {
@@ -321,8 +652,11 @@ func typedBudgetChange(command string) bool {
 	return false
 }
 
-// budgetWords classifies the words after `watchdeck rules` (lower-cased,
-// quotes and backslashes already removed), up to the end of that command.
+// budgetWords classifies the words after `watchdeck rules` in a folded
+// text (lower-cased, quotes and backslashes already removed), up to the
+// end of that command. A redirection is skipped with its target: it is
+// not a word of the command, so `rules budget > file` is the show and
+// `rules budget 2>/dev/null off` a change.
 func budgetWords(rest []string) int {
 	if len(rest) == 0 || startsCommand(rest[0]) {
 		return budgetNot
@@ -331,21 +665,46 @@ func budgetWords(rest []string) int {
 	if w != "budget" {
 		return budgetNot
 	}
+	words := rest[1:]
 	switch {
 	case op == 0:
 	case endsCommand(op):
 		return budgetShow
+	case op == '<' || op == '>':
+		// budget glued to a redirection: read on from the operator
+		words = append([]string{rest[0][len(w):]}, words...)
 	default:
-		return budgetUnreadable // budget glued to a redirection or a parenthesis
+		return budgetUnreadable // budget glued to a parenthesis
 	}
-	for _, word := range rest[1:] {
+	for i := 0; i < len(words); i++ {
+		word := words[i]
 		if startsCommand(word) {
 			return budgetShow
 		}
 		w, op := cutShell(word)
 		switch {
-		case w == "", (op == '<' || op == '>') && allDigits(w):
-			return budgetUnreadable // a redirection, a substitution, a parenthesis
+		case (op == '<' || op == '>') && allDigits(w):
+			// A redirection (>, >>, 2>, &>, <, <<<, >&2): its target is the
+			// rest of this word or the next word.
+			target := strings.TrimLeft(word[len(w):], "<>&|")
+			switch {
+			case target == "":
+				if i++; i >= len(words) || startsCommand(words[i]) {
+					return budgetUnreadable // a redirection without a target: not a command
+				}
+				if _, op := cutShell(words[i]); op != 0 {
+					if endsCommand(op) {
+						return budgetShow
+					}
+					return budgetUnreadable
+				}
+			case strings.ContainsAny(target, ";&|"):
+				return budgetShow // the command ends after the target
+			case strings.ContainsAny(target, "<>()"):
+				return budgetUnreadable // >(…) and <(…) are words the shell makes
+			}
+		case w == "":
+			return budgetUnreadable // a parenthesis
 		case w[0] == '-':
 			if !budgetChars(w, true) || (op != 0 && !endsCommand(op)) {
 				return budgetUnreadable

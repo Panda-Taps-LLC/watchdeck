@@ -242,8 +242,9 @@ func sandboxRewrite(in Input, env Env, cwd string, lp loadedPolicy) (*Output, me
 	command, _ := in.ToolInput["command"].(string)
 
 	// The spend budget is the person's alone (Plan 11, R12): a readable
-	// `watchdeck rules budget <word>` anywhere in the command is denied,
-	// before the guards below can turn it into an ask.
+	// `watchdeck rules budget <word>` that the shell would run, anywhere in
+	// the command, is denied before the guards below can turn it into an
+	// ask. Text that only spells one goes on to them (runguard.go).
 	if typedBudgetChange(command) {
 		return &Output{HookSpecificOutput: Specific{
 			HookEventName: "PreToolUse", PermissionDecision: Deny,
