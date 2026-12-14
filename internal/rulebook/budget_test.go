@@ -675,6 +675,57 @@ func TestBudgetNow(t *testing.T) {
 	if st := BudgetNow(in, time.Now()); st.Set || st.Error == "" || strings.Contains(st.Error, "nope") {
 		t.Errorf("a broken file: %+v", st)
 	}
+	// the file is named under ~, never by its absolute path (review of T4b)
+	if st := BudgetNow(in, time.Now()); !strings.HasPrefix(st.Error, "~/.config/watchdeck/overrides.yaml: ") || strings.Contains(st.Error, in.Paths.Home) {
+		t.Errorf("a broken file is named %q", st.Error)
+	}
+}
+
+// A day cap stops every session that runs on, so a day item is about each
+// session with an open stop (a session only warned is not, once the item
+// says stopped) while it names one; a session item is about its own
+// session, an unknown item about none. The list is not in the JSON.
+func TestInboxBudgetSessions(t *testing.T) {
+	in, proj := budgetEnv(t)
+	const sessC = "cccccccc-3333-4333-8333-333333333333"
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeDay, sessC, proj, -3*time.Hour, 16_100_000, 20_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeDay, sessB, proj, -150*time.Minute, 16_200_000, 20_000_000))
+	day := budgetByID(openBudget(t, in))["budget:day:2026-12-14"]
+	if got := day.Budget.Sessions(); len(got) != 2 || got[0] != (BudgetSession{ID: sessB}) || got[1] != (BudgetSession{ID: sessC}) {
+		t.Fatalf("a day warning is about %+v, want B and C", got)
+	}
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, -2*time.Hour, 20_050_000, 20_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessA, proj, -time.Hour, 20_100_000, 20_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, -30*time.Minute, 20_150_000, 20_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -20*time.Minute, 5_100_000, 5_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetUnknown, activity.ScopeSession, sessC, proj, -10*time.Minute, 0, 5_000_000))
+	items := budgetByID(openBudget(t, in))
+	day = items["budget:day:2026-12-14"]
+	if got := day.Budget.Sessions(); len(got) != 2 || got[0] != (BudgetSession{ID: sessA, Stop: true}) || got[1] != (BudgetSession{ID: sessB, Stop: true}) || day.SessionID != sessB {
+		t.Errorf("a day stop is about %+v naming %s, want A and B naming B", got, day.SessionID)
+	}
+	if got := items["budget:session:"+sessA].Budget.Sessions(); len(got) != 1 || got[0] != (BudgetSession{ID: sessA, Stop: true}) {
+		t.Errorf("a session item is about %+v", got)
+	}
+	if got := items["budget:unknown:"+sessC].Budget.Sessions(); got != nil {
+		t.Errorf("an unknown item is about %+v", got)
+	}
+	// a copy: the caller cannot change the item
+	day.Budget.Sessions()[0].ID = "x"
+	if day.Budget.Sessions()[0].ID != sessA {
+		t.Error("Sessions returns the item's own slice")
+	}
+	raw, err := json.Marshal(day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"sessions"`) || strings.Contains(string(raw), sessA) {
+		t.Errorf("the item's JSON carries its sessions: %s", raw)
+	}
+	var nilItem *BudgetItem
+	if nilItem.Sessions() != nil {
+		t.Error("a nil item is about a session")
+	}
 }
 
 // BudgetFor reads the two lengths a budget pause takes; a budget pause is

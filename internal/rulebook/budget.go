@@ -3,6 +3,7 @@ package rulebook
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,6 +142,53 @@ type BudgetItem struct {
 
 	// set: the user file has a budget, so it can be paused.
 	set bool
+	// sessions: see Sessions. Not in the JSON.
+	sessions []BudgetSession
+}
+
+// BudgetSession is one session an open budget item is about, and whether
+// one of that session's open records is a stop.
+type BudgetSession struct {
+	ID   string
+	Stop bool
+}
+
+// Sessions are the sessions an open warn or stop item is about, sorted by
+// id: a session item's own session; for a day item, each session with an
+// open stop record when the item says stop, else each session with an open
+// record. A day cap stops every session that runs on, so one day item can
+// be about several sessions while it names one (Item.SessionID). An
+// unknown item is about none.
+func (b *BudgetItem) Sessions() []BudgetSession {
+	if b == nil {
+		return nil
+	}
+	return slices.Clone(b.sessions)
+}
+
+// budgetSessions is Sessions for the open records of one item; last is
+// the newest of them.
+func budgetSessions(open []budgetRecord, last activity.Record) []BudgetSession {
+	if last.Event == activity.BudgetUnknown {
+		return nil
+	}
+	var out []BudgetSession
+	at := map[string]int{}
+	for _, rec := range open {
+		r := rec.r
+		stop := r.Event == activity.BudgetStop
+		if !manifest.ValidSessionID(r.SessionID) || r.Event == activity.BudgetUnknown || (last.Event == activity.BudgetStop && !stop) {
+			continue
+		}
+		if i, seen := at[r.SessionID]; seen {
+			out[i].Stop = out[i].Stop || stop
+			continue
+		}
+		at[r.SessionID] = len(out)
+		out = append(out, BudgetSession{ID: r.SessionID, Stop: stop})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 // budgetRecord is one budget record of the activity log with its time.
@@ -251,6 +299,7 @@ func (f *budgetFold) items(p paths.Paths, live map[string][]Resolution) []Item {
 			Event: last.Event, Scope: last.Scope, Date: f.dates[id],
 			SpentMicro: last.SpentMicro, CapMicro: last.CapMicro, SpentUSD: money.FormatUSD(last.SpentMicro),
 			Floor: floorWords(last.Floor), Prompt: tool == "", Tool: tool, set: user != nil,
+			sessions: budgetSessions(open, last),
 		}
 		if b.CapMicro > 0 {
 			b.CapUSD = money.FormatUSD(b.CapMicro)
@@ -582,9 +631,15 @@ type BudgetTemporary struct {
 // writes nothing.
 func BudgetNow(in Input, now time.Time) BudgetStatus {
 	st := BudgetStatus{Temporaries: []BudgetTemporary{}}
-	f, _, err := policy.LoadFile(in.Paths.OverridesFile())
+	path := in.Paths.OverridesFile()
+	f, _, err := policy.LoadFile(path)
 	if err != nil {
+		// LoadFile names the file by its absolute path; the status names
+		// it under ~ as `rules budget --json` and GET /api/budget do
 		st.Error = err.Error()
+		if full := manifest.DisplayPath(path) + ": "; strings.HasPrefix(st.Error, full) {
+			st.Error = manifest.DisplayPath(tilde(path, in.Paths.Home)) + ": " + st.Error[len(full):]
+		}
 		return st
 	}
 	if f.Budget == nil {
