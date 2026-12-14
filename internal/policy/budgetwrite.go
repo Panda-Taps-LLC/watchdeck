@@ -63,6 +63,20 @@ func LockPath(path string) string {
 // that Update the same file never lose each other's change; a writer that
 // does not go through Update (LoadFile, Apply, Save by hand) is not held
 // back by the lock. On Windows the lock is a no-op.
+//
+// Every writer of the user policy file goes through here: the budget
+// writers below, rulebook's editPolicy (rules, pauses, grants, shadow
+// mode, the inbox's fixes), `allow`, the dashboard's grant route and
+// `mcp wrap` (TestPolicySaveCallers). Outside the lock stay only
+// rulebook's writes of a project's policy file (the lock file would be
+// left in the person's repository; no budget writer writes that file).
+//
+// fn must not call Update for the same file, directly or through one of
+// those writers: the second call would wait for its own lock and return
+// ErrPolicyBusy. A caller that also holds the settings lock
+// (claudesettings.Transact, Locked) takes that one first, then this one.
+// The directory and the lock file are created even when fn changes
+// nothing.
 func Update(path string, fn func(f *File) (changed bool, err error)) (backup string, changed bool, err error) {
 	l, err := takeFileLock(path, lockDeadline)
 	if err != nil {
