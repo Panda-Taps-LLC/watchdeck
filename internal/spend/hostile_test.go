@@ -230,6 +230,53 @@ func TestFoldLongLineIsFloor(t *testing.T) {
 	}
 }
 
+// TestFoldDeadlineInsideAnOverLongLine (the review of 2026-12-14): the
+// deadline is looked at while a line over the cap is drained, not only
+// after it, so one huge line cannot hold a call past the hook's watchdog
+// (a 48 GiB line took every call to the 3 s watchdog). The call returns
+// with the deadline floor, and the next call goes on from the byte it
+// reached inside the line, so the rows after it are counted in the end and
+// the figure is the one an uncut read gives.
+func TestFoldDeadlineInsideAnOverLongLine(t *testing.T) {
+	defer func(n int64) { deadlineEvery = n }(deadlineEvery)
+	deadlineEvery = 64 << 10
+	e := newEnv(t)
+	c := newClock()
+	path := e.session("-p", "s-1")
+	u := use{in: 5, out: 100}
+	long := `{"type":"assistant","pad":"` + strings.Repeat("x", 7<<20) + `"}` + "\n"
+	c.put(t, path, asst(noon, "msg_1", modelA, u)+long+asst(noon, "msg_2", modelA, u))
+	whole := e.cold(t, path)
+	if whole.Rows[0].Messages != 2 || whole.Floor != SkippedLine {
+		t.Fatalf("the whole session: %+v", whole)
+	}
+	past := func(o *Options) { o.Deadline = time.Now().Add(-time.Hour) }
+	calls := 0
+	var fig Figure
+	for {
+		fig = e.fold(t, path, past)
+		calls++
+		if fig.Floor&Deadline == 0 {
+			break
+		}
+		if fig.Session > whole.Session || fig.SessionFloor&Deadline == 0 {
+			t.Fatalf("call %d: %+v (the whole is %+v)", calls, fig, whole)
+		}
+		if calls > 20 {
+			t.Fatal("the read never finished")
+		}
+	}
+	// Read through without a look at the clock, the line ends the first
+	// call and the second reads the rest: two calls. Cut every 2 MiB or so
+	// inside it, the line takes three calls of its own.
+	if calls < 5 {
+		t.Errorf("the read finished in %d calls; the deadline did not bite inside the line", calls)
+	}
+	if fig.Session != whole.Session || fig.Day != whole.Day || fig.Floor != SkippedLine || !sameRows(fig.Rows, whole.Rows) {
+		t.Errorf("after %d calls %+v, the whole is %+v", calls, fig, whole)
+	}
+}
+
 // TestFoldDeadlineResumes: a deadline that passes during a long read ends
 // it; what was read is kept, the figure is a floor, and the next calls go
 // on from there until the figure is the whole one.

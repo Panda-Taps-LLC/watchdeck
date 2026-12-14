@@ -21,6 +21,44 @@ import (
 // the ones that were read). The session is counted again from its start.
 var errRecount = errors.New("spend: state does not continue the file")
 
+// errCut is what cutReader returns when the deadline passes inside a line
+// over the cap.
+var errCut = errors.New("spend: deadline inside an over-long line")
+
+// scanBuf is the size of the buffer a file is read through.
+const scanBuf = 64 << 10
+
+// cutReader reads a file for scanFile and looks at the deadline while the
+// line reader drains a line over the cap. The line reader returns such a
+// line only at its end, so the loop's own look at the clock (run.due) comes
+// after it, however long it is (the review of 2026-12-14: one 48 GiB line
+// held every call to the hook's watchdog). It never cuts a line within the
+// cap, and it looks at the clock at most once per deadlineEvery bytes, as
+// run.due does.
+type cutReader struct {
+	f    io.Reader
+	r    *run
+	lr   *transcript.LineReader
+	n    int64 // bytes read from f
+	next int64 // n at which the clock may be looked at next
+	cut  bool  // the deadline passed inside an over-long line
+}
+
+func (c *cutReader) Read(p []byte) (int, error) {
+	// More than the cap and the buffer past the last whole line: the line
+	// reader is draining a line it will not return.
+	if !c.r.o.Deadline.IsZero() && c.n-c.lr.Consumed > transcript.DefaultMaxLine+scanBuf && c.n >= c.next {
+		c.next = c.n + deadlineEvery
+		if time.Now().After(c.r.o.Deadline) {
+			c.r.expired, c.cut = true, true
+			return 0, errCut
+		}
+	}
+	k, err := c.f.Read(p)
+	c.n += int64(k)
+	return k, err
+}
+
 // onCold is nil except in tests, which count the sessions read from their
 // start.
 var onCold func()
@@ -212,10 +250,13 @@ func (r *run) scanFile(ref *transcript.FileRef, fs *fileState, a *acc) error {
 			return err
 		}
 	}
-	lr := transcript.NewLineReader(bufio.NewReaderSize(f, 64<<10), transcript.DefaultMaxLine)
+	cr := &cutReader{f: f, r: r}
+	lr := transcript.NewLineReader(bufio.NewReaderSize(cr, scanBuf), transcript.DefaultMaxLine)
+	cr.lr = lr
 	var (
 		dirty bool // fs.Last changed in this read
 		done  int64
+		skip  int64 // bytes of an over-long line drained when the deadline cut it
 	)
 	fs.More = false
 	count := func(cur tally.MsgUsage, res tally.Result, ts time.Time) {
@@ -248,6 +289,15 @@ func (r *run) scanFile(ref *transcript.FileRef, fs *fileState, a *acc) error {
 	}
 	for {
 		line, tooLong, partial, ok := lr.Next()
+		if cr.cut {
+			// The deadline passed inside a line over the cap: it is a
+			// skipped line, and the next call goes on draining it from the
+			// byte reached (every byte read was handed to the line reader).
+			fs.More = true
+			a.skippedLines++
+			skip = cr.n - lr.Consumed
+			break
+		}
 		if !ok || partial {
 			break // a last line without its newline is read again next time
 		}
@@ -288,7 +338,7 @@ func (r *run) scanFile(ref *transcript.FileRef, fs *fileState, a *acc) error {
 	if dirty {
 		r.emit(a, fs.Last, fs.FirstTS)
 	}
-	fs.Offset += lr.Consumed
+	fs.Offset += lr.Consumed + skip
 	fs.Tail = ""
 	if fs.Offset > 0 {
 		if fs.Tail, err = tailOf(f, fs.Offset); err != nil {
