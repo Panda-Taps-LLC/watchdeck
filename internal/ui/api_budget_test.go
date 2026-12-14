@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -53,11 +54,20 @@ type budgetWriteView struct {
 	Error        string                `json:"error"`
 }
 
+// getBudget is GET /api/budget?nonce=1: the answer with a nonce for the
+// budget writes, as the Rules page asks for it.
 func getBudget(t *testing.T, ts *testServer) (budgetView, string) {
 	t.Helper()
-	resp, b := ts.do(t, req{Path: "/api/budget", Token: ts.s.Token()})
+	return getBudgetAt(t, ts, "?nonce=1")
+}
+
+// getBudgetAt is GET /api/budget with query ("" is Home's poll, which
+// takes no nonce).
+func getBudgetAt(t *testing.T, ts *testServer, query string) (budgetView, string) {
+	t.Helper()
+	resp, b := ts.do(t, req{Path: "/api/budget" + query, Token: ts.s.Token()})
 	if resp.StatusCode != 200 {
-		t.Fatalf("GET /api/budget = %d %s", resp.StatusCode, b)
+		t.Fatalf("GET /api/budget%s = %d %s", query, resp.StatusCode, b)
 	}
 	var v budgetView
 	decode(t, b, &v)
@@ -850,5 +860,165 @@ func TestBudgetServePrunesSpendState(t *testing.T) {
 	if _, err := os.Stat(o.Paths.Activity); !os.IsNotExist(err) {
 		b, _ := os.ReadFile(o.Paths.Activity)
 		t.Errorf("the dashboard wrote to the activity log: %s", b)
+	}
+}
+
+// R34: Home polls GET /api/budget for today's figure. A poll takes no
+// nonce, so no number of polls uses up the cap of live budget nonces and
+// evicts the one the Rules page holds for a write. A nonce is minted only
+// for ?nonce=1.
+func TestBudgetGetMintsANonceOnlyWhenAsked(t *testing.T) {
+	o := fixtureOptions(t)
+	ts := startServer(t, o)
+	plain, raw := getBudgetAt(t, ts, "")
+	if plain.Nonce != "" || plain.NonceTTLSeconds != 0 || !strings.Contains(raw, `"nonce":""`) || !strings.Contains(raw, `"nonce_ttl_seconds":0`) {
+		t.Fatalf("a plain GET carries a nonce: %s", raw)
+	}
+	held, _ := getBudget(t, ts) // the Rules page's
+	checkNonce(t, held.Nonce, held.NonceTTLSeconds)
+	for i := 0; i <= maxNonces; i++ { // Home's polls
+		if v, raw := getBudgetAt(t, ts, ""); v.Nonce != "" {
+			t.Fatalf("poll %d minted a nonce: %s", i, raw)
+		}
+	}
+	for _, q := range []string{"?nonce=", "?nonce=0", "?nonce=true", "?nonce=11", "?nonces=1", "?project=&nonce=yes"} {
+		if v, raw := getBudgetAt(t, ts, q); v.Nonce != "" || v.NonceTTLSeconds != 0 {
+			t.Errorf("GET /api/budget%s minted a nonce: %s", q, raw)
+		}
+	}
+	live := 0
+	ts.s.nonceMu.Lock()
+	for k := range ts.s.nonces {
+		if strings.HasPrefix(k, purposeBudget+":") {
+			live++
+		}
+	}
+	ts.s.nonceMu.Unlock()
+	if live != 1 {
+		t.Errorf("%d live budget nonces after the polls, want the one that was asked for", live)
+	}
+	code, v, b := postBudget(t, ts, "/api/budget", `{"nonce":"`+held.Nonce+`","session":"5"}`)
+	if code != 200 || !v.Changed {
+		t.Fatalf("the nonce minted before the polls = %d %s, want it still good", code, b)
+	}
+	// a write's answer carries the next nonce, so the page need not ask again
+	code, _, b = postBudget(t, ts, "/api/budget", `{"nonce":"`+v.Nonce+`","warn":70}`)
+	if code != 200 {
+		t.Errorf("the nonce from a write's answer = %d %s", code, b)
+	}
+}
+
+// The date of a day item and the date of today's figure come from one
+// clock and one zone, the server's: Home never shows a day item for one
+// date beside a figure for another. The answers to an item are stamped by
+// that clock too. Two zones a day apart, so that on any machine at least
+// one of them is not the machine's own date; the clock is months from the
+// suite's.
+func TestBudgetItemDateAndTodayDateAgree(t *testing.T) {
+	at := time.Date(2026, 6, 30, 23, 30, 0, 0, time.UTC)
+	for _, zone := range []struct {
+		name string
+		loc  *time.Location
+		date string
+	}{
+		{"east", time.FixedZone("east", 14*3600), "2026-07-01"},
+		{"west", time.FixedZone("west", -12*3600), "2026-06-30"},
+	} {
+		t.Run(zone.name, func(t *testing.T) {
+			o := fixtureOptions(t)
+			setBudgetFile(t, o)
+			o.Now = func() time.Time { return at }
+			o.Local = zone.loc
+			rec := func(session string, ts time.Time) activity.Record {
+				r := budgetStop(o, activity.ScopeDay, session, 0, 20_100_000, 20_000_000)
+				r.TS = ts.UTC().Format(time.RFC3339Nano)
+				return r
+			}
+			y, m, d := at.In(zone.loc).Date()
+			midnight := time.Date(y, m, d, 0, 0, 0, 0, zone.loc)
+			appendRec(t, o.Paths.Activity, rec(budgetSessB, midnight.Add(-time.Second))) // the day before, there
+			appendRec(t, o.Paths.Activity, rec(budgetSessA, at.Add(-time.Minute)))
+			ts := startServer(t, o)
+			g, raw := getBudgetAt(t, ts, "")
+			if g.Today == nil || g.Today.Date != zone.date {
+				t.Fatalf("today = %s, want %s", raw, zone.date)
+			}
+			v, nraw := getBudgetNeeds(t, ts)
+			if len(v.Items) != 1 {
+				t.Fatalf("needs = %s, want today's day item alone", nraw)
+			}
+			it := v.Items[0]
+			if it.ID != "budget:day:"+g.Today.Date || it.Budget == nil || it.Budget.Date != g.Today.Date || it.SessionID != budgetSessA {
+				t.Fatalf("the day item is %s (%+v) beside a figure for %s", it.ID, it.Budget, g.Today.Date)
+			}
+			// "allow more for this session" lists the inbox by the same clock
+			// and zone under the lock, finds the item and closes it
+			code, w, body := postNeed(t, ts, it.ID, `{"nonce":"`+v.Nonce+`","action":"allow","for":"session"}`)
+			if code != 200 {
+				t.Fatalf("allow = %d %s", code, body)
+			}
+			if v, raw := getBudgetNeeds(t, ts); len(v.Items) != 0 {
+				t.Fatalf("the item is still open: %s", raw)
+			}
+			live, err := os.ReadFile(filepath.Join(o.Paths.StateDir, rulebook.InboxFile))
+			if err != nil || !strings.Contains(string(live), `"ts":"2026-06-30T23:30:00Z"`) {
+				t.Errorf("the resolution is not stamped by the server's clock: %s (%v)", live, err)
+			}
+			// the hook's next stop, newer than that answer, reopens it (the
+			// server's clock stands still here, so the record is ten seconds
+			// ahead of it); "Not now" closes it, and the stop after that one
+			// opens it once more
+			appendRec(t, o.Paths.Activity, rec(budgetSessA, at.Add(10*time.Second)))
+			if v, raw := getBudgetNeeds(t, ts); len(v.Items) != 1 || v.Items[0].ID != it.ID {
+				t.Fatalf("needs = %s", raw)
+			}
+			if code, w, body = postNeed(t, ts, it.ID, `{"nonce":"`+w.Nonce+`","action":"acknowledge"}`); code != 200 {
+				t.Fatalf("not now = %d %s", code, body)
+			}
+			if v, raw := getBudgetNeeds(t, ts); len(v.Items) != 0 {
+				t.Fatalf("not now did not close the item: %s", raw)
+			}
+			appendRec(t, o.Paths.Activity, rec(budgetSessA, at.Add(20*time.Second)))
+			if v, raw := getBudgetNeeds(t, ts); len(v.Items) != 1 {
+				t.Errorf("a stop after \"Not now\" did not reopen the item; was the answer stamped by another clock? %s", raw)
+			}
+		})
+	}
+}
+
+// today.incomplete: a session file the dashboard cannot read leaves the
+// figure a floor that says so, with the readable sessions still counted.
+func TestBudgetTodayIncomplete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file of mode 000")
+	}
+	o := fixtureOptions(t)
+	setBudgetFile(t, o)
+	day := time.Date(2026, 12, 13, 23, 0, 0, 0, time.UTC)
+	o.Now = func() time.Time { return day }
+	o.Local = time.UTC
+	copyB1(t, o, day.Add(-time.Hour))
+	locked := filepath.Join(o.Paths.ClaudeProjectsDir(), "-Users-you-proj", "55555555-5555-4555-8555-555555555555.jsonl")
+	row := `{"type":"assistant","timestamp":"2026-12-13T22:30:00.000Z","message":{"id":"msg_locked1","model":"claude-haiku-5-5","usage":{"input_tokens":1000000,"output_tokens":0}}}` + "\n"
+	if err := os.WriteFile(locked, []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(locked, day.Add(-time.Minute), day.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	ts := startServer(t, o)
+	v, raw := getBudgetAt(t, ts, "")
+	if v.Today == nil {
+		t.Fatalf("no figure: %s", raw)
+	}
+	if !v.Today.Incomplete || !slices.Contains(v.Today.Floor, "day_incomplete") {
+		t.Errorf("a figure that misses a session is not marked: %s", raw)
+	}
+	if v.Today.SpentMicro != 8599 {
+		t.Errorf("spent = %d, want the readable sessions' 8599", v.Today.SpentMicro)
 	}
 }

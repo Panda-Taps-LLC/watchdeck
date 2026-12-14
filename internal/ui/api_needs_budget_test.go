@@ -359,3 +359,86 @@ func TestNeedsBudgetItemCarriesNoValue(t *testing.T) {
 		}
 	}
 }
+
+// A record stamped later than the clock is not the hook's. Far ahead, it
+// makes no item, so nothing can be allowed on it over and over; a few
+// seconds ahead (a clock set back), one answer closes it and one allow
+// adds one extra.
+func TestNeedsBudgetRecordAheadOfTheClock(t *testing.T) {
+	o := fixtureOptions(t)
+	setBudgetFile(t, o)
+	appendRec(t, o.Paths.Activity, budgetStop(o, activity.ScopeSession, budgetSessB, -2*time.Hour, 5_100_000, 5_000_000))
+	far := budgetStop(o, activity.ScopeDay, budgetSessB, 0, 20_100_000, 20_000_000)
+	far.TS = "2099-01-01T12:00:00Z"
+	appendRec(t, o.Paths.Activity, far)
+	appendRec(t, o.Paths.Activity, budgetStop(o, activity.ScopeSession, budgetSessA, -20*time.Second, 5_100_000, 5_000_000))
+	ts := startServer(t, o)
+	near, gone := "budget:session:"+budgetSessA, "budget:session:"+budgetSessB
+	v, raw := getBudgetNeeds(t, ts)
+	if len(v.Items) != 1 || v.Items[0].ID != near {
+		t.Fatalf("needs = %s, want only the record twenty seconds ahead", raw)
+	}
+	n := v.Nonce
+	for _, body := range []string{`"action":"acknowledge"`, `"action":"allow","for":"session"`, `"action":"allow","for":"1h"`} {
+		code, w, b := postNeed(t, ts, gone, `{"nonce":"`+n+`",`+body+`}`)
+		if code != 404 || w.Nonce == "" {
+			t.Errorf("%s on a record from the future = %d %s, want 404", body, code, b)
+		}
+		n = w.Nonce
+	}
+	if temps := budgetTemporaries(t, o); len(temps) != 0 {
+		t.Fatalf("a record from the future wrote %+v", temps)
+	}
+	// one "Not now" closes the near one
+	code, w, b := postNeed(t, ts, near, `{"nonce":"`+n+`","action":"acknowledge"}`)
+	if code != 200 {
+		t.Fatalf("not now = %d %s", code, b)
+	}
+	if v, raw := getBudgetNeeds(t, ts); len(v.Items) != 0 {
+		t.Fatalf("not now did not close an item twenty seconds ahead: %s", raw)
+	}
+	// reopened by an undo, one allow adds one extra and closes it; a second
+	// click finds nothing to act on
+	if code, w, b = postNeed(t, ts, near, `{"nonce":"`+w.Nonce+`","action":"undo"}`); code != 200 {
+		t.Fatalf("undo = %d %s", code, b)
+	}
+	if code, w, b = postNeed(t, ts, near, `{"nonce":"`+w.Nonce+`","action":"allow","for":"session"}`); code != 200 {
+		t.Fatalf("allow = %d %s", code, b)
+	}
+	if code, w, b = postNeed(t, ts, near, `{"nonce":"`+w.Nonce+`","action":"allow","for":"session"}`); code != 404 {
+		t.Errorf("a second allow = %d %s, want 404", code, b)
+	}
+	if temps := budgetTemporaries(t, o); len(temps) != 1 || temps[0].Session != budgetSessA {
+		t.Errorf("temporaries = %+v, want one extra", temps)
+	}
+	if v, raw := getBudgetNeeds(t, ts); len(v.Items) != 0 {
+		t.Errorf("the item is still open after the allow: %s", raw)
+	}
+}
+
+// R15, R28: the hook writes one day warning per session. When one
+// session's warning opened the day item and another session was then
+// stopped, "allow more for this session" goes to the stopped session.
+func TestNeedsBudgetDayStopAfterAnotherSessionsWarn(t *testing.T) {
+	o := fixtureOptions(t)
+	setBudgetFile(t, o)
+	warn := budgetStop(o, activity.ScopeDay, budgetSessB, 3*time.Second, 16_100_000, 20_000_000)
+	warn.Event, warn.ToolName, warn.Cwd = activity.BudgetWarn, "Bash", filepath.Join(o.Paths.Home, "elsewhere")
+	appendRec(t, o.Paths.Activity, warn)
+	appendRec(t, o.Paths.Activity, budgetStop(o, activity.ScopeDay, budgetSessA, 2*time.Second, 20_050_000, 20_000_000))
+	ts := startServer(t, o)
+	v, raw := getBudgetNeeds(t, ts)
+	if len(v.Items) != 1 || v.Items[0].Budget == nil || v.Items[0].Budget.Event != "stop" {
+		t.Fatalf("needs = %s", raw)
+	}
+	if v.Items[0].SessionID != budgetSessA || v.Items[0].Project != "~/proj" {
+		t.Fatalf("the stop item names session %q in %q, want the stopped session", v.Items[0].SessionID, v.Items[0].Project)
+	}
+	code, _, body := postNeed(t, ts, v.Items[0].ID, `{"nonce":"`+v.Nonce+`","action":"allow","for":"session"}`)
+	if code != 200 {
+		t.Fatalf("allow = %d %s", code, body)
+	}
+	if temps := budgetTemporaries(t, o); len(temps) != 1 || temps[0].Session != budgetSessA || temps[0].ExtraMicro != 2_000_000 {
+		t.Errorf("temporaries = %+v, want the extra for the stopped session", temps)
+	}
+}

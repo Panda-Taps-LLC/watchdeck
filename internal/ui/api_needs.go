@@ -281,7 +281,10 @@ type needsResult struct {
 // A budget item takes allow, acknowledge ("not now") and undo; add_rule
 // and dismiss are a 400 (it has no rule to add, and a dismiss would have
 // to hide every later stop). An undo of its allow ends exactly the
-// temporary that allow wrote.
+// temporary that allow wrote. Its resolutions carry rulebook.ResolutionTS
+// at the server's clock: never a time before the record they answer, so
+// one answer closes the item; and an allow on an item that was answered
+// in the meantime is a 409 with nothing written.
 //
 // The others need the id in the open list, read as GET /api/needs
 // reads it (404 otherwise); undo looks at the resolutions instead, and
@@ -453,6 +456,12 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 		}
 		resolution.Signature = rulebook.Signature(item)
 	}
+	if item.Kind == rulebook.ItemBudget {
+		// "Not now": a budget item is open while a record is newer than its
+		// newest resolution, so this one is stamped by the clock that
+		// listed the item and never before the record it answers.
+		resolution.TS = rulebook.ResolutionTS(item, s.opts.Now())
+	}
 	err = claudesettings.Locked(stateDir, func() error { return rulebook.Resolve(stateDir, resolution) })
 	if err != nil {
 		failWrite(w, err, fresh)
@@ -465,7 +474,8 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 // on, and the leak watch items when Options.Leaks is set (they come from
 // the session index, so they need no activity log; Plan 08 D4). Leaks is
 // asked for every finding and rulebook.Open applies its own window. With
-// neither source nothing is open.
+// neither source nothing is open. It is listed at Options.Now in
+// Options.Local.
 func (s *Server) inboxItems(in rulebook.Input) ([]rulebook.Item, error) {
 	if s.opts.Paths.Activity == "" && s.opts.Leaks == nil {
 		return nil, nil
@@ -474,7 +484,10 @@ func (s *Server) inboxItems(in rulebook.Input) ([]rulebook.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	ii := rulebook.InboxInput{Paths: s.opts.Paths, Book: &book}
+	// The server's clock and zone, the ones today's spend figure is
+	// computed by: a day-scope budget item and the figure then name one
+	// date (Plan 11).
+	ii := rulebook.InboxInput{Paths: s.opts.Paths, Book: &book, Now: s.opts.Now(), Loc: s.opts.Local}
 	if s.opts.Leaks != nil {
 		ii.Leaks = s.opts.Leaks(time.Time{})
 	}

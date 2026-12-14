@@ -91,7 +91,9 @@ type Options struct {
 	Now      func() time.Time              // tests; default time.Now
 	Settings func() (user, project string) // tests; default ClaudeSettings() and the project root's .claude/settings.json ("" when no project)
 	// Local is the zone whose midnight starts the day of today's spend
-	// figure (budget_today.go); nil means time.Local. Tests set it.
+	// figure (budget_today.go) and of a day-scope budget item in the inbox
+	// (inboxItems, budgetInput): one zone for both, as Now is one clock
+	// for both. nil means time.Local. Tests set it.
 	Local *time.Location
 }
 

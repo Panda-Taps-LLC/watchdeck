@@ -25,11 +25,14 @@ import (
 //	POST /api/budget/pause    pause the budget for every session, or resume
 //
 // They sit behind the guard like every /api/ route, and each write takes a
-// one-use nonce of its own purpose from the GET. A write goes through
-// rulebook's Budget* functions, so it also resolves the inbox items it
-// answers (R14), under the settings lock and then the policy file's lock
-// (R26). The budget is the user file's: no route reads or writes a
-// project's file, and nothing here writes a budget record.
+// one-use nonce of its own purpose, minted by GET /api/budget?nonce=1 (a
+// GET without that flag mints none: Home polls this route for today's
+// figure, and a poll must not use up the cap of live nonces and so evict
+// the one the Rules page holds). A write goes through rulebook's Budget*
+// functions, so it also resolves the inbox items it answers (R14), under
+// the settings lock and then the policy file's lock (R26). The budget is
+// the user file's: no route reads or writes a project's file, and nothing
+// here writes a budget record.
 
 // budgetJSON is GET /api/budget. The embedded BudgetStatus is the user
 // file's budget (caps as micro-dollars and as decimal dollars, the warning
@@ -48,7 +51,10 @@ type budgetJSON struct {
 	// hook for every tool, so the budget is checked on each call (R17).
 	AnyToolHook bool `json:"any_tool_hook"`
 	// File is the policy file a write changes, in display form (~/…).
-	File            string `json:"file"`
+	File string `json:"file"`
+	// Nonce is a nonce for the budget writes and NonceTTLSeconds how long
+	// it is good for, when the request asked for one with ?nonce=1; ""
+	// and 0 otherwise.
 	Nonce           string `json:"nonce"`
 	NonceTTLSeconds int    `json:"nonce_ttl_seconds"`
 }
@@ -124,12 +130,26 @@ func (s *Server) budgetRoutes() []route {
 	}
 }
 
-// budgetInput is the rulebook Input of the budget routes: user scope.
-func (s *Server) budgetInput() rulebook.Input { return rulebook.Input{Paths: s.opts.Paths} }
+// budgetInput is the rulebook Input of the budget routes and of Home's
+// actions on a budget item: user scope, with the server's clock and zone,
+// the ones today's figure is computed by (budget_today.go) and the inbox
+// is listed by (inboxItems). So a day item and the figure never disagree
+// about the date, and an answer is stamped by the clock that listed the
+// item it answers.
+func (s *Server) budgetInput() rulebook.Input {
+	return rulebook.Input{Paths: s.opts.Paths, Now: s.opts.Now(), Loc: s.opts.Local}
+}
 
-// handleBudgetGet answers GET /api/budget[?project=]. The project only
-// widens where the hook for every tool is looked for (that project's
-// settings files too). Each GET mints a nonce for the budget writes.
+// budgetNonceParam is the query flag that asks GET /api/budget for a nonce.
+const budgetNonceParam = "nonce"
+
+// handleBudgetGet answers GET /api/budget[?project=][&nonce=1]. The
+// project only widens where the hook for every tool is looked for (that
+// project's settings files too). A nonce for the budget writes is minted
+// only for nonce=1, which the Rules page's budget group sends (and again
+// after a 403); any other value, and Home's poll for today's figure, which
+// sends none, gets nonce "" and nonce_ttl_seconds 0 and leaves the live
+// nonces alone.
 func (s *Server) handleBudgetGet(w http.ResponseWriter, r *http.Request) {
 	in, err := s.rulebookInput(r)
 	if err != nil {
@@ -137,18 +157,20 @@ func (s *Server) handleBudgetGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := budgetJSON{
-		BudgetStatus:    rulebook.BudgetNow(in, s.opts.Now()),
-		AnyToolHook:     rulebook.BudgetAnyToolHook(in),
-		File:            projectscope.Display(s.opts.Paths.OverridesFile(), s.opts.Paths.Home),
-		NonceTTLSeconds: int(nonceTTL / time.Second),
+		BudgetStatus: rulebook.BudgetNow(in, s.opts.Now()),
+		AnyToolHook:  rulebook.BudgetAnyToolHook(in),
+		File:         projectscope.Display(s.opts.Paths.OverridesFile(), s.opts.Paths.Home),
 	}
 	out.Today, out.TodayReason = s.todayFigure(out.Set)
 	if out.Error != "" && out.TodayReason == todayNoBudget { // the file does not parse: whether there is a budget is not known
 		out.TodayReason = todayUnavailable
 	}
-	if out.Nonce, err = s.issueNonce(purposeBudget); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	if r.URL.Query().Get(budgetNonceParam) == "1" {
+		if out.Nonce, err = s.issueNonce(purposeBudget); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		out.NonceTTLSeconds = int(nonceTTL / time.Second)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -222,7 +244,7 @@ func (s *Server) handleBudgetSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Nonce == "" {
-		writeError(w, http.StatusBadRequest, "nonce is required: GET /api/budget first")
+		writeError(w, http.StatusBadRequest, "nonce is required: GET /api/budget?nonce=1 first")
 		return
 	}
 	var patch policy.BudgetPatch
@@ -263,7 +285,7 @@ func (s *Server) handleBudgetExtend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Nonce == "" {
-		writeError(w, http.StatusBadRequest, "nonce is required: GET /api/budget first")
+		writeError(w, http.StatusBadRequest, "nonce is required: GET /api/budget?nonce=1 first")
 		return
 	}
 	if !manifest.ValidSessionID(body.Session) {
@@ -289,7 +311,7 @@ func (s *Server) handleBudgetPause(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Nonce == "" {
-		writeError(w, http.StatusBadRequest, "nonce is required: GET /api/budget first")
+		writeError(w, http.StatusBadRequest, "nonce is required: GET /api/budget?nonce=1 first")
 		return
 	}
 	var d time.Duration

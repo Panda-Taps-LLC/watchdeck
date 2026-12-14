@@ -137,3 +137,51 @@ func TestNotifyOnceBudget(t *testing.T) {
 	s.NotifyOnce(ctx)
 	last(4)
 }
+
+// What shadow mode only observed is never announced, nor is a record from
+// the future; and the day's warning, which the hook writes once per
+// session, is said once for the day.
+func TestNotifyOnceBudgetSilentCases(t *testing.T) {
+	o := fixtureOptions(t)
+	setBudgetFile(t, o)
+	f := &fakeNotifier{}
+	o.Notify = &notify.Watcher{N: f, Path: filepath.Join(o.Paths.StateDir, "notified.json"), MinGap: time.Nanosecond}
+	s, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	offer := func(r activity.Record) int {
+		t.Helper()
+		appendRec(t, o.Paths.Activity, r)
+		time.Sleep(2 * time.Millisecond)
+		s.NotifyOnce(ctx)
+		s.NotifyOnce(ctx)
+		return len(f.sent())
+	}
+	s.NotifyOnce(ctx) // the first look is silent
+	shadow := budgetStop(o, activity.ScopeSession, budgetSessA, 0, 6_000_000, 5_000_000)
+	shadow.Shadow, shadow.Decision, shadow.Would = true, activity.DecisionShadow, "deny"
+	if n := offer(shadow); n != 0 {
+		t.Fatalf("a stop shadow mode only observed was announced: %v", f.sent())
+	}
+	shadowWarn := budgetStop(o, activity.ScopeSession, budgetSessA, 0, 4_100_000, 5_000_000)
+	shadowWarn.Event, shadowWarn.Shadow = activity.BudgetWarn, true
+	if n := offer(shadowWarn); n != 0 {
+		t.Fatalf("a warning shadow mode only observed was announced: %v", f.sent())
+	}
+	if n := offer(budgetStop(o, activity.ScopeSession, budgetSessB, -2*time.Hour, 5_100_000, 5_000_000)); n != 0 {
+		t.Fatalf("a record from the future was announced: %v", f.sent())
+	}
+	dayWarn := func(session string) activity.Record {
+		r := budgetStop(o, activity.ScopeDay, session, 0, 16_100_000, 20_000_000)
+		r.Event, r.ToolName = activity.BudgetWarn, "Bash"
+		return r
+	}
+	if n := offer(dayWarn(budgetSessA)); n != 1 || f.sent()[0][1] != "Most of today's budget is used." {
+		t.Fatalf("the day's warning: %v", f.sent())
+	}
+	if n := offer(dayWarn(budgetSessB)); n != 1 {
+		t.Errorf("a second session's warning about the same day was announced again: %v", f.sent())
+	}
+}
