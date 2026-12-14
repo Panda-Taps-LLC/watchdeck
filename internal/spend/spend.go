@@ -195,6 +195,12 @@ type Figure struct {
 	Date string
 	// Floor is why Session or Day is a floor; 0 when both are exact.
 	Floor Cause
+	// SessionFloor is the part of Floor that is about Session: what this
+	// session's own files could not give (a model without a list price, a
+	// line or a usage block that was skipped, a read of them the deadline
+	// cut short). Without it Session is exact, whatever Floor says about
+	// the day: other sessions' models, a sweep that did not finish.
+	SessionFloor Cause
 	// Rows are the session's tokens per model and variant (tally.Cost
 	// prices them to Session).
 	Rows []tally.ModelUsage
@@ -321,6 +327,10 @@ func Fold(o Options, transcriptPath string) (Figure, error) {
 	if fig.Session, unpriced = tally.Cost(st.Rows); len(unpriced) > 0 {
 		floor |= Unpriced
 	}
+	if r.expired {
+		floor |= Deadline // the deadline cut the session's own read
+	}
+	fig.SessionFloor = floor &^ DayIncomplete // a ledger that took no line is the day's matter
 	if d := r.day; d != nil {
 		if d.f == nil || ((o.Sweep || !d.swept) && !r.sweep(sf.Main.Resolved)) {
 			floor |= DayIncomplete

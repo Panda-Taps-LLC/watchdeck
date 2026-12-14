@@ -591,3 +591,66 @@ func TestZoneChangeRecounts(t *testing.T) {
 		t.Errorf("back in UTC: %+v", back)
 	}
 }
+
+// TestFoldSessionFloorIsTheSessionsOwn: Figure.SessionFloor is why the
+// session's own figure is a floor. What the day's ledger says about other
+// sessions, and a sweep the deadline cut short, are in Floor alone: a
+// fully counted session beside an unpriced one has no floor of its own.
+func TestFoldSessionFloorIsTheSessionsOwn(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	u := use{in: 5, out: 100}
+	priced, other := e.session("-p", "s-1"), e.session("-p", "s-2")
+	c.put(t, priced, asst(noon, "msg_1", modelA, u))
+	c.put(t, other, asst(noon, "msg_2", unpriced, u))
+	if fig := e.fold(t, priced); fig.Floor != Unpriced || fig.SessionFloor != 0 {
+		t.Errorf("a priced session beside an unpriced one: floor %q, its own %q", fig.Floor, fig.SessionFloor)
+	}
+	if fig := e.fold(t, other); fig.Floor != Unpriced || fig.SessionFloor != Unpriced {
+		t.Errorf("the unpriced session: floor %q, its own %q", fig.Floor, fig.SessionFloor)
+	}
+	if fig := e.cold(t, other, noDay); fig.Floor != Unpriced || fig.SessionFloor != Unpriced {
+		t.Errorf("without the day: floor %q, its own %q", fig.Floor, fig.SessionFloor)
+	}
+	// a line of its own that cannot be read is the session's, and the
+	// day's too
+	c.put(t, priced, `{"type":"assistant","message":{"usage":{"input_tokens":5}`+"\n")
+	if fig := e.fold(t, priced); fig.SessionFloor != SkippedLine || fig.Floor != SkippedLine|Unpriced {
+		t.Errorf("a broken line: floor %q, its own %q", fig.Floor, fig.SessionFloor)
+	}
+	// Today has no session
+	if fig, err := Today(e.opts()); err != nil || fig.SessionFloor != 0 || fig.Floor != Unpriced {
+		t.Errorf("Today: %+v, %v", fig, err)
+	}
+
+	// The deadline passes while the sweep reads other sessions: this
+	// session was read to its end, so the cut is the day's alone.
+	defer func(n int64) { deadlineEvery = n }(deadlineEvery)
+	deadlineEvery = 4 << 10
+	e2 := newEnv(t)
+	small := e2.session("-p", "s-0")
+	c.put(t, small, asst(noon, "msg_s", modelA, u))
+	for i := 1; i < 5; i++ {
+		var b strings.Builder
+		for j := 0; j < 120; j++ {
+			b.WriteString(asst(noon, fmt.Sprintf("msg_%d_%d", i, j), modelA, u))
+		}
+		c.put(t, e2.session("-p", fmt.Sprintf("s-%d", i)), b.String())
+	}
+	fig := e2.fold(t, small, func(o *Options) { o.Deadline = time.Now().Add(-time.Hour) })
+	if fig.Floor&(Deadline|DayIncomplete) != Deadline|DayIncomplete || fig.SessionFloor != 0 || fig.Session != cost(t, modelA, u) {
+		t.Errorf("a sweep cut short: floor %q, the session's own %q, figure %d", fig.Floor, fig.SessionFloor, fig.Session)
+	}
+	// and a cut inside the session's own files is the session's
+	e3 := newEnv(t)
+	long := e3.session("-p", "s-9")
+	var b strings.Builder
+	for j := 0; j < 240; j++ {
+		b.WriteString(asst(noon, fmt.Sprintf("msg_l_%d", j), modelA, u))
+	}
+	c.put(t, long, b.String())
+	fig = e3.fold(t, long, func(o *Options) { o.Deadline = time.Now().Add(-time.Hour) })
+	if fig.SessionFloor&Deadline == 0 || fig.Floor&Deadline == 0 {
+		t.Errorf("a cut inside the session: floor %q, its own %q", fig.Floor, fig.SessionFloor)
+	}
+}
