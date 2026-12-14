@@ -9,9 +9,26 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
+// One execution of the fuzz target is kept cheap, because the CI job gives
+// it 20 s: the three inputs together are at most fuzzMaxInput bytes, and
+// they grow in at most fuzzMaxPieces pieces before the rest is written in
+// one. The job also bounds minimization (-fuzzminimizetime=10x in ci.yml):
+// about one input in four reaches code no other did (temp names, a random
+// nonce), and by default each of those is shrunk for up to a minute.
+const (
+	fuzzMaxInput  = 32 << 10
+	fuzzMaxPieces = 24
+)
+
 // fuzzSeeds are the main file, a subagent file and a model-calls record of
 // a session, and a string of cut sizes.
 func fuzzSeeds(f *testing.F) {
+	add := func(main, sub, rec, cuts []byte) {
+		if n := len(main) + len(sub) + len(rec); n > fuzzMaxInput {
+			f.Fatalf("a seed of %d bytes is over the target's cap of %d and would be skipped", n, fuzzMaxInput)
+		}
+		f.Add(main, sub, rec, cuts)
+	}
 	read := func(parts ...string) []byte {
 		b, err := os.ReadFile(filepath.Join(append([]string{"..", "transcript", "testdata"}, parts...)...))
 		if err != nil {
@@ -23,9 +40,9 @@ func fuzzSeeds(f *testing.F) {
 	rec := read("b1-fork-compact", "projects", b1Dir, b1Fork, "subagents", "model-calls", "calls.jsonl.record")
 	canary := read("e2e-canary", "projects", "-Users-you-proj", "a9896c55-0b77-4f85-a0e0-9be2948b8aa6.jsonl")
 	canarySub := read("e2e-canary", "projects", "-Users-you-proj", "a9896c55-0b77-4f85-a0e0-9be2948b8aa6", "subagents", "agent-a3033ade8c1d9c1a5.jsonl")
-	f.Add(fork, []byte(nil), rec, []byte{50, 7, 255, 31, 90})
-	f.Add(canary, canarySub, []byte(nil), []byte{255, 255, 3, 120})
-	f.Add(fork, canarySub, rec, []byte{9, 0, 3})
+	add(fork, []byte(nil), rec, []byte{50, 7, 255, 31, 90})
+	add(canary, canarySub, []byte(nil), []byte{255, 255, 3, 120})
+	add(fork, canarySub, rec, []byte{9, 0, 3})
 	rows := asst(noon, "msg_1", modelA, use{in: 5, out: 10}) +
 		asst(noon, "msg_1", modelA, use{in: 5, out: 90, write: 20}) +
 		asst(noon.Add(-48*3600e9), "msg_2", unpriced, use{in: 1, out: 1}) +
@@ -33,8 +50,8 @@ func fuzzSeeds(f *testing.F) {
 		`{"type":"assistant","message":{"usage":{"input_tokens":-1}}}` + "\n" +
 		"{broken \"usage\"\n" +
 		asst(noon, "msg_1", modelA, use{in: 5, out: 10})
-	f.Add([]byte(rows), []byte(rows), []byte(call(noon, "1", modelA, "req_1", use{in: 9, out: 9})+call(noon, "2", unpriced, "req_1", use{in: 9, out: 19})), []byte{10, 3, 0})
-	f.Add([]byte("\n\n\r\n{}\n"), []byte(`{"type":"assistant","timestamp":"x","message":"usage"}`), []byte(`[1,"usage"]`+"\n"), []byte{0, 0})
+	add([]byte(rows), []byte(rows), []byte(call(noon, "1", modelA, "req_1", use{in: 9, out: 9})+call(noon, "2", unpriced, "req_1", use{in: 9, out: 19})), []byte{10, 3, 0})
+	add([]byte("\n\n\r\n{}\n"), []byte(`{"type":"assistant","timestamp":"x","message":"usage"}`), []byte(`[1,"usage"]`+"\n"), []byte{0, 0})
 }
 
 // FuzzSpendIncrementalEqualsCold: whatever a session's files hold and in
@@ -45,7 +62,7 @@ func fuzzSeeds(f *testing.F) {
 func FuzzSpendIncrementalEqualsCold(f *testing.F) {
 	fuzzSeeds(f)
 	f.Fuzz(func(t *testing.T, main, sub, rec, cuts []byte) {
-		if len(main)+len(sub)+len(rec) > 1<<20 {
+		if len(main)+len(sub)+len(rec) > fuzzMaxInput {
 			t.Skip()
 		}
 		e := newEnv(t)
@@ -81,7 +98,7 @@ func FuzzSpendIncrementalEqualsCold(f *testing.F) {
 				if warm, err = Fold(e.opts(), path); err != nil {
 					t.Fatalf("warm fold: %v", err)
 				}
-				if step > 96 {
+				if step > fuzzMaxPieces {
 					// enough pieces: the rest in one
 					c.put(t, fl.path, string(fl.data))
 					fl.data = nil

@@ -142,7 +142,9 @@ jobs:
     # None of the four needs a sandbox binary: FuzzGatesNeverAllow skips
     # Bash and asserts only "never allow", FuzzEval and FuzzParsePolicyFile
     # are pure, and FuzzSpendIncrementalEqualsCold reads and writes only
-    # under the test's temp dir.
+    # under the test's temp dir. The spend target writes files, so about one
+    # input in four reaches new code and would be minimized for the default
+    # 60 s each, past the end of the job: its minimization is bounded.
     strategy:
       fail-fast: false
       matrix:
@@ -155,6 +157,7 @@ jobs:
             pkg: ./internal/policy
           - target: FuzzSpendIncrementalEqualsCold
             pkg: ./internal/spend
+            flags: -fuzzminimizetime=10x
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -164,7 +167,7 @@ jobs:
           go-version: stable
           cache: true
       - name: Fuzz ${{ matrix.target }}
-        run: go test -run='^$' -fuzz='^${{ matrix.target }}$' -fuzztime=20s ${{ matrix.pkg }}
+        run: go test -run='^$' -fuzz='^${{ matrix.target }}$' -fuzztime=20s ${{ matrix.flags }} ${{ matrix.pkg }}
       - name: Upload the crasher
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
