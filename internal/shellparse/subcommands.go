@@ -518,3 +518,48 @@ func leadingLiteral(w *syntax.Word) string {
 	}
 	return b.String()
 }
+
+// Command is one simple command as its words (Commands).
+type Command struct {
+	// Words are the command's words, after its leading assignments. A word
+	// made only of literal and quoted text is its value, quotes and escapes
+	// removed. Any other word (it holds an expansion or a substitution, or
+	// starts with ~) is its source text, quotes included.
+	Words []string
+	// Literal reports, word by word, that the word is a value and not
+	// source text.
+	Literal []bool
+}
+
+// Commands parses cmd as Bash and lists every simple command that has a
+// word, at any depth of the syntax tree: in a list, a pipe, a subshell, a
+// control-flow body or a function, and in a command or process
+// substitution wherever it stands (an argument, a test, an arithmetic
+// expression, a parameter's default, an unquoted here-doc body). A
+// redirection is not a word, wherever it is written. Nothing is expanded:
+// `a=x; $a` is the word `$a`. It never looks inside a string handed to
+// `sh -c` or to eval. A parse error returns it and no list.
+func Commands(cmd string) ([]Command, error) {
+	f, err := newParser().Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		return nil, err
+	}
+	var out []Command
+	syntax.Walk(f, func(n syntax.Node) bool {
+		c, ok := n.(*syntax.CallExpr)
+		if !ok || len(c.Args) == 0 {
+			return true
+		}
+		one := Command{Words: make([]string, len(c.Args)), Literal: make([]bool, len(c.Args))}
+		for i, w := range c.Args {
+			if v, lit := literalWord(w); lit {
+				one.Words[i], one.Literal[i] = v, true
+			} else {
+				one.Words[i] = span(cmd, w.Pos(), w.End())
+			}
+		}
+		out = append(out, one)
+		return true
+	})
+	return out, nil
+}
