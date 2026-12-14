@@ -1,6 +1,7 @@
 package rulebook
 
 import (
+	"errors"
 	"os"
 	"sync"
 	"testing"
@@ -88,6 +89,20 @@ func TestRulebookWritersWaitForThePolicyLock(t *testing.T) {
 	}
 }
 
+// retryBusy calls write again while it returns policy.ErrPolicyBusy, for
+// at most 30 s. That error means the other writer held the lock for the
+// whole deadline and nothing was written, so trying again is what a caller
+// does; two writers in a tight loop on a slow disk can meet it.
+func retryBusy(write func() error) error {
+	end := time.Now().Add(30 * time.Second)
+	for {
+		err := write()
+		if !errors.Is(err, policy.ErrPolicyBusy) || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
 // TestBudgetAndRulebookWritersLoseNothing: two different writers on one
 // policy file, a budget writer (policy.AddBudgetExtra) and a rulebook
 // writer (SetShadow, through editPolicy), each writing many times at once.
@@ -107,10 +122,13 @@ func TestBudgetAndRulebookWritersLoseNothing(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < rounds; i++ {
-			w, err := policy.AddBudgetExtra(path, "s-1", 1_000_000)
-			if err == nil && !w.Changed {
-				err = os.ErrInvalid
-			}
+			err := retryBusy(func() error {
+				w, err := policy.AddBudgetExtra(path, "s-1", 1_000_000)
+				if err == nil && !w.Changed {
+					err = os.ErrInvalid
+				}
+				return err
+			})
 			if err != nil {
 				errs <- err
 			}
@@ -119,7 +137,7 @@ func TestBudgetAndRulebookWritersLoseNothing(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < rounds; i++ {
-			if _, err := SetShadow(in, i%2 == 0); err != nil {
+			if err := retryBusy(func() error { _, err := SetShadow(in, i%2 == 0); return err }); err != nil {
 				errs <- err
 			}
 		}
