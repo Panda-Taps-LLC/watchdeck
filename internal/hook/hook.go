@@ -50,9 +50,22 @@ type Input struct {
 	Harness        string          `json:"-"`             // set by Run from Env.Harness
 }
 
-// Output is the hook's JSON response.
+// Output is the hook's JSON response. Every field is left out when unset,
+// so an answer without a budget part is the bytes it always was
+// (TestOutputShapes).
+//
+// The top-level fields are the spend budget's (Plan 11, budget.go), in the
+// shapes captured from Claude Code 2.1.346: a PreToolUse stop is Continue
+// false and StopReason beside a deny; a warning is SystemMessage, alone or
+// beside whatever the pipeline answered; a blocked prompt
+// (UserPromptSubmit) is Decision "block" and Reason and nothing else.
 type Output struct {
-	HookSpecificOutput Specific `json:"hookSpecificOutput"`
+	Continue           *bool    `json:"continue,omitempty"`
+	StopReason         string   `json:"stopReason,omitempty"`
+	SystemMessage      string   `json:"systemMessage,omitempty"`
+	Decision           string   `json:"decision,omitempty"`
+	Reason             string   `json:"reason,omitempty"`
+	HookSpecificOutput Specific `json:"hookSpecificOutput,omitzero"`
 }
 
 // Specific is the PreToolUse-specific part of the response.
