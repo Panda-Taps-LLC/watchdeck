@@ -11,7 +11,9 @@ import (
 // budget warns, stops a session, or cannot count. It holds the base fields
 // every hook record has (ids, transcript path, working directory,
 // permission mode) and six of its own: event, scope, spent_micro,
-// cap_micro, floor and temporary. It never holds a command, a prompt, a
+// cap_micro, floor and temporary. A record about a tool call also holds
+// the tool's name (tool_name), which is how a tool stop is told from a
+// prompt block: a prompt has none. It never holds a command, a prompt, a
 // tool's input, a reason or a rule: nothing a model wrote. A stop is this
 // record alone, not a decision record as well.
 
@@ -35,6 +37,43 @@ const (
 	MaxFloorWord  = 32
 )
 
+// MaxBudgetTool is the longest Record.ToolName a budget record carries,
+// in bytes.
+const MaxBudgetTool = 256
+
+// BudgetToolOther is the name BudgetTool gives a tool whose own name a
+// budget record cannot carry.
+const BudgetToolOther = "other"
+
+// BudgetTool is Record.ToolName for a budget record about a call to the
+// tool name: name itself when ValidBudget accepts it, BudgetToolOther when
+// it does not (too long, or a character outside the rule), and "" for ""
+// (a prompt, which has no tool). The hook passes its input's tool_name
+// through this, so an odd name never costs a stop its record.
+func BudgetTool(name string) string {
+	if name == "" || validBudgetTool(name) {
+		return name
+	}
+	return BudgetToolOther
+}
+
+// validBudgetTool reports whether s is a tool's name as a budget record
+// carries it: 1 to MaxBudgetTool bytes of ASCII letters, digits, '_', '-'
+// and '.' (Bash, Task, mcp__github__create_issue). No '*' or '?': a name,
+// not a pattern.
+func validBudgetTool(s string) bool {
+	if s == "" || len(s) > MaxBudgetTool {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidBudget reports whether r is a budget record as this package writes
 // one. Append calls it before writing; a reader that shows budget records
 // (the inbox, the CLI) calls it on each line it read, because Read returns
@@ -57,10 +96,14 @@ const (
 //     is true on anything recorded there, and a stop that shadow mode only
 //     observed has Decision DecisionShadow and Would "deny", both or
 //     neither.
+//   - ToolName is empty (a prompt) or a tool's name: at most MaxBudgetTool
+//     bytes of ASCII letters, digits, '_', '-' and '.', so never a
+//     pattern, a path, a command or a tool's input. BudgetTool makes one
+//     from any name.
 //   - Every other field that is not a base field is empty: Command, Argv0,
 //     Reason, Rewritten, Confidence, Skills, Ungranted, Ignored, the run
-//     fields, ToolName, Skill, ToolInput, Subject, Enforcement, Rules,
-//     Target, WouldReason and JoinedBy.
+//     fields, Skill, ToolInput, Subject, Enforcement, Rules, Target,
+//     WouldReason and JoinedBy.
 //
 // The errors name a field and never a value from the record.
 func ValidBudget(r Record) error {
@@ -112,6 +155,9 @@ func ValidBudget(r Record) error {
 	default:
 		return errors.New("activity: budget record: decision and would are only for a stop observed in shadow mode")
 	}
+	if r.ToolName != "" && !validBudgetTool(r.ToolName) {
+		return errors.New("activity: budget record: tool_name must be a tool's name (letters, digits, '_', '-', '.')")
+	}
 	if field := budgetForeignField(r); field != "" {
 		return errors.New("activity: budget record: " + field + " must be empty")
 	}
@@ -156,8 +202,6 @@ func budgetForeignField(r Record) string {
 		return "hints"
 	case r.Error != "":
 		return "error"
-	case r.ToolName != "":
-		return "tool_name"
 	case r.Skill != "":
 		return "skill"
 	case len(r.ToolInput) != 0:
