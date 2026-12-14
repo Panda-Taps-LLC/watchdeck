@@ -42,12 +42,14 @@ func TestDoctorPluginBudget(t *testing.T) {
 	if c.Status != statusWarn {
 		t.Fatalf("a budget under the plugin's hooks: %+v", c)
 	}
-	for _, want := range []string{"budget", "every prompt", "watchdeck enforce install", "every tool"} {
+	// enforce install beside the plugin decides each call twice, which the
+	// registration check then warns of (review of T4b): the warning says so
+	for _, want := range []string{"budget", "every prompt", "watchdeck enforce install", "every tool", "known limit of the plugin", "decided twice"} {
 		if !strings.Contains(c.Message, want) {
 			t.Errorf("the warning lacks %q: %s", want, c.Message)
 		}
 	}
-	for _, not := range []string{"never fire", "gates *", "instead of the plugin"} {
+	for _, not := range []string{"never fire", "gates *", "instead of the plugin", "adds a hook for every tool"} {
 		if strings.Contains(c.Message, not) {
 			t.Errorf("the warning says %q, which is untrue for a budget: %s", not, c.Message)
 		}

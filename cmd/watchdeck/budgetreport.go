@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
 
 // The spend budget outside `rules budget` (Plan 11): the status screen's
@@ -50,13 +53,120 @@ func budgetStatusLine(hp paths.Paths, now time.Time) string {
 // spend budget needs hooked (R27).
 const budgetReason = "the spend budget"
 
-// budgetHooks is where doctor found watchdeck's hook, for the budget check.
+// settingsFile is one of the settings files Claude Code merges here.
+type settingsFile struct {
+	label, path string
+	local       bool // a settings.local.json: not shown when absent
+	project     bool // a project's file, not the user's
+}
+
+// settingsFilesAt are the four settings files Claude Code merges for a
+// session in root: the user's two, and the project's two when they are not
+// the user's (root is home).
+func settingsFilesAt(hp paths.Paths, root string) []settingsFile {
+	userPath := hp.ClaudeSettings()
+	files := []settingsFile{
+		{label: "user settings", path: userPath},
+		{label: "user local", path: filepath.Join(hp.ClaudeDir, "settings.local.json"), local: true},
+	}
+	if pp := paths.ProjectSettings(root); pp != userPath {
+		files = append(files,
+			settingsFile{label: "project settings", path: pp, project: true},
+			settingsFile{label: "project local", path: filepath.Join(root, ".claude", "settings.local.json"), local: true, project: true})
+	}
+	return files
+}
+
+// budgetHooks is where watchdeck's hook is registered, for the budget:
+// doctor's budget check and the note of `rules budget` read the same
+// facts (budgetHooksHere), so the two never say different things.
 type budgetHooks struct {
 	pluginOn    bool // the plugin's hooks are active
 	anyHooks    bool // some settings file registers the hook
 	anyToolUser bool // a user-scope settings file registers it for every tool
 	anyToolHere bool // a project-scope settings file here does
 	prompt      bool // some settings file registers it on UserPromptSubmit
+}
+
+// add takes what one settings file registers.
+func (h *budgetHooks) add(f settingsFile, st settings.Status) {
+	if st.Count() == 0 {
+		return
+	}
+	h.anyHooks = true
+	h.prompt = h.prompt || st.PromptHook
+	if _, missing, err := settings.ExtraStatus(f.path, settings.Extra{Pre: []string{settings.MatcherAnyTool}}); err == nil && len(missing) == 0 {
+		if f.project {
+			h.anyToolHere = true
+		} else {
+			h.anyToolUser = true
+		}
+	}
+}
+
+// budgetHooksHere reads, as doctor does for a session in the working
+// directory, whether the plugin is on and what each settings file
+// registers. A file that cannot be read registers nothing.
+func budgetHooksHere(hp paths.Paths) budgetHooks {
+	cwd, _ := os.Getwd()
+	root := paths.ProjectRoot(cwd, hp.Home)
+	if root == "" {
+		root = cwd
+	}
+	var h budgetHooks
+	if _, on, err := skills.PluginActive(hp.ClaudeDir, root, paths.BinaryName); err == nil && on {
+		h.pluginOn = true
+	}
+	for _, f := range settingsFilesAt(hp, root) {
+		if st, err := settings.Inspect(f.path); err == nil {
+			h.add(f, st)
+		}
+	}
+	return h
+}
+
+// pluginBudgetLimit is what the plugin's hooks cannot do for the budget,
+// and what the one remedy costs: a settings install beside the plugin
+// registers every tool, but doctor's registration check then warns that
+// each call is decided twice. So neither check sends a person round in a
+// circle (review of T4b).
+func pluginBudgetLimit() string {
+	return "(a known limit of the plugin: " + paths.BinaryName + " enforce install would add every tool, but beside the plugin each Bash call is then decided twice)"
+}
+
+// budgetWhere says where the hook checks the budget: warn is false only
+// when it is checked on every tool call and at each prompt. The parts are
+// doctor's words, and `rules budget` prints them as its note.
+func budgetWhere(h budgetHooks) (warn bool, parts []string) {
+	bin := paths.BinaryName
+	// a prompt is checked only where UserPromptSubmit is registered: the
+	// plugin registers it, a settings install from before M5.2 does not
+	prompt := h.pluginOn || h.prompt
+	atPrompt := "at each prompt and "
+	if !prompt {
+		atPrompt = ""
+	}
+	switch {
+	case h.anyToolUser:
+		parts = append(parts, "checked on every tool call")
+	case h.pluginOn:
+		warn = true
+		parts = append(parts, "hook partial: the plugin's hooks do not register every tool, so the budget is checked at each prompt and on the plugin's tools only "+pluginBudgetLimit())
+	case h.anyToolHere:
+		warn = true
+		parts = append(parts, fmt.Sprintf("hook partial: only this project's settings register the hook for every tool, so in other projects the budget is checked %son the tools already hooked only: %s enforce install adds it for every project", atPrompt, bin))
+	case h.anyHooks:
+		warn = true
+		parts = append(parts, fmt.Sprintf("hook partial: the hook is not registered for every tool, so the budget is checked %son the tools already hooked only: %s enforce install adds it", atPrompt, bin))
+	default:
+		warn = true
+		parts = append(parts, fmt.Sprintf("not checked: no hook is registered, so nothing checks the budget (%s setup)", bin))
+	}
+	if !prompt && h.anyHooks {
+		warn = true
+		parts = append(parts, fmt.Sprintf("a prompt is not checked: the hook is not registered on UserPromptSubmit, so a stopped session's next prompt is sent (%s enforce install adds it)", bin))
+	}
+	return warn, parts
 }
 
 // doctorBudget adds the "budget" check: the user file's caps, the extras
@@ -94,34 +204,25 @@ func doctorBudget(add func(name, status, format string, a ...any), hp paths.Path
 		status = statusWarn
 		parts = append(parts, fmt.Sprintf("shadow mode is on, so a stop is only recorded (%s rules shadow off)", bin))
 	}
-	// a prompt is checked only where UserPromptSubmit is registered: the
-	// plugin registers it, a settings install from before M5.2 does not
-	prompt := h.pluginOn || h.prompt
-	atPrompt := "at each prompt and "
-	if !prompt {
-		atPrompt = ""
+	warn, where := budgetWhere(h)
+	if warn {
+		status = statusWarn
 	}
-	switch {
-	case h.anyToolUser:
-		parts = append(parts, "checked on every tool call")
-	case h.pluginOn:
-		status = statusWarn
-		parts = append(parts, fmt.Sprintf("hook partial: the plugin's hooks do not register every tool, so the budget is checked %son the plugin's tools only: %s enforce install adds a hook for every tool", atPrompt, bin))
-	case h.anyToolHere:
-		status = statusWarn
-		parts = append(parts, fmt.Sprintf("hook partial: only this project's settings register the hook for every tool, so in other projects the budget is checked %son the tools already hooked only: %s enforce install adds it for every project", atPrompt, bin))
-	case h.anyHooks:
-		status = statusWarn
-		parts = append(parts, fmt.Sprintf("hook partial: the hook is not registered for every tool, so the budget is checked %son the tools already hooked only: %s enforce install adds it", atPrompt, bin))
-	default:
-		status = statusWarn
-		parts = append(parts, fmt.Sprintf("not checked: no hook is registered (%s setup)", bin))
+	add(name, status, "%s", strings.Join(append(parts, where...), "; "))
+}
+
+// budgetWhereNote is the note `rules budget` prints when the budget is not
+// checked on every tool call and at each prompt (R17): doctor's own words
+// for it, or "" when it is, or when the user file has no budget.
+func budgetWhereNote(hp paths.Paths, now time.Time) string {
+	if !rulebook.BudgetNow(rulebook.Input{Paths: hp}, now).Set {
+		return ""
 	}
-	if !prompt && (h.anyHooks || h.anyToolUser) {
-		status = statusWarn
-		parts = append(parts, fmt.Sprintf("a prompt is not checked: the hook is not registered on UserPromptSubmit, so a stopped session's next prompt is sent (%s enforce install adds it)", bin))
+	warn, parts := budgetWhere(budgetHooksHere(hp))
+	if !warn {
+		return ""
 	}
-	add(name, status, "%s", strings.Join(parts, "; "))
+	return strings.Join(parts, "; ")
 }
 
 // hooksMissingText is the end of a settings file's doctor line when the

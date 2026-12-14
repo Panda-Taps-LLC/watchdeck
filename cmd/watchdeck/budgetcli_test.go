@@ -165,7 +165,8 @@ func TestStatusBudgetPluginOnly(t *testing.T) {
 	if line != "Budget: session $5.00" {
 		t.Errorf("line %q", line)
 	}
-	if !strings.Contains(check, "the plugin's hooks do not register every tool") {
+	if !strings.Contains(check, "the plugin's hooks do not register every tool") || !strings.Contains(check, "a known limit of the plugin") ||
+		strings.Contains(check, "adds a hook for every tool") {
 		t.Errorf("check %q", check)
 	}
 }
@@ -195,8 +196,11 @@ func TestDoctorBudgetLine(t *testing.T) {
 	okBefore := runDoctor(false).OK
 
 	writeFile(t, ov, budgetS5D20)
-	is(budget(false), statusWarn, capsS5D20+"; not checked: no hook is registered (watchdeck setup)")
-	is(budget(true), statusWarn, capsS5D20+"; hook partial: the plugin's hooks do not register every tool, so the budget is checked at each prompt and on the plugin's tools only: watchdeck enforce install adds a hook for every tool")
+	is(budget(false), statusWarn, capsS5D20+"; not checked: no hook is registered, so nothing checks the budget (watchdeck setup)")
+	// the plugin's limit, and never enforce install beside the plugin
+	// without what that costs (doctor's registration check warns of it)
+	is(budget(true), statusWarn, capsS5D20+"; hook partial: the plugin's hooks do not register every tool, so the budget is checked at each prompt and on the plugin's tools only"+
+		" (a known limit of the plugin: watchdeck enforce install would add every tool, but beside the plugin each Bash call is then decided twice)")
 	if ok := runDoctor(false).OK; ok != okBefore {
 		t.Errorf("a budget warning changed OK: %v to %v", okBefore, ok)
 	}

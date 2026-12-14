@@ -270,12 +270,12 @@ func budgetShow(asJSON bool, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// budgetNote prints the warning for a budget whose hook is not registered
-// for every tool (a warning only: the budget is still checked at each
-// prompt and on the tools that are registered) and reports whether it
-// printed one.
+// budgetNote prints, as a warning only, where the budget is not checked
+// (R17): no hook at all, a hook not registered for every tool, the
+// plugin's hooks, or no hook on UserPromptSubmit, in the words of doctor's
+// budget check (budgetWhereNote). It reports whether it printed one.
 func budgetNote(stdout io.Writer, in rulebook.Input) bool {
-	w := rulebook.BudgetWatchWarning(in)
+	w := budgetWhereNote(in.Paths, in.Now)
 	if w != "" {
 		fmt.Fprintln(stdout, "Note:", w)
 	}

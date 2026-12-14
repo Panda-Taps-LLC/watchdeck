@@ -155,20 +155,7 @@ func runDoctor(forcePlugin bool) doctorReport {
 	doctorBinary(add, self, hp.Home, pluginOn)
 
 	// settings files: the same four Claude Code merges (and PluginActive reads)
-	type fileState struct {
-		label, path string
-		local       bool // a settings.local.json: not shown when absent
-	}
-	userPath := hp.ClaudeSettings()
-	files := []fileState{
-		{label: "user settings", path: userPath},
-		{label: "user local", path: filepath.Join(hp.ClaudeDir, "settings.local.json"), local: true},
-	}
-	if pp := paths.ProjectSettings(root); pp != userPath {
-		files = append(files,
-			fileState{label: "project settings", path: pp},
-			fileState{label: "project local", path: filepath.Join(root, ".claude", "settings.local.json"), local: true})
-	}
+	files := settingsFilesAt(hp, root)
 	anyHooks, sandboxOn, excluded := false, false, false
 	var hookFiles []string
 	// the registrations the policy needs, per target scope (reads the Claude
@@ -177,11 +164,9 @@ func runDoctor(forcePlugin bool) doctorReport {
 	projNeed, projGates, _ := policyExtraParts(true)
 	extraFor := map[bool]settings.Extra{false: userNeed, true: projNeed}
 	gatesFor := map[bool]settings.Extra{false: userGates, true: projGates}
-	anyToolUser := false                 // a user-scope settings file holds our hook for every tool
-	anyToolProject := false              // a project-scope one does
-	promptHook := false                  // a settings file holds our UserPromptSubmit hook
-	firstHook, firstProject := "", false // the first file with our hooks: the file-tools check reads it
-	hookCmds := map[string]string{}      // hook command -> first file that names it
+	hooks := budgetHooks{pluginOn: pluginOn} // where the hook is, for the spend budget
+	firstHook, firstProject := "", false     // the first file with our hooks: the file-tools check reads it
+	hookCmds := map[string]string{}          // hook command -> first file that names it
 	var cmdOrder []string
 	var changed time.Time // newest mtime of the files that decide registration
 	if fi, err := os.Stat(filepath.Join(hp.ClaudeDir, "plugins", "installed_plugins.json")); err == nil {
@@ -189,7 +174,7 @@ func runDoctor(forcePlugin bool) doctorReport {
 	}
 	for _, f := range files {
 		shown := displayHome(f.path, hp.Home)
-		project := strings.HasPrefix(f.label, "project")
+		project := f.project
 		st, err := settings.Inspect(f.path)
 		if err != nil {
 			add(f.label, statusFail, "%s: %v", shown, err)
@@ -203,6 +188,7 @@ func runDoctor(forcePlugin bool) doctorReport {
 		}
 		sandboxOn = sandboxOn || st.SandboxEnabled
 		excluded = excluded || st.Excluded
+		hooks.add(f, st)
 		n := st.Count()
 		if n > 0 {
 			if !anyHooks {
@@ -210,14 +196,6 @@ func runDoctor(forcePlugin bool) doctorReport {
 			}
 			anyHooks = true
 			hookFiles = append(hookFiles, shown)
-			promptHook = promptHook || st.PromptHook
-			if _, missing, err := settings.ExtraStatus(f.path, settings.Extra{Pre: []string{settings.MatcherAnyTool}}); err == nil && len(missing) == 0 {
-				if project {
-					anyToolProject = true
-				} else {
-					anyToolUser = true
-				}
-			}
 			if _, seen := hookCmds[st.HookCommand]; !seen {
 				hookCmds[st.HookCommand] = shown
 				cmdOrder = append(cmdOrder, st.HookCommand)
@@ -275,10 +253,10 @@ func runDoctor(forcePlugin bool) doctorReport {
 		switch {
 		case len(miss) > 0:
 			add("plugin gates", statusFail, "the policy gates %s, which the plugin's hooks do not register, so those gates never fire; run watchdeck enforce install instead of the plugin's hooks", strings.Join(miss, ", "))
-		case budgetSet && anyToolUser:
+		case budgetSet && hooks.anyToolUser:
 			add("plugin gates", statusPass, "the plugin registers every tool the policy gates; your settings file registers every tool, so the spend budget is checked on each call")
 		case budgetSet:
-			add("plugin gates", statusWarn, "the plugin registers every tool the policy gates; your spend budget is checked at every prompt and on the tools the plugin's hooks register (Bash, Skill, the file, search and web tools, MCP tools), not on any other tool: watchdeck enforce install adds a hook for every tool")
+			add("plugin gates", statusWarn, "the plugin registers every tool the policy gates; your spend budget is checked at every prompt and on the tools the plugin's hooks register (Bash, Skill, the file, search and web tools, MCP tools), not on any other tool %s", pluginBudgetLimit())
 		default:
 			add("plugin gates", statusPass, "the plugin registers every tool the policy gates")
 		}
@@ -334,9 +312,7 @@ func runDoctor(forcePlugin bool) doctorReport {
 	}
 
 	// spend budget (Plan 11): the caps, and where the hook checks them
-	doctorBudget(add, hp, budgetClock(), shadowOn, budgetHooks{
-		pluginOn: pluginOn, anyHooks: anyHooks, anyToolUser: anyToolUser, anyToolHere: anyToolProject, prompt: promptHook,
-	})
+	doctorBudget(add, hp, budgetClock(), shadowOn, hooks)
 
 	// activity: duplicates and last hook seen
 	if hp.Activity == "" {

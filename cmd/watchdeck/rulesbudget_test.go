@@ -21,8 +21,11 @@ const (
 	budSessA = "aaaaaaaa-1111-4111-8111-111111111111"
 	budSessB = "bbbbbbbb-2222-4222-8222-222222222222"
 
-	budgetOffLine   = "spend budget: off (set one with: watchdeck rules budget set --session 5)\n"
-	budgetWatchNote = "Note: The budget is checked at each prompt and on the tools already watched, not on every tool yet; run watchdeck enforce install again so it covers every tool.\n"
+	budgetOffLine = "spend budget: off (set one with: watchdeck rules budget set --session 5)\n"
+	// the notes say where the budget is checked, in doctor's words
+	budgetNoHookNote  = "Note: not checked: no hook is registered, so nothing checks the budget (watchdeck setup)\n"
+	budgetPartialNote = "Note: hook partial: the hook is not registered for every tool, so the budget is checked at each prompt and on the tools already hooked only: watchdeck enforce install adds it\n"
+	budgetNoItemLine  = "No open budget item names this session: if the id is mistyped, the extra raises nothing (watchdeck inbox lists the sessions that were warned or stopped).\n"
 )
 
 // budgetClockAt pins the clock and the zone of the budget commands.
@@ -92,10 +95,11 @@ func TestRulesBudgetShow(t *testing.T) {
 	writeFile(t, ov, "version: 2\nbudget:\n  session: 5.00\n  day: 20\n  warn: 70\n")
 	before, _ := os.ReadFile(ov)
 	code, out, errs = call(t, rulesCmd, "budget")
+	// no settings file registers the hook here: nothing checks the budget
 	want := "spend budget: session $5.00, day $20.00, warning at 70%\n" +
 		"today (2026-12-13): nothing counted yet\n" +
 		"no extra or pause in force\n" +
-		budgetWatchNote
+		budgetNoHookNote
 	if code != 0 || out != want || errs != "" {
 		t.Fatalf("budget: exit %d\ngot  %q\nwant %q\n%q", code, out, want, errs)
 	}
@@ -367,6 +371,13 @@ func TestRulesBudgetShowJSON(t *testing.T) {
 	code, out, _ = call(t, rulesCmd, "budget", "--json")
 	if code != 2 || !strings.Contains(out, `"set": false`) || strings.Contains(out, `"error": ""`) || !strings.Contains(out, `"today_reason": "no_budget"`) {
 		t.Errorf("invalid file: exit %d\n%s", code, out)
+	}
+	// the error names the file as "file" does, never by its absolute path
+	if !strings.Contains(out, `"error": "~/.config/watchdeck/overrides.yaml: `) || strings.Contains(out, e.home) {
+		t.Errorf("invalid file: the error names the file by its absolute path:\n%s", out)
+	}
+	if _, _, errs := call(t, rulesCmd, "budget"); strings.Contains(errs, e.home) || !strings.Contains(errs, "budget: ~/.config/watchdeck/overrides.yaml: ") {
+		t.Errorf("invalid file in words: %q", errs)
 	}
 }
 
@@ -894,14 +905,14 @@ func TestRulesBudgetWarnsWithoutTheAnyToolHook(t *testing.T) {
 		t.Fatalf("enforce install exit %d", code)
 	}
 	code, out, errs := call(t, rulesCmd, "budget", "set", "--session", "5", "--yes")
-	if code != 0 || !strings.HasSuffix(out, budgetWatchNote) {
+	if code != 0 || !strings.HasSuffix(out, budgetPartialNote) {
 		t.Fatalf("set without the hook: exit %d\n%s%s", code, out, errs)
 	}
 	if b, _ := userBudget(t, e); b == nil || b.SessionMicro != 5_000_000 {
 		t.Fatalf("the warning kept the write back: %+v", b)
 	}
 	for _, args := range [][]string{{"budget", "pause", "--yes"}, {"budget", "extend", "1", "--session", budSessA, "--yes"}, {"budget"}} {
-		if code, out, _ := call(t, rulesCmd, args...); code != 0 || !strings.HasSuffix(out, budgetWatchNote) {
+		if code, out, _ := call(t, rulesCmd, args...); code != 0 || !strings.HasSuffix(out, budgetPartialNote) {
 			t.Errorf("%q: exit %d\n%s", args, code, out)
 		}
 	}
@@ -925,6 +936,66 @@ func TestRulesBudgetWarnsWithoutTheAnyToolHook(t *testing.T) {
 	}
 	if _, out, _ := call(t, rulesCmd, "budget", "--json"); !strings.Contains(out, `"any_tool_hook": true`) {
 		t.Errorf("--json with the hook:\n%s", out)
+	}
+}
+
+// TestRulesBudgetNoteSaysWhatIsTrue (R17, R27): the note `rules budget`
+// prints is doctor's own account of where the budget is checked, in every
+// state: no hook at all (nothing checks it), an install without the
+// UserPromptSubmit hook (a prompt is not checked), and the plugin's hooks
+// alone (the prompt and the plugin's tools only, a known limit; enforce
+// install is named only with what it costs beside the plugin).
+func TestRulesBudgetNoteSaysWhatIsTrue(t *testing.T) {
+	e := rulesEnv(t)
+	passSelfTest(t)
+	user := filepath.Join(e.claude, "settings.json")
+	noPrompt := "; a prompt is not checked: the hook is not registered on UserPromptSubmit, so a stopped session's next prompt is sent (watchdeck enforce install adds it)"
+	plugin := "Note: hook partial: the plugin's hooks do not register every tool, so the budget is checked at each prompt and on the plugin's tools only" +
+		" (a known limit of the plugin: watchdeck enforce install would add every tool, but beside the plugin each Bash call is then decided twice)\n"
+	// same: the show ends with note, and doctor's budget check with its text
+	same := func(state, note string) {
+		t.Helper()
+		if _, out, _ := call(t, rulesCmd, "budget"); !strings.HasSuffix(out, note) {
+			t.Errorf("%s: the show does not end with\n%q\n%s", state, note, out)
+		}
+		c := checkNamed(t, runDoctor(false), "budget")
+		if !strings.HasSuffix(c.Message, "; "+strings.TrimSuffix(strings.TrimPrefix(note, "Note: "), "\n")) || c.Status != statusWarn {
+			t.Errorf("%s: doctor says otherwise:\n%s %q\nnote %q", state, c.Status, c.Message, note)
+		}
+	}
+
+	// no hook anywhere: the set and the show say nothing checks the budget
+	if code, out, _ := call(t, rulesCmd, "budget", "set", "--session", "5", "--yes"); code != 0 || !strings.HasSuffix(out, budgetNoHookNote) || strings.Contains(out, "at each prompt") {
+		t.Errorf("set with no hook: exit %d\n%s", code, out)
+	}
+	same("no hook", budgetNoHookNote)
+
+	// an install made before the budget and before the lifecycle hooks
+	writeFile(t, overridesPath(e), "version: 2\n")
+	if code := cmdEnforce([]string{"install"}); code != 0 {
+		t.Fatalf("enforce install exit %d", code)
+	}
+	dropPromptHook(t, user)
+	writeFile(t, overridesPath(e), budgetS5)
+	same("partial, no prompt hook", "Note: hook partial: the hook is not registered for every tool, so the budget is checked on the tools already hooked only: watchdeck enforce install adds it"+noPrompt+"\n")
+
+	// every tool, but no prompt hook
+	if code := cmdEnforce([]string{"install"}); code != 0 {
+		t.Fatalf("enforce install exit %d", code)
+	}
+	dropPromptHook(t, user)
+	same("every tool, no prompt hook", "Note: checked on every tool call"+noPrompt+"\n")
+
+	// the plugin's hooks alone
+	writeFile(t, user, "{}\n")
+	writeFile(t, filepath.Join(e.claude, "plugins", "installed_plugins.json"),
+		`{"version":2,"plugins":{"watchdeck@watchdeck":[{"scope":"user","installPath":"/fake/plugin","version":"0.1.0"}]}}`)
+	same("plugin only", plugin)
+	if code, out, _ := call(t, rulesCmd, "budget", "pause", "--yes"); code != 0 || !strings.HasSuffix(out, plugin) {
+		t.Errorf("pause under the plugin: exit %d\n%s", code, out)
+	}
+	if c := checkNamed(t, runDoctor(false), "plugin gates"); !strings.HasSuffix(c.Message, strings.TrimSuffix(plugin[strings.Index(plugin, " (a known limit"):], "\n")) {
+		t.Errorf("plugin gates: %q", c.Message)
 	}
 }
 

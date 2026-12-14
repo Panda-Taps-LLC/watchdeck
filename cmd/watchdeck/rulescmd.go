@@ -99,8 +99,10 @@ const rulesUsage = `usage: ` + paths.BinaryName + ` rules <list | explain | add 
       Each budget change writes the overrides file after a confirm, with
       a .bak-<ts> backup first, and closes the inbox items it answers. A
       budget is checked on every tool call only when the hook is
-      registered for every tool; when it is not, the command says so and
-      names what to run.
+      registered for every tool, and a stopped session's next prompt is
+      refused only with the hook on UserPromptSubmit; when the hook falls
+      short (none at all, a partial install, the plugin's hooks), the
+      command says so in the words of doctor's budget check.
   pause <id>... --for 1h|8h|session=<id> [--yes]
       pause built-in ` + paths.BinaryName + ` rules (pack:<pack>/<id>) or your own
       rules (user:<id>) for an hour, eight hours, or one session (eight
