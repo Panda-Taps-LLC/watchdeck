@@ -283,10 +283,19 @@ func TestBudgetStopOutranksPipeline(t *testing.T) {
 			t.Errorf("%s: the stop differs:\n%s\n%s", c.name, got, first)
 		}
 	}
+	invoked := 0
 	for _, r := range over.records(t) {
 		if r.Kind == activity.KindDecision || r.Kind == activity.KindRuleLog {
 			t.Errorf("a stop also wrote a %s record: %+v", r.Kind, r)
 		}
+		if r.Kind == activity.KindSkillInvoked {
+			invoked++
+		}
+	}
+	// the model did ask for the skill: that record is written before the
+	// stage and stays (accepted, R33)
+	if invoked != 1 {
+		t.Errorf("%d skill_invoked records for one stopped Skill call", invoked)
 	}
 	if n := len(over.budgetRecords(t)); n != len(calls) {
 		t.Errorf("%d budget records for %d stops", n, len(calls))
@@ -691,7 +700,7 @@ func TestBudgetCannotCount(t *testing.T) {
 		if len(recs) != 1 {
 			t.Fatalf("%s: %d budget records, want one unknown: %+v", c.name, len(recs), recs)
 		}
-		if r := recs[0]; r.Event != activity.BudgetUnknown || r.Floor != c.floor || r.SpentMicro != 0 || r.SessionID != in.SessionID || r.ToolName != "Bash" {
+		if r := recs[0]; r.Event != activity.BudgetUnknown || r.Scope != activity.ScopeSession || r.Floor != c.floor || r.SpentMicro != 0 || r.CapMicro != 100 || r.SessionID != in.SessionID || r.ToolName != "Bash" {
 			t.Errorf("%s: record %+v", c.name, r)
 		}
 	}
@@ -792,6 +801,15 @@ func TestBudgetWarnShadowRecordsOnly(t *testing.T) {
 	recs := b.budgetRecords(t)
 	if len(recs) != 1 || recs[0].Event != activity.BudgetWarn || !recs[0].Shadow || recs[0].Decision != "" || recs[0].Would != "" {
 		t.Fatalf("records %+v", recs)
+	}
+	// the shadowed warning was this session's one: with shadow mode off
+	// again it is not said a second time (accepted, R33)
+	b.writeUser(t, "version: 2\nbudget: {session: 0.01}\n")
+	if got := b.run(t, b.bash(b1Fork, "git status")); got != "" {
+		t.Fatalf("after shadow mode: %s", got)
+	}
+	if n := len(b.budgetRecords(t)); n != 1 {
+		t.Fatalf("%d budget records after shadow mode", n)
 	}
 }
 
@@ -1670,5 +1688,42 @@ func TestBudgetRecordCapIsTheCapInForce(t *testing.T) {
 	}
 	if r := recs[1]; r.Event != activity.BudgetStop || r.Scope != activity.ScopeDay || r.CapMicro != 8000 || r.SpentMicro != b1DayMicro || r.SessionID != b1Parent || r.Temporary != "" {
 		t.Fatalf("the day's stop record: %+v", r)
+	}
+}
+
+// TestBudgetDayWarnOncePerSessionAndDate (accepted, R33): the day's
+// warning is marked per session and date, so the same session hears about
+// the next day's budget too, once.
+func TestBudgetDayWarnOncePerSessionAndDate(t *testing.T) {
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\nbudget: {day: 0.01}\n")
+	for i, want := range []bool{true, false} {
+		o := b.run(t, b.bash(b1Parent, "git status"))
+		if got := strings.Contains(o, "today's sessions have used about $0.0086 of the day's $0.01 spend budget"); got != want {
+			t.Fatalf("call %d on the first day: %s", i+1, o)
+		}
+	}
+	// the next day another session spends past the day's threshold
+	b.env.now = b1Evening.Add(24 * time.Hour)
+	row := strings.Replace(usageRow(b1Other, "msg_o_01", "claude-haiku-5-5", 16000), "2026-12-13T21:00:00.000Z", "2026-12-14T21:00:00.000Z", 1)
+	b.session(t, b1Other, row)
+	if got := b.run(t, b.bash(b1Other, "git status")); !strings.Contains(got, "today's sessions have used") {
+		t.Fatalf("the spending session on the second day: %s", got)
+	}
+	for i, want := range []bool{true, false} {
+		o := b.run(t, b.bash(b1Parent, "git status"))
+		if got := strings.Contains(o, "today's sessions have used"); got != want {
+			t.Fatalf("call %d on the second day: %s", i+1, o)
+		}
+	}
+	var days []string
+	for _, r := range b.budgetRecords(t) {
+		if r.Event != activity.BudgetWarn || r.Scope != activity.ScopeDay || r.CapMicro != 10000 {
+			t.Fatalf("record %+v", r)
+		}
+		days = append(days, r.SessionID[:1])
+	}
+	if strings.Join(days, "") != "131" {
+		t.Fatalf("day warnings by session %q, want the parent, the other, the parent", days)
 	}
 }
