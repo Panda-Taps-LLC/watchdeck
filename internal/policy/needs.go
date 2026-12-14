@@ -158,6 +158,7 @@ type Matchers struct {
 	MCP          bool     // PreToolUse mcp__.*
 	Other        []string // PreToolUse for other tools named by a gate or rule, sorted
 	All          bool     // a gate or rule names tools by a wildcard, or the user file has a spend budget: PreToolUse for every tool
+	Budget       bool     // the user file has a spend budget (Plan 11), which alone makes All true; GateMatchers leaves it out
 	PostWebFetch bool     // PostToolUse WebFetch|WebSearch (the prompt-injection pack)
 }
 
@@ -168,10 +169,21 @@ type Matchers struct {
 // That need does not move with the clock or the directory: it holds while
 // the budget is paused, and a project file's budget never creates it.
 func (p *Policy) ExtraMatchers(cfg rules.Config) Matchers {
-	var m Matchers
+	m := p.GateMatchers(cfg)
 	if p != nil && p.budget != nil {
-		m.All = true
+		m.Budget, m.All = true, true
 	}
+	return m
+}
+
+// GateMatchers is ExtraMatchers with the spend budget left out: the
+// registrations the pack rules, gates and user rules alone need. The two
+// differ only when the user file has a budget. A caller that must tell a
+// gate no hook sees (it never fires) from a budget some tools are not
+// checked against (it still holds at every prompt and on every registered
+// tool) compares them: doctor's plugin check does.
+func (p *Policy) GateMatchers(cfg rules.Config) Matchers {
+	var m Matchers
 	for _, t := range FileTools {
 		m.Files = m.Files || p.Relevant(cfg, t)
 	}

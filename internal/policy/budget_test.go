@@ -509,8 +509,12 @@ func TestBudgetNeedsAnyToolMatcher(t *testing.T) {
 	now := budgetAt(12, 0)
 	b := File{Version: 2, Budget: &manifest.Budget{DayMicro: 20_000_000}}
 	p, _ := NewAt(now, Layer{File: b, Exists: true}, Layer{})
-	if m := p.ExtraMatchers(off); !reflect.DeepEqual(m, Matchers{All: true}) {
+	if m := p.ExtraMatchers(off); !reflect.DeepEqual(m, Matchers{All: true, Budget: true}) {
 		t.Fatalf("budget: %+v", m)
+	}
+	// GateMatchers leaves the budget out: nothing here is a gate
+	if m := p.GateMatchers(off); !reflect.DeepEqual(m, Matchers{}) {
+		t.Fatalf("budget, gates only: %+v", m)
 	}
 	paused := b.Clone()
 	paused.Temporary = []manifest.Temporary{{ID: "t-00000001", Kind: manifest.TempBudgetPause, Added: now.Add(-time.Minute), Until: now.Add(time.Hour)}}
@@ -524,6 +528,24 @@ func TestBudgetNeedsAnyToolMatcher(t *testing.T) {
 	p, _ = NewAt(now, Layer{}, Layer{File: b, Exists: true})
 	if m := p.ExtraMatchers(off); !reflect.DeepEqual(m, Matchers{}) {
 		t.Fatalf("project-only budget: %+v", m)
+	}
+	// A wildcard gate beside the budget: both need every tool, and
+	// GateMatchers says which of the two it is. Without a budget the two
+	// functions agree.
+	gated := b.Clone()
+	gated.Subjects = []manifest.PolicySubject{{Kind: KindAgent, Name: "x", Match: manifest.SubjectMatch{AgentType: "Explore"}, AgentTools: &manifest.GateLists{Deny: []string{"T*"}}}}
+	p, _ = NewAt(now, Layer{File: gated, Exists: true}, Layer{})
+	if m, g := p.ExtraMatchers(off), p.GateMatchers(off); !m.All || !m.Budget || !g.All || g.Budget {
+		t.Fatalf("budget and a wildcard gate: %+v, gates %+v", m, g)
+	}
+	gated.Budget = nil
+	p, _ = NewAt(now, Layer{File: gated, Exists: true}, Layer{})
+	if m, g := p.ExtraMatchers(off), p.GateMatchers(off); !reflect.DeepEqual(m, g) || !m.All || m.Budget {
+		t.Fatalf("a wildcard gate, no budget: %+v, gates %+v", m, g)
+	}
+	var none *Policy
+	if m := none.GateMatchers(off); !reflect.DeepEqual(m, Matchers{}) {
+		t.Fatalf("nil policy: %+v", m)
 	}
 	// A budget is not a gate: GatesFor and Relevant keep their meaning.
 	p, _ = NewAt(now, Layer{File: b, Exists: true}, Layer{})

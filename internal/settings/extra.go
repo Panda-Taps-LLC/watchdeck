@@ -21,7 +21,10 @@ import (
 // spawn per call). A budget set after the install is the same snapshot
 // case: until `enforce install` runs again the budget is checked only on
 // the tools already registered and at each prompt. The plugin's static
-// hooks.json has no * group (PluginUncovered reports it).
+// hooks.json has no * group, so a plugin-only install checks the budget on
+// the plugin's tools and at each prompt; doctor warns with those words and
+// keeps its failure for a gate no hook sees (NeededParts tells the two
+// apart).
 const (
 	EventPost      = "PostToolUse"
 	MatcherFiles   = "Read|Write|Edit|MultiEdit|NotebookEdit"
@@ -197,15 +200,31 @@ func ExtraFor(m policy.Matchers) Extra {
 // claudesettings), and the hook never does. nil covers nothing, which keeps
 // every file-tool hook a pack rule asks for.
 func NeededExtra(userPath, projectPath string, covered []string) Extra {
+	need, _, _ := NeededParts(userPath, projectPath, covered)
+	return need
+}
+
+// NeededParts is NeededExtra (need) and, apart, the two things that make
+// it up: gates, the registrations the policy's pack rules, gates and user
+// rules need with the spend budget left out (policy.GateMatchers), and
+// budget, whether the user file has a spend budget, which needs every tool
+// by itself. need and gates differ only when budget is true. A malformed
+// file gives the three tool groups for both and no budget.
+//
+// The split is for a reader that must not call a budget a gate: a gate on
+// a tool with no hook never fires, while a budget with some tools unhooked
+// is still checked at every prompt and on every hooked tool.
+func NeededParts(userPath, projectPath string, covered []string) (need, gates Extra, budget bool) {
 	p, _, err := policy.Load(userPath, projectPath)
 	if err != nil {
-		return Extra{Pre: []string{MatcherFiles, MatcherWeb, MatcherMCP}}
+		return Extra{Pre: []string{MatcherFiles, MatcherWeb, MatcherMCP}}, Extra{Pre: []string{MatcherFiles, MatcherWeb, MatcherMCP}}, false
 	}
 	cfg := p.RulesConfig()
-	m := p.ExtraMatchers(cfg)
-	m.FileTools, _ = p.FilesNeed(cfg, covered)
-	m.Files = false
-	return ExtraFor(m)
+	files, _ := p.FilesNeed(cfg, covered)
+	m, g := p.ExtraMatchers(cfg), p.GateMatchers(cfg)
+	m.FileTools, m.Files = files, false
+	g.FileTools, g.Files = files, false
+	return ExtraFor(m), ExtraFor(g), m.Budget
 }
 
 // InstallWith is Install plus the extra registrations. Our entry in an

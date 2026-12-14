@@ -151,3 +151,68 @@ func TestBudgetInstallRoundTrip(t *testing.T) {
 		t.Fatalf("uninstall did not restore:\n%s", after)
 	}
 }
+
+// TestNeededParts (Plan 11, review of T2): NeededParts gives NeededExtra
+// and, apart, what the gates and rules need without the spend budget, and
+// whether there is a budget. A budget alone leaves the gates part empty,
+// so the plugin's static registration covers it (PluginUncovered) while
+// the whole need does not; a gate on a tool the plugin does not register
+// stays in the gates part beside a budget, by its own name; without a
+// budget the two parts are the same; a malformed file has no budget.
+func TestNeededParts(t *testing.T) {
+	dir := t.TempDir()
+	up := filepath.Join(dir, "overrides.yaml")
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(up, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	off := "packs: {secrets-read: off, persistence: off, cred-in-write: off}\n"
+
+	write("version: 2\nbudget: {day: 20}\n" + off)
+	need, gates, budget := NeededParts(up, "", allTwins)
+	if !budget || !reflect.DeepEqual(need, Extra{Pre: []string{MatcherAnyTool}}) || len(gates.Pre)+len(gates.Post) != 0 {
+		t.Fatalf("budget only: need %+v gates %+v budget %v", need, gates, budget)
+	}
+	if !reflect.DeepEqual(need, NeededExtra(up, "", allTwins)) {
+		t.Fatal("need is not NeededExtra")
+	}
+	if miss := PluginUncovered(need); !reflect.DeepEqual(miss, []string{MatcherAnyTool}) {
+		t.Fatalf("the whole need under the plugin: %v", miss)
+	}
+	if miss := PluginUncovered(gates); len(miss) != 0 {
+		t.Fatalf("the gates under the plugin: %v", miss)
+	}
+
+	write("version: 2\nbudget: {session: 5}\n" + off + "subjects:\n  - {kind: agent, name: x, match: {agent_type: Explore}, tools: {deny: [Task]}}\n")
+	need, gates, budget = NeededParts(up, "", allTwins)
+	if !budget || !reflect.DeepEqual(need, Extra{Pre: []string{MatcherAnyTool}}) || !reflect.DeepEqual(gates, Extra{Pre: []string{"Task"}}) {
+		t.Fatalf("budget and an agent gate: need %+v gates %+v budget %v", need, gates, budget)
+	}
+	if miss := PluginUncovered(gates); !reflect.DeepEqual(miss, []string{"Task"}) {
+		t.Fatalf("the agent gate under the plugin: %v", miss)
+	}
+
+	write("version: 2\n" + off + "subjects:\n  - {kind: agent, name: x, match: {agent_type: Explore}, tools: {deny: [Task]}}\n")
+	need, gates, budget = NeededParts(up, "", allTwins)
+	if budget || !reflect.DeepEqual(need, gates) || !reflect.DeepEqual(need, Extra{Pre: []string{"Task"}}) {
+		t.Fatalf("no budget: need %+v gates %+v budget %v", need, gates, budget)
+	}
+
+	// a project file's budget is no budget here, as for NeededExtra
+	pp := filepath.Join(dir, manifest.ProjectOverridesFile)
+	if err := os.WriteFile(pp, []byte("version: 2\nbudget: {session: 1}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write("version: 2\n" + off)
+	if need, gates, budget = NeededParts(up, pp, allTwins); budget || len(need.Pre) != 0 || len(gates.Pre) != 0 {
+		t.Fatalf("project-only budget: need %+v gates %+v budget %v", need, gates, budget)
+	}
+
+	write("version: 2\nbudget: {session: -1}\n")
+	groups := Extra{Pre: []string{MatcherFiles, MatcherWeb, MatcherMCP}}
+	if need, gates, budget = NeededParts(up, "", nil); budget || !reflect.DeepEqual(need, groups) || !reflect.DeepEqual(gates, groups) {
+		t.Fatalf("a file that does not load: need %+v gates %+v budget %v", need, gates, budget)
+	}
+}

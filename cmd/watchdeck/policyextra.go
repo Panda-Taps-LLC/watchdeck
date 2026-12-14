@@ -35,12 +35,20 @@ func policyFilesAt(hp paths.Paths, cwd string) (user, project, root string) {
 // twins are installed for that target (coveredTwins, read once here).
 // `enforce install`, `setup` and `doctor` use it.
 func policyExtra(projectTarget bool) settings.Extra {
+	need, _, _ := policyExtraParts(projectTarget)
+	return need
+}
+
+// policyExtraParts is policyExtra with its two parts (settings.NeededParts):
+// what the gates and rules need without the spend budget, and whether the
+// user file has a budget. doctor's plugin check reads them.
+func policyExtraParts(projectTarget bool) (need, gates settings.Extra, budget bool) {
 	hp, _, err := hostPaths()
 	if err != nil {
-		return settings.Extra{}
+		return settings.Extra{}, settings.Extra{}, false
 	}
 	user, project, root := policyFiles(hp)
-	return settings.NeededExtra(user, project, coveredTwins(hp, nativeRoot(projectTarget, root)))
+	return settings.NeededParts(user, project, coveredTwins(hp, nativeRoot(projectTarget, root)))
 }
 
 // nativeRoot is the project root whose settings count toward coveredTwins:

@@ -172,7 +172,9 @@ func runDoctor(forcePlugin bool) doctorReport {
 	var hookFiles []string
 	// the registrations the policy needs, per target scope (reads the Claude
 	// Code settings once each for coveredTwins)
-	extraFor := map[bool]settings.Extra{false: policyExtra(false), true: policyExtra(true)}
+	userNeed, userGates, budgetSet := policyExtraParts(false)
+	extraFor := map[bool]settings.Extra{false: userNeed, true: policyExtra(true)}
+	anyToolUser := false                 // a user-scope settings file holds our hook for every tool
 	firstHook, firstProject := "", false // the first file with our hooks: the file-tools check reads it
 	hookCmds := map[string]string{}      // hook command -> first file that names it
 	var cmdOrder []string
@@ -203,6 +205,11 @@ func runDoctor(forcePlugin bool) doctorReport {
 			}
 			anyHooks = true
 			hookFiles = append(hookFiles, shown)
+			if !project {
+				if _, missing, err := settings.ExtraStatus(f.path, settings.Extra{Pre: []string{settings.MatcherAnyTool}}); err == nil && len(missing) == 0 {
+					anyToolUser = true
+				}
+			}
 			if _, seen := hookCmds[st.HookCommand]; !seen {
 				hookCmds[st.HookCommand] = shown
 				cmdOrder = append(cmdOrder, st.HookCommand)
@@ -250,10 +257,20 @@ func runDoctor(forcePlugin bool) doctorReport {
 	}
 	// The plugin's hooks.json is static: a gate on a tool it does not
 	// register never fires (review 2026-10-14).
+	// A spend budget is not such a gate (Plan 11): it needs every tool, but
+	// with only the plugin's tools hooked it is still checked at every
+	// prompt and on each of those tools. So the gates are judged without it
+	// (userGates), and a budget alone is a warning with what is true.
 	if pluginOn {
-		if miss := settings.PluginUncovered(extraFor[false]); len(miss) > 0 {
+		miss := settings.PluginUncovered(userGates)
+		switch {
+		case len(miss) > 0:
 			add("plugin gates", statusFail, "the policy gates %s, which the plugin's hooks do not register, so those gates never fire; run watchdeck enforce install instead of the plugin's hooks", strings.Join(miss, ", "))
-		} else {
+		case budgetSet && anyToolUser:
+			add("plugin gates", statusPass, "the plugin registers every tool the policy gates; your settings file registers every tool, so the spend budget is checked on each call")
+		case budgetSet:
+			add("plugin gates", statusWarn, "the plugin registers every tool the policy gates; your spend budget is checked at every prompt and on the tools the plugin's hooks register (Bash, Skill, the file, search and web tools, MCP tools), not on any other tool: watchdeck enforce install adds a hook for every tool")
+		default:
 			add("plugin gates", statusPass, "the plugin registers every tool the policy gates")
 		}
 	}
