@@ -89,8 +89,10 @@ const rulesUsage = `usage: ` + paths.BinaryName + ` rules <list | explain | add 
   budget extend USD [--session ID] [--yes]
       raise the budget for one session by USD, for eight hours at most;
       extras add up. Without --session it is the one session with an open
-      budget item in the inbox; with none or several it exits 2 and names
-      the sessions. rules resume <id> ends an extra early.
+      budget item in the inbox (a day item counts every session the day
+      cap stopped); with none or several it exits 2 and names the
+      sessions. A named session no open item is about is said before the
+      confirm. rules resume <id> ends an extra early.
   budget pause [--for 1h|8h] [--yes]
       switch the budget off for every session for an hour (the default)
       or eight hours; it comes back by itself.

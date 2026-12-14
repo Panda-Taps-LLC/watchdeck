@@ -293,15 +293,26 @@ func budgetRecordText(r activity.Record) (status, what string) {
 
 // budgetWays are the commands that answer a budget item, from what Home
 // offers for it (rulebook.AllowFor): raise the cap for its session, or
-// pause the budget. "" when there is nothing to raise (an item that says
-// the spend could not be counted, a budget that is gone).
+// pause the budget. A day item about several sessions (one day cap stops
+// every session that runs on) names them all, so the extra goes to the
+// session meant and not only to the one the item names. "" when there is
+// nothing to raise (an item that says the spend could not be counted, a
+// budget that is gone).
 func budgetWays(it rulebook.Item) string {
 	var ways []string
 	for _, w := range rulebook.AllowFor(it) {
 		switch w {
 		case rulebook.AllowSession:
 			// AllowFor offers it only for a valid session id
-			ways = append(ways, paths.BinaryName+" rules budget extend <dollars> --session "+it.SessionID)
+			session := it.SessionID
+			if ss := it.Budget.Sessions(); len(ss) > 1 {
+				ids := make([]string, len(ss))
+				for i, s := range ss {
+					ids[i] = s.ID
+				}
+				session = "<id> (one of " + strings.Join(ids, ", ") + ")"
+			}
+			ways = append(ways, paths.BinaryName+" rules budget extend <dollars> --session "+session)
 		case rulebook.AllowHour:
 			ways = append(ways, paths.BinaryName+" rules budget pause")
 		}

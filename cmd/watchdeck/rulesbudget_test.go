@@ -690,6 +690,11 @@ func TestRulesBudgetExtend(t *testing.T) {
 	if !strings.Contains(out, want) || !strings.Contains(out, "wrote "+ov+"\n") || !strings.Contains(out, "backup "+ov+".bak-") {
 		t.Errorf("output lacks %q:\n%s", want, out)
 	}
+	// no open budget item names that session: said before the confirm,
+	// since a mistyped id raises nothing
+	if !strings.Contains(out, "for eight hours at most; extras add up.\n"+budgetNoItemLine) {
+		t.Errorf("a session no item names is not said:\n%s", out)
+	}
 	// extras add up: a second one is a second entry
 	if code, _, _ := call(t, rulesCmd, "budget", "extend", "1", "--yes", "--session", budSessA); code != 0 {
 		t.Fatalf("second extend: exit %d", code)
@@ -742,8 +747,8 @@ func TestRulesBudgetExtend(t *testing.T) {
 	if _, temps := userBudget(t, e); len(temps) != 2 {
 		t.Fatalf("several candidates wrote: %+v", temps)
 	}
-	// naming one of them works
-	if code, out, _ := call(t, rulesCmd, "budget", "extend", "1", "--session", budSessA, "--yes"); code != 0 || !strings.Contains(out, "closed inbox item budget:session:"+budSessA+"\n") {
+	// naming one of them works, and an item names it
+	if code, out, _ := call(t, rulesCmd, "budget", "extend", "1", "--session", budSessA, "--yes"); code != 0 || !strings.Contains(out, "closed inbox item budget:session:"+budSessA+"\n") || strings.Contains(out, budgetNoItemLine) {
 		t.Fatalf("naming one: exit %d\n%s", code, out)
 	}
 }
@@ -761,6 +766,60 @@ func TestRulesBudgetExtendDayItem(t *testing.T) {
 	}
 	if !strings.Contains(out, "closed inbox item budget:day:") {
 		t.Errorf("the day item is not closed:\n%s", out)
+	}
+}
+
+// TestRulesBudgetExtendDaySeveralSessions: one day cap stops two sessions
+// (a tool call in A, a prompt in B). Both are candidates, so extend without
+// --session writes nothing and names both, and the day item's fix line
+// names both; a session the day cap only warned is not a candidate once
+// the item says stopped. Naming B raises B and leaves the item about A
+// open, since A is still stopped.
+func TestRulesBudgetExtendDaySeveralSessions(t *testing.T) {
+	e := rulesEnv(t)
+	ov := overridesPath(e)
+	writeFile(t, ov, budgetS5D20)
+	const sessC = "cccccccc-3333-4333-8333-333333333333"
+	day := func(event, session, tool string, ago time.Duration) {
+		t.Helper()
+		r := activity.Record{Kind: activity.KindBudget, TS: time.Now().Add(-ago).UTC().Format(time.RFC3339Nano), SessionID: session,
+			Cwd: e.proj, ToolName: tool, Event: event, Scope: activity.ScopeDay, SpentMicro: 20_050_000, CapMicro: 20_000_000}
+		if event == activity.BudgetWarn {
+			r.SpentMicro = 16_500_000
+		}
+		if err := activity.Append(e.activityPath(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day(activity.BudgetWarn, sessC, "Read", 30*time.Second) // warned, not stopped
+	day(activity.BudgetStop, budSessA, "Bash", 20*time.Second)
+	day(activity.BudgetStop, budSessB, "", 10*time.Second) // a blocked prompt
+
+	code, out, errs := call(t, rulesCmd, "budget", "extend", "2", "--yes")
+	want := "budget extend: 2 sessions have an open budget item; name one with --session <id>: " +
+		budSessA + " (stopped at today's budget), " + budSessB + " (stopped at today's budget)\n"
+	if code != 2 || !strings.HasSuffix(errs, want) || strings.Contains(out, "wrote") || strings.Contains(out, "closed") {
+		t.Fatalf("two sessions at the day cap: exit %d\n%s%s", code, out, errs)
+	}
+	if _, temps := userBudget(t, e); len(temps) != 0 {
+		t.Fatalf("an ambiguous extend wrote: %+v", temps)
+	}
+	_, list, _ := call(t, inboxCmd)
+	if !strings.Contains(list, "    fix: watchdeck rules budget extend <dollars> --session <id> (one of "+budSessA+", "+budSessB+
+		"), or watchdeck rules budget pause; not now: watchdeck inbox resolve budget:day:") || strings.Contains(list, sessC) {
+		t.Errorf("the day item's fix line:\n%s", list)
+	}
+
+	code, out, errs = call(t, rulesCmd, "budget", "extend", "2", "--session", budSessB, "--yes")
+	_, temps := userBudget(t, e)
+	if code != 0 || len(temps) != 1 || temps[0].Session != budSessB || temps[0].ExtraMicro != 2_000_000 {
+		t.Fatalf("naming B: exit %d %+v\n%s%s", code, temps, out, errs)
+	}
+	if strings.Contains(out, "closed inbox item budget:day:") {
+		t.Errorf("raising B closed the item about A, which is still stopped:\n%s", out)
+	}
+	if _, list, _ := call(t, inboxCmd); !strings.Contains(list, "budget:day:") {
+		t.Errorf("the day item is gone:\n%s", list)
 	}
 }
 

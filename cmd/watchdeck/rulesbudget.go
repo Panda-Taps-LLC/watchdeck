@@ -558,9 +558,11 @@ type budgetCandidate struct {
 }
 
 // budgetCandidates lists the sessions `budget extend` may mean without
-// --session: each session an open warn or stop item of the inbox names,
-// once, sorted by id. An item that says the spend could not be counted
-// names no cap to raise and is not a candidate.
+// --session: each session an open warn or stop item of the inbox is about
+// (rulebook.BudgetItem.Sessions: for a day item every session the day cap
+// stopped, not only the one it names), once, sorted by id. An item that
+// says the spend could not be counted names no cap to raise and is not a
+// candidate.
 func budgetCandidates(in rulebook.Input) ([]budgetCandidate, error) {
 	items, err := rulebook.Open(rulebook.InboxInput{Paths: in.Paths, Now: in.Now, Loc: in.Loc})
 	if err != nil {
@@ -569,29 +571,31 @@ func budgetCandidates(in rulebook.Input) ([]budgetCandidate, error) {
 	var out []budgetCandidate
 	for _, it := range items {
 		b := it.Budget
-		if it.Kind != rulebook.ItemBudget || b == nil || !manifest.ValidSessionID(it.SessionID) {
+		if it.Kind != rulebook.ItemBudget || b == nil {
 			continue
 		}
-		c := budgetCandidate{session: it.SessionID, stop: b.Event == activity.BudgetStop}
-		switch {
-		case b.Event == activity.BudgetStop && b.Scope == activity.ScopeDay:
-			c.why = "stopped at today's budget"
-		case b.Event == activity.BudgetStop:
-			c.why = "stopped at its budget"
-		case b.Event == activity.BudgetWarn && b.Scope == activity.ScopeDay:
-			c.why = "most of today's budget is used"
-		case b.Event == activity.BudgetWarn:
-			c.why = "most of its budget is used"
-		default:
-			continue
-		}
-		if i := slices.IndexFunc(out, func(o budgetCandidate) bool { return o.session == c.session }); i >= 0 {
-			if c.stop && !out[i].stop {
-				out[i] = c // a stop says more than a warning
+		for _, s := range b.Sessions() {
+			c := budgetCandidate{session: s.ID, stop: s.Stop}
+			switch {
+			case s.Stop && b.Scope == activity.ScopeDay:
+				c.why = "stopped at today's budget"
+			case s.Stop && b.Scope == activity.ScopeSession:
+				c.why = "stopped at its budget"
+			case b.Scope == activity.ScopeDay:
+				c.why = "most of today's budget is used"
+			case b.Scope == activity.ScopeSession:
+				c.why = "most of its budget is used"
+			default:
+				continue
 			}
-			continue
+			if i := slices.IndexFunc(out, func(o budgetCandidate) bool { return o.session == c.session }); i >= 0 {
+				if c.stop && !out[i].stop {
+					out[i] = c // a stop says more than a warning
+				}
+				continue
+			}
+			out = append(out, c)
 		}
-		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].session < out[j].session })
 	return out, nil
@@ -628,10 +632,12 @@ func budgetExtend(args []string, stdout, stderr io.Writer) int {
 	if cur == nil {
 		return rulesErr(stderr, errNoBudget())
 	}
+	// a named session needs no listing; it is still read, to say when no
+	// open item is about that session (a mistyped id raises nothing)
+	cands, cerr := budgetCandidates(in)
 	if !named {
-		cands, err := budgetCandidates(in)
-		if err != nil {
-			return rulesErr(stderr, err)
+		if cerr != nil {
+			return rulesErr(stderr, cerr)
 		}
 		switch len(cands) {
 		case 0:
@@ -647,6 +653,9 @@ func budgetExtend(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintf(stdout, "Raise the budget by $%s for session %s, for eight hours at most; extras add up.\n", money.FormatUSD(micro), session)
+	if named && cerr == nil && !slices.ContainsFunc(cands, func(c budgetCandidate) bool { return c.session == session }) {
+		fmt.Fprintf(stdout, "No open budget item names this session: if the id is mistyped, the extra raises nothing (%s inbox lists the sessions that were warned or stopped).\n", paths.BinaryName)
+	}
 	if !budgetConfirm(stdout, stderr, a.yes) {
 		return 1
 	}
