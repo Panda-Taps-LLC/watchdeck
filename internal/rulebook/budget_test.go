@@ -699,7 +699,15 @@ func TestInboxBudgetSessions(t *testing.T) {
 	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, -30*time.Minute, 20_150_000, 20_000_000))
 	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -20*time.Minute, 5_100_000, 5_000_000))
 	appendRec(t, in.Paths, budgetRec(activity.BudgetUnknown, activity.ScopeSession, sessC, proj, -10*time.Minute, 0, 5_000_000))
+	// a session stopped, then warned (an extra raised its cap): the stop
+	// still counts for that session
+	const sessD = "dddddddd-4444-4444-8444-444444444444"
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessD, proj, -50*time.Minute, 5_100_000, 5_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeSession, sessD, proj, -40*time.Minute, 8_100_000, 10_000_000))
 	items := budgetByID(openBudget(t, in))
+	if got := items["budget:session:"+sessD].Budget.Sessions(); len(got) != 1 || got[0] != (BudgetSession{ID: sessD, Stop: true}) {
+		t.Errorf("a session stopped, then warned, is about %+v", got)
+	}
 	day = items["budget:day:2026-12-14"]
 	if got := day.Budget.Sessions(); len(got) != 2 || got[0] != (BudgetSession{ID: sessA, Stop: true}) || got[1] != (BudgetSession{ID: sessB, Stop: true}) || day.SessionID != sessB {
 		t.Errorf("a day stop is about %+v naming %s, want A and B naming B", got, day.SessionID)

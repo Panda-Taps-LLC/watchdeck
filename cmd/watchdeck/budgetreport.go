@@ -211,13 +211,10 @@ func doctorBudget(add func(name, status, format string, a ...any), hp paths.Path
 	add(name, status, "%s", strings.Join(append(parts, where...), "; "))
 }
 
-// budgetWhereNote is the note `rules budget` prints when the budget is not
-// checked on every tool call and at each prompt (R17): doctor's own words
-// for it, or "" when it is, or when the user file has no budget.
-func budgetWhereNote(hp paths.Paths, now time.Time) string {
-	if !rulebook.BudgetNow(rulebook.Input{Paths: hp}, now).Set {
-		return ""
-	}
+// budgetWhereNote is the note `rules budget` prints, for a user file with a
+// budget, when the budget is not checked on every tool call and at each
+// prompt (R17): doctor's own words for it, or "" when it is.
+func budgetWhereNote(hp paths.Paths) string {
 	warn, parts := budgetWhere(budgetHooksHere(hp))
 	if !warn {
 		return ""
