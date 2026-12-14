@@ -153,6 +153,16 @@ func listSubagentFiles(root, dir string) (files []FileRef, calls *FileRef) {
 			continue
 		}
 		p := filepath.Join(dir, e.Name())
+		// rdir is resolved and under root, so an entry that is a plain
+		// file resolves to itself: one lstat instead of one for every
+		// component of its path. Anything else (a symlink, or an entry
+		// that changed since it was listed) takes the full resolution.
+		if e.Type().IsRegular() {
+			if st, err := e.Info(); err == nil && st.Mode().IsRegular() {
+				files = append(files, FileRef{Name: e.Name(), Path: p, Resolved: filepath.Join(rdir, e.Name()), Size: st.Size(), ModTime: st.ModTime()})
+				continue
+			}
+		}
 		r, ok := underRoot(root, filepath.Join(rdir, e.Name()))
 		if !ok {
 			continue
