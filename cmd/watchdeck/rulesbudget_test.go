@@ -1045,6 +1045,16 @@ func TestRulesBudgetNoteSaysWhatIsTrue(t *testing.T) {
 	dropPromptHook(t, user)
 	same("every tool, no prompt hook", "Note: checked on every tool call"+noPrompt+"\n")
 
+	// every tool in this project's settings only
+	writeFile(t, user, "{}\n")
+	if code := cmdEnforce([]string{"install", "--project"}); code != 0 {
+		t.Fatalf("enforce install --project exit %d", code)
+	}
+	same("this project only", "Note: hook partial: only this project's settings register the hook for every tool, so in other projects not every tool call is checked: watchdeck enforce install adds it for every project\n")
+	if code := cmdEnforce([]string{"uninstall", "--project"}); code != 0 {
+		t.Fatalf("enforce uninstall --project exit %d", code)
+	}
+
 	// the plugin's hooks alone
 	writeFile(t, user, "{}\n")
 	writeFile(t, filepath.Join(e.claude, "plugins", "installed_plugins.json"),

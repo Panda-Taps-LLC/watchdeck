@@ -279,7 +279,9 @@ func TestDoctorBudgetWhereChecked(t *testing.T) {
 	if code := cmdEnforce([]string{"install", "--project"}); code != 0 {
 		t.Fatalf("enforce install --project exit %d", code)
 	}
-	if c := budget(); c.Status != statusWarn || c.Message != capsS5D20+"; hook partial: only this project's settings register the hook for every tool, so in other projects the budget is checked at each prompt and on the tools already hooked only: watchdeck enforce install adds it for every project" {
+	// the user's own file registers nothing here, so other projects get no
+	// check at all: the text claims no prompt and no tool for them
+	if c := budget(); c.Status != statusWarn || c.Message != capsS5D20+"; hook partial: only this project's settings register the hook for every tool, so in other projects not every tool call is checked: watchdeck enforce install adds it for every project" {
 		t.Errorf("project only: %s %q", c.Status, c.Message)
 	}
 	if code := cmdEnforce([]string{"uninstall", "--project"}); code != 0 {

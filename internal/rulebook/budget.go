@@ -177,7 +177,7 @@ func budgetSessions(open []budgetRecord, last activity.Record) []BudgetSession {
 	for _, rec := range open {
 		r := rec.r
 		stop := r.Event == activity.BudgetStop
-		if !manifest.ValidSessionID(r.SessionID) || r.Event == activity.BudgetUnknown || (last.Event == activity.BudgetStop && !stop) {
+		if !manifest.ValidSessionID(r.SessionID) || (last.Event == activity.BudgetStop && !stop) {
 			continue
 		}
 		if i, seen := at[r.SessionID]; seen {

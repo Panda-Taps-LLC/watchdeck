@@ -76,8 +76,17 @@ func TestDoctorPluginBudget(t *testing.T) {
 		t.Fatalf("no budget: %+v", c)
 	}
 
-	// the budget again, and a user settings file that registers every tool
+	// a settings install made before the budget registers the hook, but
+	// not for every tool: still the warning
+	if code := cmdEnforce([]string{"install"}); code != 0 {
+		t.Fatalf("enforce install exit %d", code)
+	}
 	writeFile(t, ov, "version: 2\nbudget:\n  session: 5.00\n")
+	if c := checkNamed(t, runDoctor(true), "plugin gates"); c.Status != statusWarn {
+		t.Fatalf("a budget beside an install that predates it: %+v", c)
+	}
+
+	// the install after the budget registers every tool
 	if code := cmdEnforce([]string{"install"}); code != 0 {
 		t.Fatalf("enforce install exit %d", code)
 	}

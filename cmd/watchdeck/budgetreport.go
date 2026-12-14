@@ -154,7 +154,9 @@ func budgetWhere(h budgetHooks) (warn bool, parts []string) {
 		parts = append(parts, "hook partial: the plugin's hooks do not register every tool, so the budget is checked at each prompt and on the plugin's tools only "+pluginBudgetLimit())
 	case h.anyToolHere:
 		warn = true
-		parts = append(parts, fmt.Sprintf("hook partial: only this project's settings register the hook for every tool, so in other projects the budget is checked %son the tools already hooked only: %s enforce install adds it for every project", atPrompt, bin))
+		// what other projects get depends on the user's own files, which
+		// may register nothing at all: say only that it is not every tool
+		parts = append(parts, fmt.Sprintf("hook partial: only this project's settings register the hook for every tool, so in other projects not every tool call is checked: %s enforce install adds it for every project", bin))
 	case h.anyHooks:
 		warn = true
 		parts = append(parts, fmt.Sprintf("hook partial: the hook is not registered for every tool, so the budget is checked %son the tools already hooked only: %s enforce install adds it", atPrompt, bin))
