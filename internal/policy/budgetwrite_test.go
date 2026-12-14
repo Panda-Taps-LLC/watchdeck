@@ -344,6 +344,48 @@ func TestPauseAndResumeBudget(t *testing.T) {
 	}
 }
 
+// A pause that replaces another within one second has an id of its own:
+// whoever kept the first pause's id (the inbox's undo of "pause for an
+// hour") then ends that pause and never the later one.
+func TestPauseBudgetReplacedWithinOneSecondHasItsOwnID(t *testing.T) {
+	path := budgetPath(t)
+	if _, err := SetBudget(path, BudgetPatch{Session: ptr(int64(5_000_000))}); err != nil {
+		t.Fatal(err)
+	}
+	// One fixed instant; Save prunes by the wall clock, so it is ahead of it.
+	fixed := time.Now().Add(time.Hour).UTC()
+	budgetNow = func() time.Time { return fixed }
+	defer func() { budgetNow = time.Now }()
+	w1, err := PauseBudget(path, time.Hour)
+	if err != nil || len(w1.Added) != 1 {
+		t.Fatalf("pause: %+v %v", w1, err)
+	}
+	w2, err := PauseBudget(path, 8*time.Hour)
+	if err != nil || len(w2.Added) != 1 || len(w2.Ended) != 1 || w2.Ended[0].ID != w1.Added[0].ID {
+		t.Fatalf("second pause: %+v %v", w2, err)
+	}
+	if w2.Added[0].ID == w1.Added[0].ID || !manifest.ValidTemporaryID(w2.Added[0].ID) {
+		t.Fatalf("the second pause took the id of the one it replaced: %s", w2.Added[0].ID)
+	}
+	// ending the first pause's id leaves the second pause in force
+	_, _, err = Update(path, func(f *File) (bool, error) { return Apply(f, Edit{EndTemporary: w1.Added[0].ID}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := mustLoad(t, path)
+	if len(f.Temporary) != 1 || f.Temporary[0].ID != w2.Added[0].ID || f.Temporary[0].Until.Sub(f.Temporary[0].Added) != 8*time.Hour {
+		t.Fatalf("after ending the first pause's id: %+v", f.Temporary)
+	}
+	// a third in the same second does not take the second's id either
+	w3, err := PauseBudget(path, time.Hour)
+	if err != nil || len(w3.Added) != 1 || w3.Added[0].ID == w2.Added[0].ID {
+		t.Fatalf("third pause: %+v %v", w3, err)
+	}
+	if f := mustLoad(t, path); len(f.Temporary) != 1 {
+		t.Fatalf("a pause was doubled: %+v", f.Temporary)
+	}
+}
+
 func TestClearBudget(t *testing.T) {
 	path := budgetPath(t)
 	if w, err := ClearBudget(path); err != nil || w.Changed {

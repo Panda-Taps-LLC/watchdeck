@@ -222,7 +222,8 @@ func AddBudgetExtra(path, sessionID string, micro int64) (BudgetWrite, error) {
 // PauseBudget switches the budget off for every session for d (from one
 // minute to manifest.SessionBackstop; ErrBudgetPauseFor otherwise): one
 // budget_pause temporary. A pause already in the file is replaced, never
-// doubled. The file must have a budget (ErrNoBudget).
+// doubled, and the new one never has the id of the one it replaces. The
+// file must have a budget (ErrNoBudget).
 func PauseBudget(path string, d time.Duration) (BudgetWrite, error) {
 	if d < time.Minute || d > manifest.SessionBackstop {
 		return BudgetWrite{}, ErrBudgetPauseFor
@@ -232,13 +233,19 @@ func PauseBudget(path string, d time.Duration) (BudgetWrite, error) {
 		if f.Budget == nil {
 			return false, ErrNoBudget
 		}
+		// The new pause's id is looked for among the entries as they were
+		// before the old pause is ended: a pause's id is its kind and the
+		// second it was added, so one that replaces another within a
+		// second would take the same id, and whoever kept the first id
+		// (the inbox's undo) would end the wrong pause.
+		before := append([]manifest.Temporary(nil), f.Temporary...)
 		ended, err := endBudgetPauses(f)
 		if err != nil {
 			return false, err
 		}
 		now := budgetNow().UTC().Truncate(time.Second)
 		t := manifest.Temporary{Kind: manifest.TempBudgetPause, Added: now, Until: now.Add(d.Truncate(time.Second))}
-		if err := freeTemporaryID(f.Temporary, &t); err != nil {
+		if err := freeTemporaryID(before, &t); err != nil {
 			return false, err
 		}
 		if _, err := Apply(f, Edit{AddTemporary: &t}); err != nil {
