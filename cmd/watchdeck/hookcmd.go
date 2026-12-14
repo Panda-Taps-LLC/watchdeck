@@ -13,7 +13,9 @@ import (
 
 // cmdHook is the Claude Code hook handler (PreToolUse, PermissionDenied,
 // SessionStart, SessionEnd, UserPromptSubmit).
-// It always exits 0.
+// It always exits 0. With a spend budget in the policy it reads the
+// session's transcript under the projects dir to count what was spent
+// (internal/hook/budget.go).
 func cmdHook(args []string) int {
 	harness := parseHarness(args)
 	hp, env, err := hostPaths()
@@ -25,7 +27,8 @@ func cmdHook(args []string) int {
 		Harness: harness,
 		Home:    hp.Home, CacheDir: hp.CacheBase, UserCfgDir: hp.ConfigDir,
 		ActivityPath: hp.Activity, Environ: env, StateDir: hp.StateDir,
-		Lifecycle: lifecycle.Store{Log: hp.Sessions, Live: hp.LiveDir},
+		ProjectsDir: hp.ClaudeProjectsDir(),
+		Lifecycle:   lifecycle.Store{Log: hp.Sessions, Live: hp.LiveDir},
 	})
 }
 
