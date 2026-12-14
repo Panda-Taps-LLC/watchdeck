@@ -100,7 +100,13 @@ type Options struct {
 	// against the wall clock after every MiB read. Zero means none.
 	Deadline time.Time
 	// WantDay asks Fold for the day figure too. Without it Fold reads and
-	// writes no ledger.
+	// writes no ledger, so the messages it reads are in no day figure
+	// until a later call counts the session again from its start: one
+	// recount by the next Fold with WantDay or the next sweep, after every
+	// Fold without it that read anything. A caller that folds a session
+	// again and again (the hook) therefore sets WantDay whenever a day
+	// figure is shown anywhere, whether or not there is a day cap; the
+	// price is the read of the day's ledger.
 	WantDay bool
 	// Sweep makes the day figure cover the sessions no hook call has
 	// counted yet (see the package comment). A ledger that records no
