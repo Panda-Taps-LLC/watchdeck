@@ -562,11 +562,12 @@ func budgetShell(words []string, lit []bool, depth int) int {
 // program the words are arguments, and the mutating guard's ask stands.
 func budgetWrapper(base string) (operands int, ok bool) {
 	switch base {
-	case "env", "command", "builtin", "exec", "nohup", "noglob", "time", "nice", "ionice", "stdbuf", "gstdbuf",
-		"sudo", "doas", "xargs", "gxargs", "caffeinate", "setsid", "arch":
+	case "env", "command", "builtin", "exec", "nohup", "noglob", "nocorrect", "time", "nice", "ionice", "stdbuf", "gstdbuf",
+		"sudo", "doas", "xargs", "gxargs", "caffeinate", "setsid", "arch", "unbuffer", "chronic", "strace", "ltrace",
+		"-": // the last is zsh's precommand modifier, as noglob and nocorrect are
 		return 0, true
-	case "timeout", "gtimeout":
-		return 1, true
+	case "timeout", "gtimeout", "repeat", "flock":
+		return 1, true // a duration, zsh's count, a lock file
 	}
 	return 0, false
 }
