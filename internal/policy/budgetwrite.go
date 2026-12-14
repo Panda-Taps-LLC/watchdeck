@@ -187,8 +187,10 @@ func ClearBudget(path string) (BudgetWrite, error) {
 // manifest.SessionBackstop (8 hours) later. Extras add up: a second call,
 // even with the same amount in the same second, is a second entry.
 // sessionID must be a session id (ErrBudgetSession), micro an amount
-// money.ParseUSD returns (ErrBudgetAmount), and the file must have a
-// budget (ErrNoBudget); otherwise nothing is written.
+// money.ParseUSD returns (ErrBudgetAmount: 0.0001 to 100000 dollars on the
+// 0.0001 grid, so a computed amount is rounded to the grid first, as
+// DayExtraDefault does), and the file must have a budget (ErrNoBudget);
+// otherwise nothing is written.
 func AddBudgetExtra(path, sessionID string, micro int64) (BudgetWrite, error) {
 	if !manifest.ValidSessionID(sessionID) {
 		return BudgetWrite{}, ErrBudgetSession
@@ -307,4 +309,32 @@ func cloneBudget(b *manifest.Budget) *manifest.Budget {
 	}
 	c := *b
 	return &c
+}
+
+// extraCent is one cent in micro-dollars: the step DayExtraDefault rounds to.
+const extraCent = money.MicroPerUSD / 100
+
+// DayExtraDefault is the amount offered for a budget item about the day
+// cap, when the person is not asked for one (Home's "Allow $X more"): a
+// tenth of the day cap dayMicro, rounded up to a whole cent, and at least
+// 1.00. It is always an amount AddBudgetExtra accepts: a bare tenth of a
+// cap written with four decimals (12.3456) is off the file's 0.0001 grid
+// and would be refused; the whole cent above it is not. A cap that extras
+// have piled past the largest amount the file can spell gives that
+// largest amount (money.MaxMicro).
+//
+// For an item about the session cap the amount offered is the session cap
+// itself, which the file already spells.
+func DayExtraDefault(dayMicro int64) int64 {
+	cents := dayMicro / (10 * extraCent)
+	if dayMicro%(10*extraCent) > 0 {
+		cents++
+	}
+	switch {
+	case cents < 100:
+		return money.MicroPerUSD
+	case cents > money.MaxMicro/extraCent:
+		return money.MaxMicro
+	}
+	return cents * extraCent
 }

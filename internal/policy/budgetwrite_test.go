@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/money"
 )
 
 // The budget writers (Plan 11): SetBudget, ClearBudget, AddBudgetExtra,
@@ -535,4 +536,72 @@ func TestUpdateIsLoadApplySave(t *testing.T) {
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("an invalid result was written")
 	}
+}
+
+// TestDayExtraDefault (R15, the integrator's ruling on the T2 review): the
+// amount Home offers for a day-scope item is a tenth of the day cap,
+// rounded UP to a whole cent, and at least 1.00. It is always an amount
+// AddBudgetExtra accepts: a day cap with four decimals has a tenth off the
+// file's 0.0001 grid (12.3456 gives 1.23456), and the rounding puts it
+// back on.
+func TestDayExtraDefault(t *testing.T) {
+	const usd = money.MicroPerUSD
+	for _, c := range []struct{ day, want int64 }{
+		{20 * usd, 2 * usd},            // 20.00 -> 2.00
+		{12_345_600, 1_240_000},        // 12.3456 -> 1.23456 -> 1.24
+		{12_300_000, 1_230_000},        // 12.30 -> 1.23 exactly
+		{12_300_100, 1_240_000},        // 12.3001 -> 1.23001 -> 1.24
+		{10 * usd, 1 * usd},            // 10.00 -> 1.00
+		{10*usd + 100, 1_010_000},      // 10.0001 -> 1.00001 -> 1.01
+		{5 * usd, 1 * usd},             // under 10.00: at least 1.00
+		{money.MinMicro, 1 * usd},      // 0.0001
+		{99_999_900, 10 * usd},         // 99.9999 -> 9.99999 -> 10.00
+		{money.MaxMicro, 10_000 * usd}, // 100000 -> 10000.00
+		{0, 1 * usd},                   // no day cap: still an amount
+		{-5, 1 * usd},                  // never negative
+		{1<<63 - 1, money.MaxMicro},    // a cap piled high by extras: the largest amount the file can spell
+		{money.MaxMicro * 11, money.MaxMicro},
+	} {
+		got := DayExtraDefault(c.day)
+		if got != c.want {
+			t.Errorf("DayExtraDefault(%d) = %d, want %d", c.day, got, c.want)
+		}
+		if !money.ValidUSD(got) || got%10_000 != 0 || got < usd {
+			t.Errorf("DayExtraDefault(%d) = %d: not a whole cent of at least 1.00 that the file can spell", c.day, got)
+		}
+	}
+	// every valid day cap in a spread of four-decimal amounts gives an
+	// amount at or above its tenth and less than a cent over it
+	for day := money.MinMicro; day <= 200*usd; day += 12_300 {
+		got := DayExtraDefault(day)
+		if !money.ValidUSD(got) || got%10_000 != 0 || got*10 < day || (got > usd && got*10-day >= 100_000) {
+			t.Fatalf("DayExtraDefault(%d) = %d", day, got)
+		}
+	}
+
+	// AddBudgetExtra takes the default as it is, for a four-decimal day cap
+	path := budgetPath(t)
+	day := int64(12_345_600)
+	if _, err := SetBudget(path, BudgetPatch{Day: &day}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddBudgetExtra(path, "s-1", day/10); !errors.Is(err, ErrBudgetAmount) {
+		t.Fatalf("a bare tenth of 12.3456 is off the grid and must be refused: %v", err)
+	}
+	w, err := AddBudgetExtra(path, "s-1", DayExtraDefault(day))
+	if err != nil || !w.Changed || len(w.Added) != 1 || w.Added[0].ExtraMicro != 1_240_000 {
+		t.Fatalf("the default for 12.3456: %+v %v", w, err)
+	}
+	if !strings.Contains(string(mustRead(t, path)), "extra: 1.24\n") {
+		t.Fatalf("file:\n%s", mustRead(t, path))
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
