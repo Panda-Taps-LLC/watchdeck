@@ -1,0 +1,451 @@
+package spend
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
+)
+
+// foldWithin runs Fold and fails the test if it blocks.
+func foldWithin(t *testing.T, o Options, path string) (Figure, error) {
+	t.Helper()
+	type res struct {
+		f   Figure
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		f, err := Fold(o, path)
+		done <- res{f, err}
+	}()
+	select {
+	case r := <-done:
+		return r.f, r.err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("Fold(%q) blocked", path)
+		return Figure{}, nil
+	}
+}
+
+// TestFoldRefusesSymlinkFIFOAndOutsideProjects: a transcript path that is
+// not a regular session file under the projects dir is refused with an
+// error that says which, without blocking, and nothing is written for it:
+// not even the spend dir.
+func TestFoldRefusesSymlinkFIFOAndOutsideProjects(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	outside := filepath.Join(e.root, "outside")
+	row := asst(noon, "msg_1", modelA, use{in: 5, out: 100})
+	good := e.session("-p", "s-1")
+	c.put(t, good, row)
+	c.put(t, filepath.Join(outside, "s-2.jsonl"), row)
+	c.put(t, filepath.Join(e.projects, "-p", "deep", "s-3.jsonl"), row)
+	c.put(t, filepath.Join(e.projects, "top.jsonl"), row)
+	c.put(t, filepath.Join(e.projects, "-p", "bad id.jsonl"), row)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Symlink(filepath.Join(outside, "s-2.jsonl"), e.session("-p", "s-4")))
+	must(os.Symlink(outside, filepath.Join(e.projects, "-linked")))
+	fifo := e.session("-p", "s-6")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	must(os.Mkdir(e.session("-p", "s-7"), 0o700))
+
+	cases := []struct {
+		name, path string
+		want       error
+		cause      Cause
+	}{
+		{"missing file", e.session("-p", "s-0"), ErrNoTranscript, NoTranscript},
+		{"missing project dir", e.session("-nowhere", "s-1"), ErrNoTranscript, NoTranscript},
+		{"outside the projects dir", filepath.Join(outside, "s-2.jsonl"), ErrOutside, Outside},
+		{"symlink to outside", e.session("-p", "s-4"), ErrOutside, Outside},
+		{"through a symlinked project dir", e.session("-linked", "s-2"), ErrOutside, Outside},
+		{"below a project dir", filepath.Join(e.projects, "-p", "deep", "s-3.jsonl"), ErrOutside, Outside},
+		{"directly in the projects dir", filepath.Join(e.projects, "top.jsonl"), ErrOutside, Outside},
+		{"dot dot", filepath.Join(e.projects, "-p", "..", "..", "outside", "s-2.jsonl"), ErrOutside, Outside},
+		{"another root", "/etc/passwd", ErrOutside, Outside},
+		{"relative", "s-1.jsonl", ErrNoTranscript, NoTranscript},
+		{"empty path", "", ErrOutside, Outside},
+		{"id with a space", filepath.Join(e.projects, "-p", "bad id.jsonl"), ErrOutside, Outside},
+		{"id with a NUL", e.session("-p", "s-1\x00"), ErrOutside, Outside},
+		{"id with a newline", e.session("-p", "s-1\n"), ErrOutside, Outside},
+		{"id of dots", e.session("-p", ".."), ErrOutside, Outside},
+		{"long id", e.session("-p", strings.Repeat("a", 4096)), ErrOutside, Outside},
+		{"long path", filepath.Join(e.projects, strings.Repeat("d/", 3000), "s-1.jsonl"), ErrNoTranscript, NoTranscript},
+		{"not a transcript name", filepath.Join(e.projects, "-p", "s-1.txt"), ErrOutside, Outside},
+		{"fifo", fifo, ErrUnreadable, Unreadable},
+		{"directory", e.session("-p", "s-7"), ErrUnreadable, Unreadable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fig, err := foldWithin(t, e.opts(withSweep), tc.path)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("error %v, want %v", err, tc.want)
+			}
+			if fig.Session != 0 || fig.Day != 0 || fig.Rows != nil || fig.Floor != tc.cause || CauseOf(err) != tc.cause {
+				t.Errorf("figure %+v (cause of the error %q), want an empty one with floor %q", fig, CauseOf(err), tc.cause)
+			}
+			if err != nil && (strings.Contains(err.Error(), e.root) || strings.Contains(err.Error(), "s-")) {
+				t.Errorf("the error names a path: %v", err)
+			}
+		})
+	}
+	if _, err := os.Lstat(e.state); !os.IsNotExist(err) {
+		t.Errorf("a refused path left something in the state dir: %v", e.spendFiles(t))
+	}
+	if _, err := Fold(e.opts(func(o *Options) { o.ProjectsDir = "" }), good); !errors.Is(err, ErrOutside) {
+		t.Errorf("no projects dir: %v", err)
+	}
+	if _, err := Fold(e.opts(func(o *Options) { o.ProjectsDir = outside }), good); !errors.Is(err, ErrOutside) {
+		t.Errorf("another projects dir: %v", err)
+	}
+
+	// a second name for a session inside the projects dir is that session:
+	// one state, keyed by the resolved file
+	must(os.Symlink(good, e.session("-p", "s-5")))
+	a, err := foldWithin(t, e.opts(), good)
+	must(err)
+	b, err := foldWithin(t, e.opts(), e.session("-p", "s-5"))
+	must(err)
+	if a.Session == 0 || a.Session != b.Session || a.Day != b.Day || e.states(t) != 1 {
+		t.Errorf("two names for one session: %+v and %+v, %d states", a, b, e.states(t))
+	}
+
+	// subagent files: a symlink to outside and a FIFO are not read
+	sub := filepath.Join(e.projects, "-p", "s-1", "subagents")
+	must(os.MkdirAll(sub, 0o700))
+	c.put(t, filepath.Join(outside, "agent-a1.jsonl"), asst(noon, "msg_out", modelA, use{in: 5, out: 999999}))
+	must(os.Symlink(filepath.Join(outside, "agent-a1.jsonl"), filepath.Join(sub, "agent-a1.jsonl")))
+	must(syscall.Mkfifo(filepath.Join(sub, "agent-a2.jsonl"), 0o600))
+	must(os.Symlink(filepath.Join(outside), filepath.Join(sub, "model-calls")))
+	c.put(t, filepath.Join(outside, "calls.jsonl.record"), call(noon, "1", modelA, "req_out", use{in: 5, out: 999999}))
+	c.stamp(t, good)
+	got, err := foldWithin(t, e.opts(), good)
+	must(err)
+	if got.Session != a.Session || got.Floor != 0 {
+		t.Errorf("with planted subagent files: %+v, want the main file's %d", got, a.Session)
+	}
+}
+
+// TestFoldSwappedFileIsNotFollowed: a file that is listed as a plain file
+// and is a symlink or a FIFO by the time it is opened is not read (the
+// open neither follows a link nor blocks).
+func TestFoldSwappedFileIsNotFollowed(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	outside := filepath.Join(e.root, "outside.jsonl")
+	c.put(t, outside, asst(noon, "msg_out", modelA, use{in: 5, out: 999999}))
+	path := e.session("-p", "s-1")
+	c.put(t, path, asst(noon, "msg_1", modelA, use{in: 5, out: 100}))
+	for name, plant := range map[string]func(string) error{
+		"symlink": func(p string) error { return os.Symlink(outside, p) },
+		"fifo":    func(p string) error { return syscall.Mkfifo(p, 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			planted := filepath.Join(e.root, "planted-"+name)
+			if err := plant(planted); err != nil {
+				t.Skipf("%s: %v", name, err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				f, _, err := openRegular(planted)
+				if err == nil {
+					f.Close()
+				}
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Errorf("a %s was opened as a transcript", name)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("opening a %s blocked", name)
+			}
+		})
+	}
+}
+
+// TestFoldLongLineIsFloor: a line over 2 MiB is not read; the figure
+// counts the rest and says it is a floor, the same read warm or cold.
+func TestFoldLongLineIsFloor(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	path := e.session("-p", "s-1")
+	u := use{in: 5, out: 100}
+	c.put(t, path, asst(noon, "msg_1", modelA, u))
+	if fig := e.fold(t, path); fig.Floor != 0 {
+		t.Fatalf("before: %+v", fig)
+	}
+	long := jsonLine(map[string]any{"type": "assistant", "timestamp": noon.Format(time.RFC3339), "pad": strings.Repeat("x", 2<<20),
+		"message": map[string]any{"id": "msg_long", "model": modelA, "usage": use{in: 5, out: 5000}.block()}})
+	c.put(t, path, long+asst(noon, "msg_2", modelA, u))
+	warm := e.fold(t, path)
+	cold := e.cold(t, path)
+	want := 2 * cost(t, modelA, u)
+	if warm.Floor != SkippedLine || cold.Floor != SkippedLine || warm.Rows[0].Messages != 2 || warm.Day != want || cold.Day != want || warm.Session != cold.Session {
+		t.Errorf("warm %+v\ncold %+v\nwant two messages, day %d, floor %q", warm, cold, want, SkippedLine)
+	}
+	// the floor stays on later folds that read nothing of it
+	c.put(t, path, asst(noon, "msg_3", modelA, u))
+	if fig := e.fold(t, path); fig.Floor != SkippedLine || fig.Rows[0].Messages != 3 {
+		t.Errorf("a later fold: %+v", fig)
+	}
+	// a line that names a usage block and is not JSON is a floor too; one
+	// that does not name one is nobody's business
+	e2 := newEnv(t)
+	p2 := e2.session("-p", "s-1")
+	c.put(t, p2, "{not json at all\n"+asst(noon, "msg_1", modelA, u))
+	if fig := e2.fold(t, p2); fig.Floor != 0 || fig.Rows[0].Messages != 1 {
+		t.Errorf("a broken line without usage: %+v", fig)
+	}
+	// nor are a person's rows, whatever they say or carry
+	c.put(t, p2, prompt(noon, "hello")+prompt(noon, `how much "usage" so far?`)+
+		jsonLine(map[string]any{"type": "user", "timestamp": noon.Format(time.RFC3339), "message": map[string]any{"id": "msg_u", "model": modelA, "usage": use{in: 5, out: 5000}.block()}}))
+	if fig := e2.fold(t, p2); fig.Floor != 0 || fig.Rows[0].Messages != 1 || fig.Session != cost(t, modelA, u) {
+		t.Errorf("rows of type user: %+v", fig)
+	}
+	c.put(t, p2, `{"type":"assistant","message":{"usage":{"input_tokens":5}`+"\n")
+	if fig := e2.fold(t, p2); fig.Floor != SkippedLine || fig.Rows[0].Messages != 1 {
+		t.Errorf("a broken line with usage: %+v", fig)
+	}
+	// a usage block that cannot be counted
+	c.put(t, p2, jsonLine(map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_x", "model": modelA, "usage": map[string]any{"input_tokens": -5}}}))
+	if fig := e2.fold(t, p2); fig.Floor != SkippedLine|SkippedUsage || fig.Floor.String() != "skipped_line skipped_usage" {
+		t.Errorf("a usage block out of range: %+v (%q)", fig, fig.Floor)
+	}
+}
+
+// TestFoldDeadlineResumes: a deadline that passes during a long read ends
+// it; what was read is kept, the figure is a floor, and the next calls go
+// on from there until the figure is the whole one.
+func TestFoldDeadlineResumes(t *testing.T) {
+	defer func(n int64) { deadlineEvery = n }(deadlineEvery)
+	deadlineEvery = 4 << 10
+	e := newEnv(t)
+	c := newClock()
+	path := e.session("-p", "s-1")
+	a1 := e.agent("-p", "s-1", "a1")
+	u := use{in: 5, out: 100}
+	var main, sub strings.Builder
+	for i := 0; i < 120; i++ {
+		main.WriteString(asst(noon, fmt.Sprintf("msg_%d", i), modelA, u))
+		sub.WriteString(asst(noon, fmt.Sprintf("msg_a%d", i), modelA, u))
+	}
+	c.put(t, path, main.String())
+	c.put(t, a1, sub.String())
+	whole := e.cold(t, path)
+	if whole.Rows[0].Messages != 240 || whole.Floor != 0 {
+		t.Fatalf("the whole session: %+v", whole)
+	}
+	past := func(o *Options) { o.Deadline = time.Now().Add(-time.Hour) }
+	var last Figure
+	calls := 0
+	for {
+		fig := e.fold(t, path, past)
+		calls++
+		if n := fig.Rows[0].Messages; n < last0(last) || (n == last0(last) && fig.Floor&Deadline != 0) {
+			t.Fatalf("call %d made no progress: %d messages after %d", calls, n, last0(last))
+		}
+		last = fig
+		if fig.Floor&Deadline == 0 {
+			break
+		}
+		if fig.Day > whole.Day || fig.Session > whole.Session {
+			t.Fatalf("call %d: a partial figure above the whole one: %+v", calls, fig)
+		}
+		if calls > 100 {
+			t.Fatal("the read never finished")
+		}
+	}
+	if calls < 4 {
+		t.Errorf("the read finished in %d calls; the deadline did not bite", calls)
+	}
+	if last.Session != whole.Session || last.Day != whole.Day || !sameRows(last.Rows, whole.Rows) || last.Floor != 0 {
+		t.Errorf("after %d calls %+v, the whole is %+v", calls, last, whole)
+	}
+	// a deadline that has not passed changes nothing
+	if fig := e.cold(t, path, func(o *Options) { o.Deadline = time.Now().Add(time.Hour) }); fig.Floor != 0 || fig.Session != whole.Session {
+		t.Errorf("with a deadline ahead: %+v", fig)
+	}
+	// the sweep stops at the deadline too, and says the day is incomplete
+	e2 := newEnv(t)
+	for i := 0; i < 5; i++ {
+		var b strings.Builder
+		for j := 0; j < 120; j++ {
+			b.WriteString(asst(noon, fmt.Sprintf("msg_%d_%d", i, j), modelA, u))
+		}
+		c.put(t, e2.session("-p", fmt.Sprintf("s-%d", i)), b.String())
+	}
+	fig := e2.fold(t, e2.session("-p", "s-0"), past)
+	if fig.Floor&(Deadline|DayIncomplete) != Deadline|DayIncomplete {
+		t.Fatalf("a sweep cut short: floor %q", fig.Floor)
+	}
+	for i := 0; i < 200 && fig.Floor != 0; i++ {
+		fig = e2.fold(t, e2.session("-p", "s-0"), past)
+	}
+	if want := 5 * 120 * cost(t, modelA, u); fig.Floor != 0 || fig.Day != want {
+		t.Errorf("after the sweep finished: %+v, want day %d", fig, want)
+	}
+}
+
+func last0(f Figure) int64 {
+	if len(f.Rows) == 0 {
+		return 0
+	}
+	return f.Rows[0].Messages
+}
+
+// TestLedgerTornLinesSkipped: lines of a ledger that are not whole lines
+// of the format (torn, garbage, out of range) are skipped, a last line
+// without its newline too, and the ledger goes on working.
+func TestLedgerTornLinesSkipped(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	path := e.session("-p", "s-1")
+	u := use{in: 5, out: 1000}
+	c.put(t, path, asst(noon, "msg_1", modelA, u))
+	want := cost(t, modelA, u)
+	if fig := e.fold(t, path); fig.Day != want {
+		t.Fatalf("before: %+v", fig)
+	}
+	junk := strings.Join([]string{
+		"0123456789abcde 5",                        // a short key
+		"0123456789abcdef",                         // no amount
+		"0123456789abcdef ",                        // an empty amount
+		"0123456789abcdef -5",                      // a sign
+		"0123456789abcdef 5.5",                     // not whole
+		"0123456789abcdef 5 x",                     // a third field
+		"0123456789abcdef 99999999999999999999",    // twenty digits
+		"0123456789abcdef 9999999999999999999",     // nineteen: past an int64
+		"0123456789abcdef 4611686018427387905",     // one over the largest amount
+		"0123456789abcdef 9223372036854775807",     // over the largest amount
+		"0123456789ABCDEF 777",                     // upper case
+		"0123456789abcdeg 777",                     // not hex
+		"0123456789abcdef\t777",                    // a tab
+		"swept",                                    // no time
+		"swept soon",                               // not a time
+		"v1 2026-12-13+0000 0123456789abcdef",      // a second header
+		"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", // zeros
+		strings.Repeat("9", 5000),                  // a long line
+		"",
+	}, "\n")
+	f, err := os.OpenFile(e.ledgerPath(noon), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the junk, then a torn last line, as a write cut short leaves it: the
+	// key of the next message and the first digit of its amount, no newline
+	u2 := use{in: 5, out: 30000}
+	torn := fmt.Sprintf("%016x %s", idHash("msg_2", modelA), fmt.Sprint(cost(t, modelA, u2))[:1])
+	if _, err := f.WriteString(junk + "\n" + torn); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if fig := e.fold(t, path); fig.Day != want || fig.Floor != 0 {
+		t.Errorf("with junk in the ledger: %+v, want day %d", fig, want)
+	}
+	if today, err := Today(e.opts()); err != nil || today.Day != want || today.Floor != 0 {
+		t.Errorf("Today with junk in the ledger: %+v err %v", today, err)
+	}
+	// the next append starts on a new line, so the torn line costs only
+	// itself: the new message is counted
+	c.put(t, path, asst(noon, "msg_2", modelA, u2))
+	want += cost(t, modelA, u2)
+	if fig := e.fold(t, path); fig.Day != want {
+		t.Errorf("after an append behind a torn line: day %d, want %d", fig.Day, want)
+	}
+	if fig := e.fold(t, path); fig.Day != want {
+		t.Errorf("read back: day %d, want %d", fig.Day, want)
+	}
+	// a whole line for a message nobody folded is believed: the ledger is
+	// the day's record
+	f, err = os.OpenFile(e.ledgerPath(noon), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(f, "00000000000000aa 500\n00000000000000aa 200\n00000000000000bb 0 u\n")
+	f.Close()
+	fig := e.fold(t, path)
+	if fig.Day != want+500 || fig.Floor != Unpriced {
+		t.Errorf("with two whole lines added: %+v, want day %d and an unpriced floor", fig, want+500)
+	}
+}
+
+// TestUnpricedModelIsFloorAndUnknownOnce: a model without a list price
+// counts 0 and makes both figures floors, in the session that used it and,
+// through the ledger, in every other session's day figure; and the mark a
+// caller uses to say so once is won exactly once.
+func TestUnpricedModelIsFloorAndUnknownOnce(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	path, other := e.session("-p", "s-1"), e.session("-p", "s-2")
+	u := use{in: 5, out: 1000}
+	c.put(t, path, asst(noon, "msg_1", modelA, u)+asst(noon, "msg_2", unpriced, use{in: 50, out: 9000}))
+	c.put(t, other, asst(noon, "msg_3", modelA, u))
+	want := cost(t, modelA, u)
+	fig := e.fold(t, path)
+	if fig.Session != want || fig.Day != 2*want || fig.Floor != Unpriced || len(fig.Rows) != 2 {
+		t.Errorf("the session with the model: %+v, want session %d day %d", fig, want, 2*want)
+	}
+	if v := Judge(fig, Caps{Session: want}); v.Event != EventStop {
+		t.Errorf("a floor at the cap is not a stop: %+v", v)
+	}
+	if alone := e.fold(t, path, noDay); alone.Floor != Unpriced || alone.Session != want || alone.Day != 0 || alone.Date != "" {
+		t.Errorf("the session with the model, no day figure: %+v", alone)
+	}
+	if cold := e.cold(t, path); cold.Floor != Unpriced || cold.Day != fig.Day || cold.Session != fig.Session {
+		t.Errorf("cold: %+v", cold)
+	}
+	if fig := e.fold(t, other); fig.Session != want || fig.Day != 2*want || fig.Floor != Unpriced {
+		t.Errorf("another session the same day: %+v", fig)
+	}
+	if fig := e.fold(t, other, noDay); fig.Floor != 0 {
+		t.Errorf("another session, no day figure: floor %q", fig.Floor)
+	}
+	if _, unp := tally.Cost(fig.Rows); len(unp) != 1 || unp[0] != unpriced {
+		t.Errorf("unpriced models %v", unp)
+	}
+
+	key := "unknown:" + filepath.Base(path)
+	var wg sync.WaitGroup
+	wins := make(chan bool, 32)
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			wins <- Mark(e.state, key)
+		}()
+	}
+	wg.Wait()
+	close(wins)
+	n := 0
+	for w := range wins {
+		if w {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d of 32 callers won the mark, want 1", n)
+	}
+	if Mark(e.state, key) {
+		t.Error("the mark was won a second time")
+	}
+	if !Mark(e.state, key+":day") {
+		t.Error("another key was not won")
+	}
+}

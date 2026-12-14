@@ -1,0 +1,337 @@
+package spend
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
+)
+
+// errRecount: a stored state does not continue the file it names (the
+// file is shorter than its offset, or the bytes before the offset are not
+// the ones that were read). The session is counted again from its start.
+var errRecount = errors.New("spend: state does not continue the file")
+
+// onCold is nil except in tests, which count the sessions read from their
+// start.
+var onCold func()
+
+// slimRow is the part of a transcript row the counting reads. A line is
+// decoded into it only when tally.Has passes it.
+type slimRow struct {
+	Type      string         `json:"type"`
+	Timestamp string         `json:"timestamp"`
+	Message   *tally.Message `json:"message"`
+}
+
+// callTime is the timestamp of a model-calls record row.
+type callTime struct {
+	Timestamp string `json:"timestamp"`
+}
+
+// acc is what reading a session adds up.
+type acc struct {
+	rows         tally.Tally
+	skippedLines int
+	skippedUsage int
+	pushes       []push // today's messages that changed in this read
+}
+
+// foldSession brings one session's state up to its listed files, gives
+// today's messages that changed to the day's ledger, saves the state when
+// it changed and returns it. floor holds the causes that concern this
+// session's own reading. An error means the main file could not be read:
+// nothing was counted or written.
+func (r *run) foldSession(sf *transcript.SessionFiles) (st *state, floor Cause, err error) {
+	prev := r.loadState(sf.Main.Resolved)
+	d := r.day
+	if prev != nil && behind(prev, sf) {
+		prev = nil
+	}
+	if prev != nil && d != nil && d.f != nil && prev.Day != d.ref() && !prev.ReadAt.Before(d.start) {
+		// Rows of today were read and this ledger does not have them: only
+		// reading them again can give them. A state last read before the
+		// day began holds no row of today, and is continued.
+		prev = nil
+	}
+	var a *acc
+	var dirty, unread bool
+	if prev != nil {
+		st, a, dirty, unread, err = r.read(sf, prev)
+		if errors.Is(err, errRecount) {
+			prev = nil
+		}
+	}
+	if prev == nil {
+		if onCold != nil {
+			onCold()
+		}
+		st, a, dirty, unread, err = r.read(sf, nil)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	st.Rows, st.SkippedLines, st.SkippedUsage = a.rows, a.skippedLines, a.skippedUsage
+	if st.SkippedLines > 0 {
+		floor |= SkippedLine
+	}
+	if st.SkippedUsage > 0 {
+		floor |= SkippedUsage
+	}
+	if unread {
+		floor |= Unreadable
+	}
+	claim := dayRef{}
+	if d != nil {
+		lines := d.give(a.pushes)
+		switch {
+		case d.f == nil:
+			// no ledger to give to: the day figure holds this reading only
+		case len(lines) == 0 || d.append(lines) == nil:
+			claim = d.ref()
+		default:
+			floor |= DayIncomplete
+		}
+	} else if !dirty {
+		claim = st.Day // nothing was read: what a ledger has is still all of it
+	}
+	if st.Day != claim {
+		st.Day, dirty = claim, true
+	}
+	if dirty {
+		st.ReadAt = r.now
+		r.saveState(st)
+	}
+	return st, floor, nil
+}
+
+// read counts a session's files from prev's offsets (nil: from the start)
+// into a new state. dirty reports that the new state differs from prev;
+// unread that a subagent file or the record could not be read, so it
+// contributes nothing new. Files are read in the order the session index
+// reads them: the main file, the subagent files by name, the record.
+func (r *run) read(sf *transcript.SessionFiles, prev *state) (st *state, a *acc, dirty, unread bool, err error) {
+	st = &state{V: stateVersion, Path: sf.Main.Resolved}
+	a = &acc{}
+	old := map[string]*fileState{}
+	if prev != nil {
+		st.Day, st.ReadAt = prev.Day, prev.ReadAt
+		a.rows = append(tally.Tally(nil), prev.Rows...)
+		a.skippedLines, a.skippedUsage = prev.SkippedLines, prev.SkippedUsage
+		for i := range prev.Files {
+			old[prev.Files[i].Kind+"/"+prev.Files[i].Name] = &prev.Files[i]
+		}
+	} else {
+		dirty = true
+	}
+	one := func(ref *transcript.FileRef, kind, name string) error {
+		was := old[kind+"/"+name]
+		if was != nil && was.same(ref) {
+			st.Files = append(st.Files, *was)
+			return nil
+		}
+		if r.due() {
+			// out of time: what was counted before stays, and the file is
+			// read on a later call
+			if was != nil {
+				st.Files = append(st.Files, *was)
+			}
+			return nil
+		}
+		fs := fileState{Name: name, Kind: kind}
+		if was != nil {
+			fs = *was
+			fs.Pairing = was.Pairing.Clone()
+		}
+		// a file that cannot be read contributes nothing: work on copies
+		rows := append(tally.Tally(nil), a.rows...)
+		lines, usage, pushes := a.skippedLines, a.skippedUsage, len(a.pushes)
+		if err := r.scanFile(ref, &fs, a); err != nil {
+			a.rows, a.skippedLines, a.skippedUsage, a.pushes = rows, lines, usage, a.pushes[:pushes]
+			if errors.Is(err, errRecount) || kind == kindMain {
+				return err
+			}
+			unread = true
+			if was != nil {
+				st.Files = append(st.Files, *was)
+			}
+			return nil
+		}
+		fs.Size, fs.Mtime = ref.Size, ref.ModTime
+		st.Files = append(st.Files, fs)
+		dirty = true
+		return nil
+	}
+	if err = one(&sf.Main, kindMain, filepath.Base(sf.Main.Resolved)); err != nil {
+		return nil, nil, false, false, err
+	}
+	for i := range sf.SubagentFiles {
+		if err = one(&sf.SubagentFiles[i], kindAgent, sf.SubagentFiles[i].Name); err != nil {
+			return nil, nil, false, false, err
+		}
+	}
+	if sf.Calls != nil {
+		if err = one(sf.Calls, kindCalls, sf.Calls.Name); err != nil {
+			return nil, nil, false, false, err
+		}
+	}
+	if len(st.Files) == 0 || st.Files[0].Kind != kindMain {
+		// the deadline passed before the main file of a session with no
+		// state could be read: there is nothing to record yet
+		st.Files = append([]fileState{{Name: filepath.Base(sf.Main.Resolved), Kind: kindMain, More: true}}, st.Files...)
+	}
+	return st, a, dirty, unread, nil
+}
+
+// scanFile reads one file from fs.Offset to its end, or to the deadline,
+// counting into a and updating fs. The file must be at least as long as
+// the offset and hold, before it, the bytes that were read (errRecount).
+func (r *run) scanFile(ref *transcript.FileRef, fs *fileState, a *acc) error {
+	f, fi, err := openRegular(ref.Resolved)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if fs.Offset > fi.Size() {
+		return errRecount
+	}
+	if fs.Offset > 0 {
+		if tail, err := tailOf(f, fs.Offset); err != nil || tail != fs.Tail {
+			return errRecount
+		}
+		if _, err := f.Seek(fs.Offset, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	lr := transcript.NewLineReader(bufio.NewReaderSize(f, 64<<10), transcript.DefaultMaxLine)
+	var (
+		dirty bool // fs.Last changed in this read
+		done  int64
+	)
+	fs.More = false
+	count := func(cur tally.MsgUsage, res tally.Result, ts time.Time) {
+		switch res {
+		case tally.Count:
+			before, beforeTS := fs.Last, fs.FirstTS
+			delta, newMsg, ok := a.rows.Add(&fs.Last, cur)
+			if !ok {
+				a.skippedUsage++
+			}
+			if newMsg {
+				if dirty {
+					r.emit(a, before, beforeTS)
+				}
+				if fs.FirstTS = ts; ts.IsZero() {
+					fs.FirstTS = fs.PrevTS
+				}
+				dirty = true
+			} else if delta.Input != 0 || delta.Output != 0 || delta.CacheRead != 0 || delta.CacheWrite5m != 0 || delta.CacheWrite1h != 0 {
+				dirty = true
+			}
+		case tally.Skip:
+			a.skippedUsage++
+		case tally.BadLine:
+			a.skippedLines++
+		}
+		if !ts.IsZero() {
+			fs.PrevTS = ts
+		}
+	}
+	for {
+		line, tooLong, partial, ok := lr.Next()
+		if !ok || partial {
+			break // a last line without its newline is read again next time
+		}
+		switch {
+		case tooLong:
+			a.skippedLines++
+		case fs.Kind == kindCalls:
+			// every line goes to the pairing: a row without tokens may link
+			// a later one to its model
+			if len(bytes.TrimSpace(line)) == 0 {
+				break
+			}
+			cur, res := fs.Pairing.Line(line)
+			var ts time.Time
+			if res == tally.Count {
+				var ct callTime
+				if json.Unmarshal(line, &ct) == nil {
+					ts = parseTS(ct.Timestamp)
+				}
+			}
+			count(cur, res, ts)
+		case tally.Has(line):
+			var row slimRow
+			if json.Unmarshal(line, &row) != nil {
+				a.skippedLines++
+				break
+			}
+			cur, res := tally.Row(row.Type, row.Message)
+			count(cur, res, parseTS(row.Timestamp))
+		}
+		r.bytes += lr.Consumed - done
+		done = lr.Consumed
+		if r.due() {
+			fs.More = true
+			break
+		}
+	}
+	if dirty {
+		r.emit(a, fs.Last, fs.FirstTS)
+	}
+	fs.Offset += lr.Consumed
+	fs.Tail = ""
+	if fs.Offset > 0 {
+		if fs.Tail, err = tailOf(f, fs.Offset); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// emit notes a message's cost so far for the day's ledger, when a day
+// figure is wanted and the message belongs to today: its first row's time
+// is not before the day's start. A message with no time at all counts as
+// today's.
+func (r *run) emit(a *acc, m tally.MsgUsage, first time.Time) {
+	d := r.day
+	if d == nil || (!first.IsZero() && first.Before(d.start)) {
+		return
+	}
+	usd, ok := tally.USD(tally.ModelUsage{Model: m.Model, Variant: m.Variant, Input: m.Input, Output: m.Output, CacheRead: m.CacheRead, CacheWrite5m: m.CacheWrite5m, CacheWrite1h: m.CacheWrite1h})
+	a.pushes = append(a.pushes, push{h: idHash(m.ID, m.Model), micro: tally.Micros(usd), unpriced: !ok})
+}
+
+// tailOf fingerprints the bytes before off, at most tailLen of them.
+func tailOf(f *os.File, off int64) (string, error) {
+	n := int64(tailLen)
+	if off < n {
+		n = off
+	}
+	var buf [tailLen]byte
+	if _, err := f.ReadAt(buf[:n], off-n); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(buf[:n])
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+func parseTS(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
