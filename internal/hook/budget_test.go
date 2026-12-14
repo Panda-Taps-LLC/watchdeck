@@ -1130,7 +1130,9 @@ func twinFx(t testing.TB, b *bfx) *bfx {
 // alone would not have given, and never weaker than the policy alone's: a
 // deny stays a deny, an ask stays an ask or becomes a deny (a stop).
 // Outside a stop the permission decision and the rewrite are exactly the
-// policy's own. The missing-transcript case is run for each state too.
+// policy's own, also on a call that carries the warning (the once-marks
+// are forgotten before every call, so every call of a warning state
+// carries it). The missing-transcript case is run for each state too.
 func TestBudgetStageNeverAllows(t *testing.T) {
 	for name, state := range budgetStates() {
 		base := newBudgetFx(t)
@@ -1145,7 +1147,7 @@ func TestBudgetStageNeverAllows(t *testing.T) {
 		with.writeUser(t, policy+state)
 		tools, frags, agents := neverAllowInputs(base.fx)
 		r := rand.New(rand.NewSource(11))
-		stops, allows := 0, 0
+		stops, allows, warned := 0, 0, 0
 		for i := 0; i < 400; i++ {
 			tool := tools[r.Intn(len(tools))]
 			var parts []string
@@ -1162,7 +1164,16 @@ func TestBudgetStageNeverAllows(t *testing.T) {
 			plain := in
 			plain.TranscriptPath = ""
 			want := Decide(plain, base.env)
+			// forget the once-marks, so that a warning rides on every call
+			// of a warning state, not on the first alone
+			os.RemoveAll(filepath.Join(with.spendDir(), "marks"))
 			got := Decide(in, with.env)
+			if name == "warn" && in.TranscriptPath == with.transcript(id) {
+				warned++
+				if got == nil || got.SystemMessage == "" {
+					t.Fatalf("%s: no warning on %s %q", name, tool, s)
+				}
+			}
 			wd, gd := decisionOf(want), decisionOf(got)
 			if got != nil && got.HookSpecificOutput.HookEventName == "" {
 				gd = "none" // a warning alone decides nothing
@@ -1202,6 +1213,9 @@ func TestBudgetStageNeverAllows(t *testing.T) {
 		}
 		if (name == "stop" || name == "day stop") && stops == 0 {
 			t.Fatalf("%s: no call was stopped; the test proves nothing", name)
+		}
+		if name == "warn" && (warned < 300 || allows == 0) {
+			t.Fatalf("%s: %d calls carried the warning, %d were allowed; the test proves nothing", name, warned, allows)
 		}
 		if name == "far" && allows == 0 {
 			t.Fatalf("%s: no call was allowed; the test proves nothing", name)
