@@ -76,8 +76,10 @@ func SessionFilesFor(projectsDir, transcriptPath string) (SessionFiles, error) {
 // Results are newest first, then by id. A missing projects dir yields no
 // sessions and no error.
 //
-// The filter looks at the main file alone: a session whose subagent file
-// or record changed writes to its main file too.
+// The filter looks at the main file alone. That rests on an assumption no
+// capture has put to the test: that a session whose subagent file or
+// record changed writes to its main file too. A session whose main file
+// was last written before t is not listed, whatever its other files hold.
 func ModifiedSince(projectsDir string, t time.Time) ([]SessionFiles, error) {
 	if projectsDir == "" {
 		return nil, ErrNoProjectsDir
