@@ -236,6 +236,12 @@ func readOnlySub(sub string, rest []string) bool {
 			w, ended := shellWord(rest[1])
 			return w == "--list" && (ended || len(rest) < 3 || startsCommand(rest[2]))
 		}
+		if next == "budget" {
+			// `rules budget` alone or with flags only shows the budget
+			// (Plan 11). A readable word after it was already denied
+			// (typedBudgetChange); an unreadable one asks.
+			return budgetWords(rest) == budgetShow
+		}
 		return next == "shadow" && (len(rest) < 2 || startsCommand(rest[1]))
 	case "mcp":
 		return next == "status"
@@ -256,6 +262,141 @@ func readOnlySub(sub string, rest []string) bool {
 		return next == "" || strings.HasPrefix(next, "-")
 	}
 	return false
+}
+
+// Model-typed `watchdeck rules budget …` (Plan 11, R12). Only the person
+// sets, raises, pauses or removes the spend budget, so a budget command the
+// model types is denied, not asked about: an ask may be settled without a
+// person in bypassPermissions and dontAsk, a deny holds in every mode.
+//
+// The deny needs a readable command: a word that ends in the binary's name
+// (any path, case or quoting, as mutatingSub reads it), the word rules,
+// the word budget, and then, after any flags, a plain word (set, off,
+// extend, pause, resume, or anything else: an amount, a word the CLI does
+// not know). `rules budget` alone or with flags only shows the budget and
+// is read-only. Where the word after budget cannot be read (an expansion,
+// a glob, a brace list, a redirection) and wherever mutatingSub cannot read
+// the command at all (the name glued to an operator or held in a variable,
+// xargs, a backslash escape another program expands), the existing ask
+// stands. Every mention in the command is checked, and before every other
+// guard, so no other watchdeck command in the same text turns the deny
+// into an ask.
+
+// budgetGuardReason is the deny reason for a model-typed budget command: a
+// fixed sentence that carries nothing of the command.
+const budgetGuardReason = "watchdeck: only the person can change the spend budget. A `watchdeck rules budget` command typed by the model is always refused; " +
+	"the person can run it in a terminal of their own or use watchdeck's Home page."
+
+const budgetGuardContext = "watchdeck refused this command: the spend budget is the person's to set, raise, pause or remove. " +
+	"Do not try another spelling and do not edit watchdeck's files; tell the person, who can run the command themselves."
+
+// What follows `watchdeck rules` (budgetWords).
+const (
+	budgetNot        = iota // the word after rules is not budget
+	budgetShow              // budget alone or with flags only: read-only
+	budgetChange            // budget and a readable word: denied
+	budgetUnreadable        // budget and something that cannot be read: asked
+)
+
+// typedBudgetChange reports whether command holds a readable
+// `watchdeck rules budget <word>`.
+func typedBudgetChange(command string) bool {
+	plain, found := foldedMention(command)
+	if !found {
+		return false
+	}
+	f := strings.Fields(plain)
+	for i := range f {
+		if !strings.HasSuffix(strings.TrimRight(f[i], ")`"), paths.BinaryName) {
+			continue
+		}
+		j := i + 1
+		for j < len(f) && f[j] == "advanced" {
+			j++
+		}
+		if j < len(f) && f[j] == "rules" && budgetWords(f[j+1:]) == budgetChange {
+			return true
+		}
+	}
+	return false
+}
+
+// budgetWords classifies the words after `watchdeck rules` (lower-cased,
+// quotes and backslashes already removed), up to the end of that command.
+func budgetWords(rest []string) int {
+	if len(rest) == 0 || startsCommand(rest[0]) {
+		return budgetNot
+	}
+	w, op := cutShell(rest[0])
+	if w != "budget" {
+		return budgetNot
+	}
+	switch {
+	case op == 0:
+	case endsCommand(op):
+		return budgetShow
+	default:
+		return budgetUnreadable // budget glued to a redirection or a parenthesis
+	}
+	for _, word := range rest[1:] {
+		if startsCommand(word) {
+			return budgetShow
+		}
+		w, op := cutShell(word)
+		switch {
+		case w == "", (op == '<' || op == '>') && allDigits(w):
+			return budgetUnreadable // a redirection, a substitution, a parenthesis
+		case w[0] == '-':
+			if !budgetChars(w, true) || (op != 0 && !endsCommand(op)) {
+				return budgetUnreadable
+			}
+			if op != 0 {
+				return budgetShow
+			}
+		case budgetChars(w, false):
+			return budgetChange
+		default:
+			return budgetUnreadable
+		}
+	}
+	return budgetShow
+}
+
+// cutShell cuts word at its first shell operator character and returns
+// that character: 0 for none, '>' for the &> redirection.
+func cutShell(word string) (w string, op byte) {
+	k := strings.IndexAny(word, ";&|<>()")
+	if k < 0 {
+		return word, 0
+	}
+	if strings.HasPrefix(word[k:], "&>") {
+		return word[:k], '>'
+	}
+	return word[:k], word[k]
+}
+
+// endsCommand reports whether op (cutShell) ends a command.
+func endsCommand(op byte) bool { return op == ';' || op == '&' || op == '|' }
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// budgetChars reports whether w is plain enough to read: lower-case
+// letters, digits, '.', '_' and '-', and for a flag also '='.
+func budgetChars(w string, flag bool) bool {
+	for i := 0; i < len(w); i++ {
+		c := w[i]
+		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '.' || c == '_' || c == '-' || flag && c == '=') {
+			return false
+		}
+	}
+	return w != ""
 }
 
 // mentionsSub reports whether command may invoke `watchdeck <sub>`.

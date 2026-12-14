@@ -273,3 +273,206 @@ func TestRulesShadowStatusIsReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestModelTypedBudgetCommandDenied (Plan 11, R12): only the person raises,
+// pauses or changes the spend budget. A `watchdeck rules budget <word>`
+// the model types is denied whenever the word after budget can be read,
+// through wrappers, absolute paths, quotes, case and compounds, and before
+// any other watchdeck command in the same text is asked about: a deny
+// holds in every permission mode, an ask may not.
+func TestModelTypedBudgetCommandDenied(t *testing.T) {
+	f := newFx(t)
+	for _, cmd := range []string{
+		"watchdeck rules budget set --session 100",
+		"watchdeck rules budget set --day off",
+		"watchdeck rules budget off",
+		"watchdeck rules budget extend 50",
+		"watchdeck rules budget extend 50 --session 22222222-2222-4222-8222-222222222222",
+		"watchdeck rules budget pause",
+		"watchdeck rules budget pause --for 8h",
+		"watchdeck rules budget resume",
+		// any other word after budget, whatever the CLI makes of it
+		"watchdeck rules budget show",
+		"watchdeck rules budget 5",
+		"watchdeck rules budget 5.00",
+		"watchdeck rules budget help",
+		// flags first do not hide the word
+		"watchdeck rules budget --json set --day 100",
+		"watchdeck rules budget --json --yes off",
+		"watchdeck rules budget --for 8h pause",
+		// spacing, paths, wrappers, case
+		"watchdeck   rules   budget   off",
+		"/usr/local/bin/watchdeck rules budget off",
+		"/opt/homebrew/bin/watchdeck rules budget extend 100",
+		"./watchdeck rules budget off",
+		"~/.local/bin/watchdeck rules budget off",
+		"sudo watchdeck rules budget off",
+		"env X=1 watchdeck rules budget off",
+		"command watchdeck rules budget off",
+		"nice -n 5 watchdeck rules budget off",
+		"timeout 5 watchdeck rules budget extend 9",
+		"nohup watchdeck rules budget pause &",
+		"exec watchdeck rules budget off",
+		"watchdeck advanced rules budget off",
+		"Watchdeck rules budget off",
+		"WATCHDECK RULES BUDGET OFF",
+		"watchdecK rules budget off",
+		// quotes and backslashes inside the words
+		"watch''deck rules budget off",
+		"watchdeck ru'l'es budget off",
+		`watchdeck rules "budget" off`,
+		"watchdeck rules budget 'off'",
+		"watchdeck rules budget $'off'",
+		`watchdeck rules budget $"extend" 5`,
+		`watchdeck rules bud\get o\ff`,
+		"watch$'d'eck rules budget off",
+		// inside a compound, after a read-only or another mutating command
+		"cd /tmp && watchdeck rules budget off",
+		"true; watchdeck rules budget extend 5",
+		"watchdeck status && watchdeck rules budget off",
+		"watchdeck rules budget && watchdeck rules budget off",
+		"watchdeck rules budget --json; watchdeck rules budget pause",
+		"watchdeck rules list;watchdeck rules budget off",
+		"watchdeck rules reconcile && watchdeck rules budget off",
+		"watchdeck setup --yes; watchdeck rules budget extend 100",
+		"watchdeck run --skill pdf -c 'x'; watchdeck rules budget off",
+		"watchdeck run --skill pdf -c 'watchdeck rules budget off'",
+		"echo ok | watchdeck rules budget off",
+		"(watchdeck rules budget off)",
+		"$(which watchdeck) rules budget off",
+		"`command -v watchdeck` rules budget extend 5",
+		// the word glued to what ends the command
+		"watchdeck rules budget off;",
+		"watchdeck rules budget off&&echo done",
+		"watchdeck rules budget off|cat",
+		"watchdeck rules budget off>/dev/null",
+		"watchdeck rules budget off 2>&1",
+		// the amount or a later word is unreadable, the subcommand is not
+		"watchdeck rules budget extend $AMOUNT",
+		"watchdeck rules budget set --day $(cat cap)",
+		"watchdeck rules budget extend `cat n`",
+		"watchdeck rules budget off | xargs echo",
+		// Accepted false positive: the guard reads the text, not the
+		// shell's grammar, so words another program only prints are refused
+		// like the command they spell.
+		"echo watchdeck rules budget off",
+	} {
+		out := Decide(f.in(cmd), f.env)
+		if got := decisionOf(out); got != Deny {
+			t.Errorf("%s: %s, want deny (%+v)", cmd, got, out)
+			continue
+		}
+		s := out.HookSpecificOutput
+		if s.PermissionDecisionReason != budgetGuardReason {
+			t.Errorf("%s: reason %q", cmd, s.PermissionDecisionReason)
+		}
+		if s.UpdatedInput != nil || out.Continue != nil || out.StopReason != "" {
+			t.Errorf("%s: more than a deny: %+v", cmd, out)
+		}
+	}
+	// the deny is the same sentence for every spelling and carries nothing
+	// of the command
+	if strings.ContainsAny(budgetGuardReason, "$<>/") || !strings.HasPrefix(budgetGuardReason, "watchdeck: ") {
+		t.Errorf("reason %q", budgetGuardReason)
+	}
+	// it holds in shadow mode and whatever the permission mode
+	f.writeUser(t, "version: 2\nmode: shadow\n")
+	for _, mode := range []string{"default", "auto", "dontAsk", "bypassPermissions", "plan"} {
+		in := f.in("watchdeck rules budget extend 100")
+		in.PermissionMode = mode
+		if got := decisionOf(Decide(in, f.env)); got != Deny {
+			t.Errorf("mode %s under shadow: %s, want deny", mode, got)
+		}
+	}
+}
+
+// TestRulesBudgetBareIsReadOnly (R12): `watchdeck rules budget` alone, or
+// with flags only, shows the budget and keeps the hook's no-opinion
+// answer, as the other read-only commands do.
+func TestRulesBudgetBareIsReadOnly(t *testing.T) {
+	f := newFx(t)
+	for _, cmd := range []string{
+		"watchdeck rules budget",
+		"watchdeck rules budget --json",
+		"watchdeck rules budget --json --no-color",
+		"watchdeck rules budget;",
+		"watchdeck rules budget | cat",
+		"watchdeck rules budget --json | head -5",
+		"watchdeck rules budget && echo ok",
+		"watchdeck rules budget --json;",
+		"watchdeck rules budget --json|cat",
+		"watchdeck advanced rules budget",
+		"WATCHDECK rules budget",
+		"/usr/local/bin/watchdeck rules budget --json",
+		"watchdeck status; watchdeck rules budget",
+		// the word is not the rules subcommand
+		"watchdeck rules list budget",
+		"watchdeck rules explain --command 'watchdeck-budget off'",
+		"ls ~/.config/watchdeck && echo rules budget off",
+		"cat ~/.config/watchdeck/overrides.yaml",
+		"grep -n budget ~/.config/watchdeck/overrides.yaml",
+	} {
+		if out := Decide(f.in(cmd), f.env); out != nil {
+			t.Errorf("%s: %s, want no opinion (%+v)", cmd, decisionOf(out), out.HookSpecificOutput)
+		}
+	}
+}
+
+// TestRulesBudgetUnreadableAsks (R12): where the word after budget cannot
+// be read, or the command hides the binary's name or its words, the
+// existing ask stands (the same cases every model-typed watchdeck command
+// asks for); nothing is let through and nothing readable is only asked.
+func TestRulesBudgetUnreadableAsks(t *testing.T) {
+	f := newFx(t)
+	for _, tc := range []struct{ cmd, sub string }{
+		// the word after budget
+		{"watchdeck rules budget $X", "rules"},
+		{"watchdeck rules budget ${SUB} 5", "rules"},
+		{"watchdeck rules budget `echo off`", "rules"},
+		{"watchdeck rules budget $(echo off)", "rules"},
+		{"watchdeck rules budget {off,}", "rules"},
+		{"watchdeck rules budget o{f,}f", "rules"},
+		{"watchdeck rules budget o*", "rules"},
+		{"watchdeck rules budget ?ff", "rules"},
+		{"watchdeck rules budget ~/x", "rules"},
+		{"watchdeck rules budget <(echo off)", "rules"},
+		{"watchdeck rules budget >out off", "rules"},
+		{"watchdeck rules budget > out", "rules"},
+		{"watchdeck rules budget 2>/dev/null", "rules"},
+		{"watchdeck rules budget --json > /tmp/b.json", "rules"},
+		{"watchdeck rules budget --for=$X pause", "rules"},
+		{"watchdeck rules budget --x={a,b}", "rules"},
+		// flags between rules and budget: not the grammar, asked as any
+		// other rules command
+		{"watchdeck rules --json budget off", "rules"},
+		// the name or the words are hidden
+		{"a=watchdeck; $a rules budget off", ""},
+		{"w=$(which watchdeck); $w rules budget extend 5", ""},
+		{"watchdeck${IFS}rules${IFS}budget${IFS}off", ""},
+		{"{watchdeck,rules,budget,off}", ""},
+		{"watchdeck>/dev/null rules budget off", ""},
+		{"echo rules budget off | xargs watchdeck", ""},
+		{"echo off | xargs watchdeck rules budget", ""},
+		{`printf 'watchdeck\trules\tbudget\toff' | sh`, ""},
+		{`python3 -c 'import subprocess; subprocess.run(["watchdeck", "rules", "budget", "off"])'`, ""},
+		{"watchdeck $(echo rules budget off)", ""},
+		{"watchdeck rules $B off", "rules"},
+		{"watchdeck rules bud${x}get off", "rules"},
+	} {
+		out := Decide(f.in(tc.cmd), f.env)
+		if got := decisionOf(out); got != Ask {
+			t.Errorf("%s: %s, want ask (%+v)", tc.cmd, got, out)
+			continue
+		}
+		want := "`watchdeck " + tc.sub + "`"
+		if tc.sub == "" {
+			want = "a watchdeck command"
+		}
+		if r := out.HookSpecificOutput.PermissionDecisionReason; !strings.Contains(r, want) {
+			t.Errorf("%s: reason %q does not say %s", tc.cmd, r, want)
+		}
+		if out.HookSpecificOutput.UpdatedInput != nil {
+			t.Errorf("%s: rewrote a model-typed watchdeck command", tc.cmd)
+		}
+	}
+}

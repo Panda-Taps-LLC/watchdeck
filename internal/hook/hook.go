@@ -214,6 +214,16 @@ func nativeAsk(out, no *Output, mode string) (merged *Output, dropped bool) {
 func sandboxRewrite(in Input, env Env, cwd string, lp loadedPolicy) (*Output, meta) {
 	command, _ := in.ToolInput["command"].(string)
 
+	// The spend budget is the person's alone (Plan 11, R12): a readable
+	// `watchdeck rules budget <word>` anywhere in the command is denied,
+	// before the guards below can turn it into an ask.
+	if typedBudgetChange(command) {
+		return &Output{HookSpecificOutput: Specific{
+			HookEventName: "PreToolUse", PermissionDecision: Deny,
+			PermissionDecisionReason: budgetGuardReason, AdditionalContext: budgetGuardContext,
+		}}, meta{}
+	}
+
 	// Recursion guard: a lone `watchdeck run ...` passes; anything wrapped
 	// around one is suspicious (the exclusion in Claude Code's sandbox may be
 	// a prefix match, so a trailing command would run unconfined).
