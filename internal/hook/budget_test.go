@@ -1250,3 +1250,29 @@ func FuzzBudgetNeverAllows(f *testing.F) {
 		}
 	})
 }
+
+// TestBudgetBrokenPolicyFileHasNoBudget: a user policy file that does not
+// parse has no budget (and nothing else): the stage does no work and stops
+// nothing, a prompt is not blocked, and the pipeline's own answer for an
+// invalid file stands.
+func TestBudgetBrokenPolicyFileHasNoBudget(t *testing.T) {
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\nbudget: {session: 0.005}\nno_such_key: [\n")
+	n := budgetWork(t)
+	if got := b.run(t, b.prompt(b1Fork)); got != "" {
+		t.Fatalf("prompt under a broken file: %s", got)
+	}
+	o := Decide(b.bash(b1Fork, "git status"), b.env)
+	if o != nil && (o.Continue != nil || o.StopReason != "" || o.SystemMessage != "") {
+		t.Fatalf("a broken file stopped or warned: %+v", o)
+	}
+	if *n != 0 {
+		t.Fatalf("the stage worked %d times under a broken file", *n)
+	}
+	if _, err := os.Stat(b.spendDir()); !os.IsNotExist(err) {
+		t.Fatalf("spend dir under a broken file: %v", err)
+	}
+	if recs := b.budgetRecords(t); len(recs) != 0 {
+		t.Fatalf("records %+v", recs)
+	}
+}
