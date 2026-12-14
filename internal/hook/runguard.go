@@ -371,9 +371,10 @@ func callIf(change bool) int {
 // wrappers, is the binary and its words read rules budget <word>
 // (callChange), or it hands such a command to a shell (callChange), or it
 // is a shell that takes its commands from stdin (callText). lit says which
-// words are values (shellparse.Command).
+// words are values (shellparse.Command). Each turn of the loop steps over
+// one wrapper, so it ends with the words.
 func budgetCall(words []string, lit []bool, depth int) int {
-	for hops := 0; len(words) > 0 && hops < 16; hops++ {
+	for len(words) > 0 {
 		w := foldWord(words[0])
 		base := w[strings.LastIndexByte(w, '/')+1:]
 		switch {

@@ -411,6 +411,8 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"/usr/bin/time -p watchdeck rules budget off",
 		"sudo nice -n 5 timeout 5 env X=1 watchdeck rules budget off",
 		"repeat 3 watchdeck rules budget extend 5",
+		strings.Repeat("command ", 40) + "watchdeck rules budget off",
+		strings.Repeat("env X=1 nice -n 1 ", 40) + "watchdeck rules budget off",
 		"nocorrect watchdeck rules budget off",
 		"- watchdeck rules budget off",
 		"=watchdeck rules budget off",
