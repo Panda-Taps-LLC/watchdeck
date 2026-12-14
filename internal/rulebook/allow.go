@@ -43,8 +43,10 @@ func (e allowRefused) Is(target error) bool { return target == ErrAllowRefused }
 // whose rule ids are all pausable (PauseRowID) and whose record names no
 // path, domain, MCP or agent rule gets session (when it names a session)
 // and 1h; a skill request or sandbox refusal with Ungranted gets 1h (a
-// sandboxed run carries no session id). The Home page shows its allow
-// buttons from this.
+// sandboxed run carries no session id). A budget warn or stop gets session
+// (an extra for the session it names, when the user file still has the
+// cap) and 1h (a pause of the budget); AllowBudget takes those, not Allow.
+// The Home page shows its allow buttons from this.
 func AllowFor(it Item) []string {
 	switch it.Kind {
 	case ItemAsk:
@@ -64,6 +66,8 @@ func AllowFor(it Item) []string {
 		if len(it.Ungranted) > 0 {
 			return []string{AllowHour}
 		}
+	case ItemBudget:
+		return budgetAllowFor(it)
 	}
 	return nil
 }
@@ -106,6 +110,8 @@ func allowRefusal(it Item, forWord string) error {
 		}
 	case KindLeak:
 		msg = "a secret seen in a transcript has nothing to allow"
+	case ItemBudget:
+		msg = budgetAllowRefusal(it, forWord)
 	}
 	return allowRefused{msg}
 }
@@ -160,6 +166,10 @@ func Allow(in Input, it Item, forWord string) ([]string, error) {
 	}
 	var ids []string
 	switch it.Kind {
+	case ItemBudget:
+		// A budget item's allow also resolves the items it answers, under
+		// the settings lock: AllowBudget.
+		return nil, errors.New("rulebook: a budget item is allowed with AllowBudget")
 	case ItemAsk:
 		var rows []string
 		for _, id := range it.RuleIDs {

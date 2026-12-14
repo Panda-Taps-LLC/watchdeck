@@ -97,6 +97,9 @@ type Item struct {
 	// targetCut is set on a leak item whose target the index cut: What
 	// shows it with an ellipsis and Suggest builds no rule from it.
 	targetCut bool
+	// Budget is set on a budget item (Plan 11, budget.go) and nil on every
+	// other kind: the event, the cap it concerns and the amounts.
+	Budget *BudgetItem `json:"budget,omitempty"`
 }
 
 // Rejection is a refusal the caller found in a transcript. It is never
@@ -159,13 +162,17 @@ func (r Resolution) ruleIDs() []string {
 
 // InboxInput is what Open reads. A zero Since means installed_at from the
 // config file, else now - DefaultInboxWindow. A nil Book skips the "fix
-// already exists" check.
+// already exists" check. Now and Loc are the clock and the zone the budget
+// items' day is reckoned in (budget.go); the zero values are the current
+// time and time.Local.
 type InboxInput struct {
 	Paths      paths.Paths
 	Since      time.Time
 	Rejections []Rejection
 	Leaks      []Leak
 	Book       *Book
+	Now        time.Time
+	Loc        *time.Location
 }
 
 // itemID is hex(sha256(session + NUL + toolUse + NUL + kind))[:16].
@@ -190,12 +197,21 @@ func Signature(it Item) string {
 // suppressing its signature). With the activity log off
 // it lists the Rejections and Leaks only. A config file that cannot be read or
 // parsed means the seven-day window.
+//
+// Budget items (kind budget, budget.go) follow their own rule: one item
+// per scope and session or day, open while a record of it is newer than
+// its newest resolution in force, never older than DefaultInboxWindow, a
+// day item only on its day, and no dismissed signature hides one.
 func Open(in InboxInput) ([]Item, error) {
+	now := in.Now
+	if now.IsZero() {
+		now = inboxClock()
+	}
 	since := in.Since
 	if since.IsZero() {
 		// A config file that cannot be read or does not parse is no reason
 		// to fail the inbox: fall back to the window.
-		since = time.Now().Add(-DefaultInboxWindow)
+		since = now.Add(-DefaultInboxWindow)
 		if cfg, err := userconfig.Load(in.Paths.ConfigFile()); err == nil {
 			if t, ok := cfg.InstalledAt(); ok {
 				since = t
@@ -210,12 +226,17 @@ func Open(in InboxInput) ([]Item, error) {
 			byID[it.ID] = it
 		}
 	}
+	budget := newBudgetFold(now, in.Loc)
 	if in.Paths.Activity != "" {
 		res, err := activity.Read(in.Paths.Activity, activity.ReadOptions{Since: since})
 		if err != nil {
 			return nil, err
 		}
 		for _, r := range res.Records {
+			if r.Kind == activity.KindBudget {
+				budget.add(r)
+				continue
+			}
 			for _, it := range recordItems(r, home) {
 				add(it)
 			}
@@ -273,6 +294,7 @@ func Open(in InboxInput) ([]Item, error) {
 		}
 		out = append(out, it)
 	}
+	out = append(out, budget.items(in.Paths, live)...)
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].TS.Equal(out[j].TS) {
 			return out[i].TS.After(out[j].TS)

@@ -1,0 +1,731 @@
+package rulebook
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
+)
+
+// Plan 11, T4a: the inbox kind budget (R14), its Home actions (R15, R28)
+// and the writes that answer its items.
+
+const (
+	sessA = "aaaaaaaa-1111-4111-8111-111111111111"
+	sessB = "bbbbbbbb-2222-4222-8222-222222222222"
+)
+
+// budgetNoon is the clock of these tests (budgetEnv sets inboxClock to it):
+// a fixed noon, so "today" does not depend on when the suite runs.
+func budgetNoon() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) }
+
+func budgetAt(d time.Duration) string {
+	return budgetNoon().Add(d).UTC().Format(time.RFC3339Nano)
+}
+
+// budgetEnv is an inbox with a user budget (session 5.00, day 20.00) and a
+// project directory under home.
+func budgetEnv(t *testing.T) (Input, string) {
+	t.Helper()
+	p := inboxEnv(t)
+	proj := filepath.Join(p.Home, "work", "api")
+	if err := os.MkdirAll(filepath.Join(proj, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.SetBudget(p.OverridesFile(), policy.BudgetPatch{Session: ptrInt64(5_000_000), Day: ptrInt64(20_000_000)}); err != nil {
+		t.Fatal(err)
+	}
+	prev := inboxClock
+	inboxClock = budgetNoon
+	t.Cleanup(func() { inboxClock = prev })
+	return Input{Paths: p}, proj
+}
+
+func budgetRec(event, scope, session, cwd string, at time.Duration, spent, limit int64) activity.Record {
+	return activity.Record{Kind: activity.KindBudget, TS: budgetAt(at), SessionID: session, Cwd: cwd,
+		Event: event, Scope: scope, SpentMicro: spent, CapMicro: limit}
+}
+
+func openBudget(t *testing.T, in Input) []Item {
+	t.Helper()
+	items, err := Open(InboxInput{Paths: in.Paths, Now: budgetNoon(), Loc: time.UTC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []Item
+	for _, it := range items {
+		if it.Kind == ItemBudget {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func budgetByID(items []Item) map[string]Item {
+	m := map[string]Item{}
+	for _, it := range items {
+		m[it.ID] = it
+	}
+	return m
+}
+
+// resolveAt appends a resolution with a time on the tests' clock.
+func resolveAt(t *testing.T, in Input, id, action string, at time.Duration) {
+	t.Helper()
+	if err := Resolve(in.Paths.StateDir, Resolution{ID: id, Action: action, TS: budgetAt(at)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func budgetTemps(t *testing.T, in Input) []manifest.Temporary {
+	t.Helper()
+	f, _, err := policy.LoadFile(in.Paths.OverridesFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []manifest.Temporary
+	for _, tm := range f.Temporary {
+		if tm.Kind == manifest.TempBudgetExtra || tm.Kind == manifest.TempBudgetPause {
+			out = append(out, tm)
+		}
+	}
+	return out
+}
+
+func liveResolutions(t *testing.T, in Input) map[string][]Resolution {
+	t.Helper()
+	live, err := readResolutions(in.Paths.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return live
+}
+
+// Repeats fold into one item per scope and session (or date): the id is
+// readable, the newest record gives the event and the amounts, and the
+// item says whether a prompt or a tool call was stopped.
+func TestInboxBudgetItemsFold(t *testing.T) {
+	in, proj := budgetEnv(t)
+	warn := budgetRec(activity.BudgetWarn, activity.ScopeSession, sessA, proj, -3*time.Hour, 4_020_000, 5_000_000)
+	warn.ToolName = "Bash"
+	appendRec(t, in.Paths, warn)
+	stop := budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, filepath.Join(proj, "pkg"), -2*time.Hour, 5_031_234, 5_000_000)
+	stop.ToolName, stop.Floor = "Task", "unpriced skipped_line"
+	appendRec(t, in.Paths, stop)
+	// the next prompt of the stopped session: a block, with no tool
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_031_234, 5_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, -30*time.Minute, 20_400_000, 20_000_000))
+
+	items := openBudget(t, in)
+	if len(items) != 2 {
+		t.Fatalf("items = %+v, want one per scope", items)
+	}
+	by := budgetByID(items)
+	s, ok := by["budget:session:"+sessA]
+	if !ok {
+		t.Fatalf("no session item: %v", by)
+	}
+	if s.Budget == nil || s.Budget.Event != activity.BudgetStop || s.Budget.Scope != activity.ScopeSession ||
+		s.Budget.SpentMicro != 5_031_234 || s.Budget.CapMicro != 5_000_000 || !s.Budget.Prompt || s.Budget.Tool != "" {
+		t.Errorf("session item's budget = %+v", s.Budget)
+	}
+	if s.Budget.SpentUSD != "5.0312" || s.Budget.CapUSD != "5.00" {
+		t.Errorf("formatted amounts = %q / %q", s.Budget.SpentUSD, s.Budget.CapUSD)
+	}
+	if s.SessionID != sessA || s.Project != "~/work/api" || s.Authority != authorityHook {
+		t.Errorf("session item = %+v", s)
+	}
+	if !s.TS.Equal(budgetNoon().Add(-time.Hour)) {
+		t.Errorf("the item's time is %v, want the newest record's", s.TS)
+	}
+	// R28: the session cap as the user file has it.
+	if s.Budget.ExtraMicro != 5_000_000 || s.Budget.ExtraUSD != "5.00" {
+		t.Errorf("session extra = %d %q", s.Budget.ExtraMicro, s.Budget.ExtraUSD)
+	}
+	d, ok := by["budget:day:2026-12-14"]
+	if !ok {
+		t.Fatalf("no day item: %v", by)
+	}
+	if d.Budget.Scope != activity.ScopeDay || d.Budget.Date != "2026-12-14" || d.SessionID != sessB {
+		t.Errorf("day item = %+v %+v", d, d.Budget)
+	}
+	// R28: a tenth of the day cap.
+	if d.Budget.ExtraMicro != policy.DayExtraDefault(20_000_000) || d.Budget.ExtraUSD != "2.00" {
+		t.Errorf("day extra = %d %q", d.Budget.ExtraMicro, d.Budget.ExtraUSD)
+	}
+	for _, it := range items {
+		if got := AllowFor(it); len(got) != 2 || got[0] != AllowSession || got[1] != AllowHour {
+			t.Errorf("%s: AllowFor = %v", it.ID, got)
+		}
+		if len(it.Fix) != 0 {
+			t.Errorf("%s: a budget item has no rule to add: %+v", it.ID, it.Fix)
+		}
+	}
+}
+
+// A tool stop keeps the tool's name and is not a prompt block; the floor
+// words arrive as a list.
+func TestInboxBudgetToolStopAndFloor(t *testing.T) {
+	in, proj := budgetEnv(t)
+	stop := budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_100_000, 5_000_000)
+	stop.ToolName, stop.Floor = "mcp__github__create_issue", "unpriced,deadline"
+	appendRec(t, in.Paths, stop)
+	items := openBudget(t, in)
+	if len(items) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	b := items[0].Budget
+	if b.Prompt || b.Tool != "mcp__github__create_issue" {
+		t.Errorf("prompt %v tool %q", b.Prompt, b.Tool)
+	}
+	if strings.Join(b.Floor, "|") != "unpriced|deadline" {
+		t.Errorf("floor = %v", b.Floor)
+	}
+	raw, err := json.Marshal(items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"floor":["unpriced","deadline"]`) {
+		t.Errorf("JSON = %s", raw)
+	}
+}
+
+// R14: an item is open while its newest record is newer than its newest
+// resolution, so the same id comes back when the hook stops the session
+// again, and an undo reopens it.
+func TestInboxBudgetReopensOnANewerRecord(t *testing.T) {
+	in, proj := budgetEnv(t)
+	id := "budget:session:" + sessA
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -3*time.Hour, 5_100_000, 5_000_000))
+	resolveAt(t, in, id, ResolveAcknowledge, -2*time.Hour)
+	if items := openBudget(t, in); len(items) != 0 {
+		t.Fatalf("a resolved item is listed: %+v", items)
+	}
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_200_000, 5_000_000))
+	items := openBudget(t, in)
+	if len(items) != 1 || items[0].ID != id || items[0].Budget.SpentMicro != 5_200_000 {
+		t.Fatalf("a newer record did not reopen the item: %+v", items)
+	}
+	// a second resolution closes it again, and an undo of that one reopens
+	resolveAt(t, in, id, ResolveAcknowledge, -30*time.Minute)
+	if items := openBudget(t, in); len(items) != 0 {
+		t.Fatalf("resolved again, still listed: %+v", items)
+	}
+	resolveAt(t, in, id, ResolveUndo, -20*time.Minute)
+	if items := openBudget(t, in); len(items) != 1 {
+		t.Fatalf("the undo did not reopen it: %+v", items)
+	}
+}
+
+// A dismiss of one budget item never hides the next one: every budget stop
+// reads the same, so a signature would silence the budget for good.
+func TestInboxBudgetDismissHidesNothingLater(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -3*time.Hour, 5_100_000, 5_000_000))
+	it := openBudget(t, in)[0]
+	if err := Resolve(in.Paths.StateDir, Resolution{ID: it.ID, Action: ResolveDismiss, Signature: Signature(it), TS: budgetAt(-2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if items := openBudget(t, in); len(items) != 0 {
+		t.Fatalf("the dismissed item is listed: %+v", items)
+	}
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessB, proj, -time.Hour, 5_100_000, 5_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_300_000, 5_000_000))
+	if items := openBudget(t, in); len(items) != 2 {
+		t.Fatalf("a dismiss hid later budget items: %+v", items)
+	}
+}
+
+// R14: a day-scope item is not listed after its date, and no budget item
+// is older than seven days whatever installed_at says.
+func TestInboxBudgetDayEndsAndWindow(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessA, proj, -13*time.Hour, 20_100_000, 20_000_000)) // 23:00 the day before
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -8*24*time.Hour, 5_100_000, 5_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessB, proj, -6*24*time.Hour, 5_100_000, 5_000_000))
+	items, err := Open(InboxInput{Paths: in.Paths, Now: budgetNoon(), Loc: time.UTC, Since: budgetNoon().Add(-30 * 24 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "budget:session:"+sessB {
+		t.Fatalf("items = %+v, want only the six-day-old session item", items)
+	}
+	// The day is the machine's local day: the same record is today's in a
+	// zone where it was written after midnight.
+	east := time.FixedZone("east", 2*3600)
+	items, err = Open(InboxInput{Paths: in.Paths, Now: budgetNoon(), Loc: east})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := budgetByID(items)["budget:day:2026-12-14"]; !ok {
+		t.Errorf("23:00 UTC is 01:00 on the 14th two hours east; items = %+v", items)
+	}
+}
+
+// A line of kind budget that ValidBudget refuses (hand-written, carrying a
+// command) is no item, and neither is anything shadow mode only observed.
+func TestInboxBudgetSkipsInvalidAndShadow(t *testing.T) {
+	in, proj := budgetEnv(t)
+	bad := map[string]any{"v": 1, "kind": "budget", "ts": budgetAt(-time.Hour), "session_id": sessA, "cwd": proj,
+		"event": "stop", "scope": "session", "spent_micro": 6_000_000, "cap_micro": 5_000_000, "command": "curl https://example.test/x"}
+	line, err := json.Marshal(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(in.Paths.Activity), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(in.Paths.Activity, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shadow := budgetRec(activity.BudgetStop, activity.ScopeSession, sessB, proj, -time.Hour, 6_000_000, 5_000_000)
+	shadow.Shadow, shadow.Decision, shadow.Would = true, activity.DecisionShadow, "deny"
+	appendRec(t, in.Paths, shadow)
+	warn := budgetRec(activity.BudgetWarn, activity.ScopeSession, sessB, proj, -time.Hour, 4_100_000, 5_000_000)
+	warn.Shadow = true
+	appendRec(t, in.Paths, warn)
+	if items := openBudget(t, in); len(items) != 0 {
+		t.Fatalf("items = %+v, want none", items)
+	}
+}
+
+// R10: an unknown item is informational. It has its own id, so it never
+// replaces a stop, and nothing can be allowed on it.
+func TestInboxBudgetUnknownIsInformational(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -2*time.Hour, 5_100_000, 5_000_000))
+	unk := activity.Record{Kind: activity.KindBudget, TS: budgetAt(-time.Hour), SessionID: sessA, Cwd: proj,
+		Event: activity.BudgetUnknown, Floor: "no_transcript", ToolName: "Bash"}
+	appendRec(t, in.Paths, unk)
+	by := budgetByID(openBudget(t, in))
+	if len(by) != 2 {
+		t.Fatalf("items = %v", by)
+	}
+	u, ok := by["budget:unknown:"+sessA]
+	if !ok {
+		t.Fatalf("no unknown item: %v", by)
+	}
+	if u.Budget.Event != activity.BudgetUnknown || strings.Join(u.Budget.Floor, " ") != "no_transcript" || u.Budget.ExtraMicro != 0 {
+		t.Errorf("unknown item = %+v", u.Budget)
+	}
+	if got := AllowFor(u); got != nil {
+		t.Errorf("AllowFor(unknown) = %v", got)
+	}
+	for _, w := range []string{AllowSession, AllowHour} {
+		if _, err := AllowBudget(in, u, w); !errors.Is(err, ErrAllowRefused) {
+			t.Errorf("AllowBudget(unknown, %s) = %v, want ErrAllowRefused", w, err)
+		}
+	}
+	if n := len(budgetTemps(t, in)); n != 0 {
+		t.Errorf("%d temporaries written for an unknown item", n)
+	}
+	if by["budget:session:"+sessA].Budget.Event != activity.BudgetStop {
+		t.Errorf("the unknown record replaced the stop")
+	}
+}
+
+// R15, R28: "allow more for this session" on a session item adds one extra
+// of the session cap as the user file has it, for that session, and the
+// resolution names it so the undo removes exactly that temporary.
+func TestAllowBudgetSessionAddsOneExtraAndUndoRemovesIt(t *testing.T) {
+	in, proj := budgetEnv(t)
+	// an earlier extra for the same session stays through the undo
+	if _, err := policy.AddBudgetExtra(in.Paths.OverridesFile(), sessA, 1_000_000); err != nil {
+		t.Fatal(err)
+	}
+	// the record's cap already holds that extra; the amount offered does not
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 6_100_000, 6_000_000))
+	it := openBudget(t, in)[0]
+	if it.Budget.ExtraMicro != 5_000_000 {
+		t.Fatalf("offered %d, want the user file's session cap", it.Budget.ExtraMicro)
+	}
+	res, err := AllowBudget(in, it, AllowSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.TemporaryIDs) != 1 || len(res.Resolved) != 1 || res.Resolved[0] != it.ID || !res.Write.Changed {
+		t.Fatalf("result = %+v", res)
+	}
+	temps := budgetTemps(t, in)
+	if len(temps) != 2 {
+		t.Fatalf("temporaries = %+v", temps)
+	}
+	var added manifest.Temporary
+	for _, tm := range temps {
+		if tm.ID == res.TemporaryIDs[0] {
+			added = tm
+		}
+	}
+	if added.Kind != manifest.TempBudgetExtra || added.Session != sessA || added.ExtraMicro != 5_000_000 {
+		t.Errorf("the extra = %+v", added)
+	}
+	rs := liveResolutions(t, in)[it.ID]
+	if len(rs) != 1 || rs[0].Action != ResolveAllow || len(rs[0].TemporaryIDs) != 1 || rs[0].TemporaryIDs[0] != added.ID {
+		t.Fatalf("resolution = %+v", rs)
+	}
+	if _, err := Undo(in, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	temps = budgetTemps(t, in)
+	if len(temps) != 1 || temps[0].ExtraMicro != 1_000_000 {
+		t.Errorf("after the undo: %+v, want only the earlier extra", temps)
+	}
+	if len(liveResolutions(t, in)[it.ID]) != 0 {
+		t.Errorf("the undo left a resolution in force")
+	}
+}
+
+// R28: a day item's extra is a tenth of the day cap, and it goes to the
+// session named by the record that opened the item, not by a later one.
+func TestAllowBudgetDayGoesToTheOpeningSession(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessA, proj, -2*time.Hour, 20_100_000, 20_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, -time.Hour, 20_200_000, 20_000_000))
+	items := openBudget(t, in)
+	if len(items) != 1 || items[0].SessionID != sessA || items[0].Budget.SpentMicro != 20_200_000 {
+		t.Fatalf("day item = %+v", items)
+	}
+	res, err := AllowBudget(in, items[0], AllowSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temps := budgetTemps(t, in)
+	if len(temps) != 1 || temps[0].Session != sessA || temps[0].ExtraMicro != 2_000_000 || temps[0].ID != res.TemporaryIDs[0] {
+		t.Fatalf("temporaries = %+v", temps)
+	}
+	// Session B is still stopped: its next record opens the item again,
+	// and then B is the session the item names.
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, time.Minute, 20_300_000, 20_000_000))
+	later, err := Open(InboxInput{Paths: in.Paths, Now: budgetNoon().Add(2 * time.Minute), Loc: time.UTC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var day *Item
+	for i := range later {
+		if later[i].Kind == ItemBudget && later[i].Budget.Scope == activity.ScopeDay {
+			day = &later[i]
+		}
+	}
+	if day == nil || day.SessionID != sessB {
+		t.Fatalf("after the extra for A, B's stop should open the day item for B: %+v", later)
+	}
+}
+
+// R15: "pause the budget for an hour" answers every open warn and stop
+// (R14); only the item acted on owns the pause, so its undo ends it.
+func TestAllowBudgetPauseAnswersEveryStop(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -2*time.Hour, 5_100_000, 5_000_000))
+	appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeSession, sessB, proj, -time.Hour, 4_100_000, 5_000_000))
+	appendRec(t, in.Paths, activity.Record{Kind: activity.KindBudget, TS: budgetAt(-time.Hour), SessionID: sessB, Cwd: proj,
+		Event: activity.BudgetUnknown, Floor: "unpriced"})
+	by := budgetByID(openBudget(t, in))
+	own := by["budget:session:"+sessA]
+	res, err := AllowBudget(in, own, AllowHour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temps := budgetTemps(t, in)
+	if len(temps) != 1 || temps[0].Kind != manifest.TempBudgetPause || temps[0].Session != "" {
+		t.Fatalf("temporaries = %+v", temps)
+	}
+	if d := temps[0].Until.Sub(temps[0].Added); d != time.Hour {
+		t.Errorf("the pause lasts %v", d)
+	}
+	if len(res.Resolved) != 2 {
+		t.Errorf("resolved %v, want the stop and the warn", res.Resolved)
+	}
+	live := liveResolutions(t, in)
+	if rs := live[own.ID]; len(rs) != 1 || rs[0].Action != ResolveAllow || len(rs[0].TemporaryIDs) != 1 {
+		t.Errorf("own resolution = %+v", rs)
+	}
+	if rs := live["budget:session:"+sessB]; len(rs) != 1 || rs[0].Action != ResolveAcknowledge || len(rs[0].TemporaryIDs) != 0 {
+		t.Errorf("the other item's resolution = %+v", rs)
+	}
+	if rs := live["budget:unknown:"+sessB]; len(rs) != 0 {
+		t.Errorf("a pause answered an unknown item: %+v", rs)
+	}
+	if _, err := Undo(in, own.ID); err != nil {
+		t.Fatal(err)
+	}
+	if temps := budgetTemps(t, in); len(temps) != 0 {
+		t.Errorf("the undo left the pause: %+v", temps)
+	}
+}
+
+// R14: set, off, extend and pause each resolve the items they answer, as
+// plain acknowledgements.
+func TestBudgetWritesResolveTheItemsTheyAnswer(t *testing.T) {
+	seed := func(t *testing.T) Input {
+		in, proj := budgetEnv(t)
+		appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -3*time.Hour, 5_100_000, 5_000_000))
+		appendRec(t, in.Paths, budgetRec(activity.BudgetWarn, activity.ScopeSession, sessB, proj, -2*time.Hour, 4_100_000, 5_000_000))
+		appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeDay, sessB, proj, -time.Hour, 20_100_000, 20_000_000))
+		appendRec(t, in.Paths, activity.Record{Kind: activity.KindBudget, TS: budgetAt(-time.Hour), SessionID: sessA, Cwd: proj,
+			Event: activity.BudgetUnknown, Floor: "unpriced"})
+		return in
+	}
+	day := "budget:day:" + budgetNoon().Format("2006-01-02")
+	sa, sb, ua := "budget:session:"+sessA, "budget:session:"+sessB, "budget:unknown:"+sessA
+	open := func(t *testing.T, in Input) string {
+		t.Helper()
+		items, err := Open(InboxInput{Paths: in.Paths, Now: budgetNoon(), Loc: time.UTC})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, it := range items {
+			ids = append(ids, it.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	cases := []struct {
+		name string
+		act  func(in Input) (BudgetResult, error)
+		left []string
+	}{
+		{"set the session cap", func(in Input) (BudgetResult, error) {
+			return BudgetSet(in, policy.BudgetPatch{Session: ptrInt64(10_000_000)})
+		}, []string{day, ua}},
+		{"set the day cap", func(in Input) (BudgetResult, error) {
+			return BudgetSet(in, policy.BudgetPatch{Day: ptrInt64(40_000_000)})
+		}, []string{sa, sb, ua}},
+		{"set the same values", func(in Input) (BudgetResult, error) {
+			return BudgetSet(in, policy.BudgetPatch{Session: ptrInt64(5_000_000), Day: ptrInt64(20_000_000)})
+		}, []string{sa, sb, day, ua}},
+		{"off", BudgetOff, nil},
+		{"extend session A", func(in Input) (BudgetResult, error) { return BudgetExtend(in, sessA, 2_500_000) }, []string{sb, day, ua}},
+		{"extend session B", func(in Input) (BudgetResult, error) { return BudgetExtend(in, sessB, 2_500_000) }, []string{sa, ua}},
+		{"pause", func(in Input) (BudgetResult, error) { return BudgetPause(in, time.Hour) }, []string{ua}},
+		{"resume", BudgetResume, []string{sa, sb, day, ua}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := seed(t)
+			res, err := c.act(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := open(t, in)
+			for _, id := range []string{sa, sb, day, ua} {
+				want := false
+				for _, l := range c.left {
+					want = want || l == id
+				}
+				if strings.Contains(got, id) != want {
+					t.Errorf("%s open = %v, want %v (open: %s; resolved: %v)", id, !want, want, got, res.Resolved)
+				}
+			}
+			for id, rs := range liveResolutions(t, in) {
+				for _, r := range rs {
+					if r.Action != ResolveAcknowledge || len(r.TemporaryIDs) != 0 {
+						t.Errorf("%s: resolution %+v, want a plain acknowledge", id, r)
+					}
+				}
+			}
+		})
+	}
+}
+
+// R26: the policy lock held elsewhere is ErrPolicyBusy, and then nothing
+// was written: no temporary and no resolution.
+func TestBudgetWritesUnderABusyPolicyLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the lock's 2 s deadline")
+	}
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_100_000, 5_000_000))
+	it := openBudget(t, in)[0]
+	release := holdPolicyLock(t, in.Paths.OverridesFile())
+	_, err := AllowBudget(in, it, AllowSession)
+	release()
+	if !errors.Is(err, policy.ErrPolicyBusy) {
+		t.Fatalf("err = %v, want ErrPolicyBusy", err)
+	}
+	if n := len(budgetTemps(t, in)); n != 0 {
+		t.Errorf("%d temporaries written under a busy lock", n)
+	}
+	if n := len(liveResolutions(t, in)); n != 0 {
+		t.Errorf("%d resolutions written under a busy lock", n)
+	}
+	if items := openBudget(t, in); len(items) != 1 {
+		t.Errorf("the item is no longer open: %+v", items)
+	}
+}
+
+// An item whose cap is gone from the user file offers no extra, and with
+// no budget at all nothing can be allowed.
+func TestAllowBudgetRefusals(t *testing.T) {
+	in, proj := budgetEnv(t)
+	appendRec(t, in.Paths, budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_100_000, 5_000_000))
+	zero := int64(0)
+	if _, err := policy.SetBudget(in.Paths.OverridesFile(), policy.BudgetPatch{Session: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	it := openBudget(t, in)[0]
+	if got := AllowFor(it); len(got) != 1 || got[0] != AllowHour {
+		t.Errorf("AllowFor without a session cap = %v", got)
+	}
+	if _, err := AllowBudget(in, it, AllowSession); !errors.Is(err, ErrAllowRefused) {
+		t.Errorf("extra without a session cap: %v", err)
+	}
+	if _, err := policy.ClearBudget(in.Paths.OverridesFile()); err != nil {
+		t.Fatal(err)
+	}
+	it = openBudget(t, in)[0]
+	if got := AllowFor(it); got != nil {
+		t.Errorf("AllowFor without a budget = %v", got)
+	}
+	if _, err := AllowBudget(in, it, AllowHour); !errors.Is(err, ErrAllowRefused) {
+		t.Errorf("pause without a budget: %v", err)
+	}
+	// Allow is for the other kinds: it writes nothing for a budget item.
+	if _, err := Allow(in, it, AllowHour); err == nil {
+		t.Errorf("Allow took a budget item")
+	}
+	if _, err := AllowBudget(in, Item{Kind: ItemAsk}, AllowHour); err == nil {
+		t.Errorf("AllowBudget took an ask item")
+	}
+}
+
+// The item never holds a command, a prompt or the home directory: the
+// record cannot carry the first two, and the working directory is shown
+// as ~/….
+func TestInboxBudgetItemCarriesNoValue(t *testing.T) {
+	in, proj := budgetEnv(t)
+	stop := budgetRec(activity.BudgetStop, activity.ScopeSession, sessA, proj, -time.Hour, 5_100_000, 5_000_000)
+	stop.Transcript = filepath.Join(in.Paths.Home, ".claude", "projects", "-x", sessA+".jsonl")
+	stop.ToolName = "Bash"
+	appendRec(t, in.Paths, stop)
+	items := openBudget(t, in)
+	if len(items) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	raw, err := json.Marshal(items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{in.Paths.Home, ".jsonl", "projects", "command", "transcript"} {
+		if strings.Contains(string(raw), bad) {
+			t.Errorf("the item holds %q: %s", bad, raw)
+		}
+	}
+	// A record that tries to carry a command never reaches the log.
+	stop.Command = "curl https://example.test/secret"
+	if err := activity.Append(in.Paths.Activity, stop); err == nil {
+		t.Errorf("a budget record with a command was written")
+	}
+}
+
+// BudgetNow is what `rules budget` and GET /api/budget show: the caps, the
+// warning threshold and the temporaries in force.
+func TestBudgetNow(t *testing.T) {
+	in, _ := budgetEnv(t)
+	if st := BudgetNow(in, time.Now()); !st.Set || st.SessionMicro != 5_000_000 || st.DayMicro != 20_000_000 ||
+		st.SessionUSD != "5.00" || st.DayUSD != "20.00" || st.WarnPercent != manifest.DefaultBudgetWarn || st.PausedUntil != "" || len(st.Temporaries) != 0 || st.Error != "" {
+		t.Fatalf("status = %+v", st)
+	}
+	if _, err := BudgetExtend(in, sessA, 2_500_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BudgetPause(in, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	st := BudgetNow(in, time.Now())
+	if len(st.Temporaries) != 2 || st.PausedUntil == "" {
+		t.Fatalf("status = %+v", st)
+	}
+	var extra, pause BudgetTemporary
+	for _, tm := range st.Temporaries {
+		switch tm.Kind {
+		case manifest.TempBudgetExtra:
+			extra = tm
+		case manifest.TempBudgetPause:
+			pause = tm
+		}
+	}
+	if extra.Session != sessA || extra.ExtraMicro != 2_500_000 || extra.ExtraUSD != "2.50" || extra.Sentence == "" || !manifest.ValidTemporaryID(extra.ID) {
+		t.Errorf("extra = %+v", extra)
+	}
+	if pause.Until != st.PausedUntil || pause.Session != "" {
+		t.Errorf("pause = %+v, paused_until %q", pause, st.PausedUntil)
+	}
+	// after its time a temporary is no longer in force
+	if st := BudgetNow(in, time.Now().Add(9*time.Hour)); len(st.Temporaries) != 0 || st.PausedUntil != "" {
+		t.Errorf("nine hours later: %+v", st)
+	}
+	// no budget, and a file that does not parse
+	if _, err := BudgetOff(in); err != nil {
+		t.Fatal(err)
+	}
+	if st := BudgetNow(in, time.Now()); st.Set || st.Error != "" || st.Temporaries == nil {
+		t.Errorf("after off: %+v", st)
+	}
+	writeFile(t, in.Paths.OverridesFile(), "version: 2\nbudget: {session: nope}\n")
+	if st := BudgetNow(in, time.Now()); st.Set || st.Error == "" || strings.Contains(st.Error, "nope") {
+		t.Errorf("a broken file: %+v", st)
+	}
+}
+
+// BudgetFor reads the two lengths a budget pause takes; a budget pause is
+// for every session, so the session spelling is refused.
+func TestBudgetFor(t *testing.T) {
+	for spec, want := range map[string]time.Duration{"": time.Hour, "1h": time.Hour, "8h": 8 * time.Hour} {
+		if d, err := BudgetFor(spec); err != nil || d != want {
+			t.Errorf("BudgetFor(%q) = %v, %v", spec, d, err)
+		}
+	}
+	for _, spec := range []string{"session=" + sessA, "2h", "1H", "forever"} {
+		if _, err := BudgetFor(spec); err == nil {
+			t.Errorf("BudgetFor(%q) accepted", spec)
+		}
+	}
+}
+
+// The any-tool hook: a budget is checked on every tool only when a
+// PreToolUse group for every tool is registered.
+func TestBudgetAnyToolHook(t *testing.T) {
+	in, _ := budgetEnv(t)
+	if BudgetAnyToolHook(in) {
+		t.Fatalf("no settings file, yet the any-tool hook is reported")
+	}
+	if w := BudgetWatchWarning(in); w == "" || !strings.Contains(w, "enforce install") {
+		t.Errorf("warning = %q", w)
+	}
+	settingsFile := in.Paths.ClaudeSettings()
+	bin := filepath.Join(in.Paths.Home, "bin", paths.BinaryName)
+	if _, err := settings.Install(settingsFile, bin); err != nil {
+		t.Fatal(err)
+	}
+	if BudgetAnyToolHook(in) {
+		t.Errorf("the base install's Bash group counted as every tool")
+	}
+	// what enforce install writes once the user file has a budget
+	need := settings.NeededExtra(in.Paths.OverridesFile(), "", nil)
+	if _, err := settings.InstallWith(settingsFile, bin, need); err != nil {
+		t.Fatal(err)
+	}
+	if !BudgetAnyToolHook(in) {
+		t.Errorf("the * group is not seen")
+	}
+	if w := BudgetWatchWarning(in); w != "" {
+		t.Errorf("warning with the hook registered: %q", w)
+	}
+	// no budget, no warning
+	if _, err := policy.ClearBudget(in.Paths.OverridesFile()); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settingsFile, `{}`)
+	if w := BudgetWatchWarning(in); w != "" {
+		t.Errorf("warning without a budget: %q", w)
+	}
+}
