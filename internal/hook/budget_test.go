@@ -912,6 +912,26 @@ func TestNoBudgetPromptPrintsNothing(t *testing.T) {
 	}
 }
 
+// TestBudgetPromptReadsThePolicyEachTime (accepted, R33): the prompt path
+// loads the policy on every UserPromptSubmit, budget or not, so a budget
+// set between two prompts blocks the next one with no tool call between,
+// and one removed lets the next one through.
+func TestBudgetPromptReadsThePolicyEachTime(t *testing.T) {
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\n")
+	if got := b.run(t, b.prompt(b1Fork)); got != "" {
+		t.Fatalf("without a budget: %s", got)
+	}
+	b.writeUser(t, "version: 2\nbudget: {session: 0.005}\n")
+	if o := decodeOutput(t, b.run(t, b.prompt(b1Fork))); o.Decision != "block" {
+		t.Fatalf("the budget set since the last prompt: %+v", o)
+	}
+	b.writeUser(t, "version: 2\n# no budget now\n")
+	if got := b.run(t, b.prompt(b1Fork)); got != "" {
+		t.Fatalf("the budget removed since the last prompt: %s", got)
+	}
+}
+
 // TestBudgetNeedsTranscriptAndSession: without a transcript path (rules
 // explain, the try box, doctor's proof) or with a session id that is not
 // one, the stage has no opinion and does no work, whatever the cap.
