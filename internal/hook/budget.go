@@ -29,11 +29,11 @@ import (
 //     transcript, one outside the projects dir, one that cannot be read),
 //     or it is only a floor (a model without a list price, a line or a
 //     usage block that was skipped, a read the deadline cut short): once
-//     per session, with scope session. With a day cap, a day figure that
-//     is a floor for a reason outside this session (another session's
-//     model, a sweep that did not cover every session): once per day, with
-//     scope day. A floor is judged as it stands. An error never stops
-//     anything: the stage then has no opinion.
+//     per session, with scope session. A floor is judged as it stands; a
+//     day figure that is a floor for a reason outside this session
+//     (another session's model, a sweep that did not cover every session)
+//     is said on the day's own records, not as an unknown. An error never
+//     stops anything: the stage then has no opinion.
 //   - nothing.
 //
 // It never answers allow or ask and never changes the pipeline's permission
@@ -148,18 +148,16 @@ func budgetStage(in Input, env Env, lp loadedPolicy, prompt bool) (b budgetResul
 		return b
 	}
 	// A floor belongs to the figure it is about. The session's own (its
-	// files could not be counted whole) is recorded once per session and
-	// stands on the session's records. What only the day's figure suffers
-	// from (another session's model without a list price, a sweep that did
-	// not finish) is no floor of this session: with a day cap it is
-	// recorded once per day, with scope day, and stands on the day's
-	// records; without one it concerns nothing that is judged.
+	// files could not be counted whole) is recorded once per session, as an
+	// unknown record, and stands on the session's records. What only the
+	// day's figure suffers from (another session's model without a list
+	// price, a sweep that did not finish) is no floor of this session: it
+	// stands on the day's stop and warn records and in today's figure
+	// (spend.Today), and makes no unknown record, which is always about a
+	// session (scope session).
 	own, day := fig.SessionFloor, fig.Floor
 	if own != 0 {
 		unknown(own, fig.Session)
-	}
-	if caps.Day > 0 && day&^own != 0 && spend.Mark(env.StateDir, "unknown:day:"+fig.Date) {
-		note(budgetNote{Event: activity.BudgetUnknown, Scope: activity.ScopeDay, Spent: fig.Day, Cap: caps.Day, Floor: day.String()})
 	}
 	floorOf := func(scope string) string {
 		if scope == spend.ScopeDay {

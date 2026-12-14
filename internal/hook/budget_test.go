@@ -1322,21 +1322,16 @@ const b1Other = "33333333-3333-4333-8333-333333333333"
 // TestBudgetFloorBelongsToItsScope (the review of 2026-12-14): another
 // session of the day used a model without a list price. That makes the
 // day's figure a floor, not this session's. A fully priced session gets no
-// unknown record of its own and no floor on its session-scope records; the
-// day's floor is recorded once per day, with scope day, and stands on
-// day-scope records. Without a day cap it is recorded nowhere.
+// unknown record and no floor on its session-scope records; the day's floor
+// stands on day-scope records only. Every unknown record has scope session
+// (accepted, R33): the day's floor is not one, it is said by the day's own
+// stop and warn records and by today's figure (spend.Today's Floor).
 func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 	setup := func(t *testing.T, budget string) *bfx {
 		b := newBudgetFx(t)
 		b.session(t, b1Other, usageRow(b1Other, "msg_o_01", "mystery-model-9", 1000))
 		b.writeUser(t, "version: 2\nbudget: "+budget+"\n")
 		return b
-	}
-	dayUnknown := func(t *testing.T, r activity.Record, session string, capMicro int64) {
-		t.Helper()
-		if r.Event != activity.BudgetUnknown || r.Scope != activity.ScopeDay || r.Floor != "unpriced" || r.SpentMicro != b1DayMicro || r.CapMicro != capMicro || r.SessionID != session {
-			t.Fatalf("the day's unknown record: %+v", r)
-		}
 	}
 	t.Run("under both caps", func(t *testing.T) {
 		b := setup(t, "{session: 5, day: 20}")
@@ -1348,11 +1343,14 @@ func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 		if got := b.run(t, b.prompt(b1Parent)); got != "" {
 			t.Fatalf("printed %s", got)
 		}
-		recs := b.budgetRecords(t)
-		if len(recs) != 1 {
-			t.Fatalf("%d budget records, want the day's one: %+v", len(recs), recs)
+		if recs := b.budgetRecords(t); len(recs) != 0 {
+			t.Fatalf("another session's floor was recorded for these: %+v", recs)
 		}
-		dayUnknown(t, recs[0], b1Fork, 20_000_000)
+		// the day's figure says it is a floor
+		fig, err := spend.Today(spend.Options{StateDir: b.state, ProjectsDir: b.projects, Now: b1Evening, Loc: time.UTC})
+		if err != nil || fig.Floor&spend.Unpriced == 0 || fig.Day != b1DayMicro {
+			t.Fatalf("today's figure %+v, %v", fig, err)
+		}
 	})
 	t.Run("session cap reached", func(t *testing.T) {
 		b := setup(t, "{session: 0.005, day: 20}")
@@ -1360,11 +1358,10 @@ func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 			t.Fatalf("not stopped: %+v", o)
 		}
 		recs := b.budgetRecords(t)
-		if len(recs) != 2 {
+		if len(recs) != 1 {
 			t.Fatalf("records %+v", recs)
 		}
-		dayUnknown(t, recs[0], b1Fork, 20_000_000)
-		if r := recs[1]; r.Event != activity.BudgetStop || r.Scope != activity.ScopeSession || r.Floor != "" || r.SpentMicro != b1ForkMicro {
+		if r := recs[0]; r.Event != activity.BudgetStop || r.Scope != activity.ScopeSession || r.Floor != "" || r.SpentMicro != b1ForkMicro {
 			t.Fatalf("the session's stop carries another session's floor: %+v", r)
 		}
 	})
@@ -1374,10 +1371,10 @@ func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 			t.Fatalf("no warning: %+v", o)
 		}
 		recs := b.budgetRecords(t)
-		if len(recs) != 2 {
+		if len(recs) != 1 {
 			t.Fatalf("records %+v", recs)
 		}
-		if r := recs[1]; r.Event != activity.BudgetWarn || r.Scope != activity.ScopeSession || r.Floor != "" {
+		if r := recs[0]; r.Event != activity.BudgetWarn || r.Scope != activity.ScopeSession || r.Floor != "" {
 			t.Fatalf("the session's warning carries another session's floor: %+v", r)
 		}
 	})
@@ -1387,11 +1384,10 @@ func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 			t.Fatalf("not stopped: %+v", o)
 		}
 		recs := b.budgetRecords(t)
-		if len(recs) != 2 {
+		if len(recs) != 1 {
 			t.Fatalf("records %+v", recs)
 		}
-		dayUnknown(t, recs[0], b1Parent, 8000)
-		if r := recs[1]; r.Event != activity.BudgetStop || r.Scope != activity.ScopeDay || r.Floor != "unpriced" || r.SpentMicro != b1DayMicro {
+		if r := recs[0]; r.Event != activity.BudgetStop || r.Scope != activity.ScopeDay || r.Floor != "unpriced" || r.SpentMicro != b1DayMicro {
 			t.Fatalf("the day's stop does not carry the day's floor: %+v", r)
 		}
 	})
@@ -1401,7 +1397,7 @@ func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 			t.Fatalf("no warning: %+v", o)
 		}
 		recs := b.budgetRecords(t)
-		if len(recs) != 2 || recs[1].Event != activity.BudgetWarn || recs[1].Scope != activity.ScopeDay || recs[1].Floor != "unpriced" {
+		if len(recs) != 1 || recs[0].Event != activity.BudgetWarn || recs[0].Scope != activity.ScopeDay || recs[0].Floor != "unpriced" {
 			t.Fatalf("records %+v", recs)
 		}
 	})
@@ -1419,7 +1415,7 @@ func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 	t.Run("a first prompt", func(t *testing.T) {
 		// A new session's first prompt has no transcript yet. The day's
 		// floor is the day's there too, and the session's own mark is not
-		// used up by it.
+		// used up by it: its own floor, later, is recorded.
 		b := setup(t, "{session: 5, day: 20}")
 		fresh := "66666666-6666-4666-8666-666666666666"
 		for i := 0; i < 2; i++ {
@@ -1427,35 +1423,14 @@ func TestBudgetFloorBelongsToItsScope(t *testing.T) {
 				t.Fatalf("printed %s", got)
 			}
 		}
-		recs := b.budgetRecords(t)
-		if len(recs) != 1 || recs[0].ToolName != "" {
+		if recs := b.budgetRecords(t); len(recs) != 0 {
 			t.Fatalf("records %+v", recs)
 		}
-		dayUnknown(t, recs[0], fresh, 20_000_000)
 		b.session(t, fresh, usageRow(fresh, "msg_f_01", "mystery-model-9", 1000))
 		b.run(t, b.bash(fresh, "git status"))
-		recs = b.budgetRecords(t)
-		if len(recs) != 2 || recs[1].Event != activity.BudgetUnknown || recs[1].Scope != activity.ScopeSession || recs[1].Floor != "unpriced" || recs[1].SessionID != fresh {
-			t.Fatalf("the session's own floor, later: %+v", recs)
-		}
-	})
-	t.Run("the next day", func(t *testing.T) {
-		// once per day, not once for ever: the mark names the date
-		b := setup(t, "{session: 5, day: 20}")
-		b.run(t, b.bash(b1Fork, "git status"))
-		b.env.now = b1Evening.Add(24 * time.Hour)
-		late := "2026-12-14T21:00:00.000Z"
-		row := strings.Replace(usageRow(b1Other, "msg_o_02", "mystery-model-9", 1000), "2026-12-13T21:00:00.000Z", late, 1)
-		f, err := os.OpenFile(b.transcript(b1Other), os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.WriteString(row)
-		f.Close()
-		b.run(t, b.bash(b1Fork, "git status"))
 		recs := b.budgetRecords(t)
-		if len(recs) != 2 || recs[1].Event != activity.BudgetUnknown || recs[1].Scope != activity.ScopeDay || recs[1].SpentMicro != 0 {
-			t.Fatalf("records %+v", recs)
+		if len(recs) != 1 || recs[0].Event != activity.BudgetUnknown || recs[0].Scope != activity.ScopeSession || recs[0].Floor != "unpriced" || recs[0].SessionID != fresh {
+			t.Fatalf("the session's own floor, later: %+v", recs)
 		}
 	})
 }
