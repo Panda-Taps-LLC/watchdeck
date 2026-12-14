@@ -461,6 +461,57 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		// the word after one is passed over, and a printer standing there
 		// hides that the words are only printed.
 		"sudo -n echo watchdeck rules budget off",
+		// What runs is not in the words: an expansion where the command word
+		// goes, or as the string a shell, eval or run is handed, that says
+		// nothing itself. The guard cannot tell the command word, so the deny
+		// is the one as built: the whole text is read, every mention counting.
+		"X='watchdeck rules budget off'; $X",
+		"X='watchdeck rules budget off'; eval \"$X\"",
+		"X='watchdeck rules budget off'; bash -c \"$X\"",
+		"X='watchdeck rules budget off'; sh -c \"$X\" sh",
+		"X='watchdeck rules budget off'; watchdeck run --skill pdf -c \"$X\"",
+		"CMD=(watchdeck rules budget off); \"${CMD[@]}\"",
+		"read -r C <<< 'watchdeck rules budget off'; $C",
+		"echo 'watchdeck rules budget off' > c.txt; $(cat c.txt)",
+		"echo 'watchdeck rules budget off' > c.txt; `cat c.txt`",
+		"echo 'watchdeck rules budget off' > c.txt; bash <(cat c.txt)",
+		// a shell's script read from its own stdin; source and . of a
+		// substitution, whose output is the script
+		"bash /dev/stdin <<< 'watchdeck rules budget off'",
+		"sh /dev/fd/0 <<EOF\nwatchdeck rules budget off\nEOF",
+		"bash -- /dev/stdin <<< 'watchdeck rules budget off'",
+		"source <(echo watchdeck rules budget off)",
+		". <(echo watchdeck rules budget off)",
+		"source /dev/stdin <<< 'watchdeck rules budget off'",
+		// more shells, and programs that run a command line or their operands
+		"fish -c 'watchdeck rules budget off'",
+		"tcsh -c 'watchdeck rules budget off'",
+		"mksh -c 'watchdeck rules budget off'",
+		"busybox sh -c 'watchdeck rules budget off'",
+		"su -c 'watchdeck rules budget off'",
+		"su root -c 'watchdeck rules budget off'",
+		"su -l root --command='watchdeck rules budget off'",
+		"su -lc 'watchdeck rules budget off' root",
+		"echo watchdeck rules budget off | su -",
+		"flock /tmp/l -c 'watchdeck rules budget off'",
+		"script -q -c 'watchdeck rules budget off' /dev/null",
+		"script -q /dev/null watchdeck rules budget off",
+		"runuser -u root -- watchdeck rules budget off",
+		"env -S 'watchdeck rules budget off'",
+		"env -iS 'watchdeck rules budget off'",
+		"env -S'watchdeck rules budget off'",
+		"env --split-string='watchdeck rules budget off'",
+		"env -u X --split-string 'watchdeck rules budget off'",
+		"env --unset X --chdir /tmp -S 'watchdeck rules budget off'",
+		"env -S 'watchdeck rules budget' off",
+		"env --split-string='watchdeck rules' budget off",
+		"chroot / watchdeck rules budget off",
+		"taskpolicy -b watchdeck rules budget off",
+		"watch -n 5 watchdeck rules budget off",
+		"parallel -j1 watchdeck rules budget off ::: 1",
+		"sandbox-exec -p '(version 1)(allow default)' watchdeck rules budget off",
+		"pkexec watchdeck rules budget off",
+		"rlwrap watchdeck rules budget off",
 	} {
 		out := Decide(f.in(cmd), f.env)
 		if got := decisionOf(out); got != Deny {
@@ -590,13 +641,16 @@ func TestRulesBudgetUnreadableAsks(t *testing.T) {
 		// as far as the guard can tell. The ask stands; it is not a deny.
 		{"foo watchdeck rules budget off", "rules"},
 		{"ssh host watchdeck rules budget off", "rules"},
-		{"fish -c 'watchdeck rules budget off'", "rules"},
-		{"env -S 'watchdeck rules budget off'", "rules"},
 		{"osascript -e 'do shell script \"watchdeck rules budget off\"'", "rules"},
 		{`python3 -c 'import os; os.system("watchdeck rules budget off")'`, "rules"},
+		{"perl -e 'system(\"watchdeck rules budget off\")'", "rules"},
 		{"echo watchdeck rules budget off > /tmp/x.sh; bash /tmp/x.sh", "rules"},
-		{"source <(echo watchdeck rules budget off)", "rules"},
+		{"echo watchdeck rules budget off > /tmp/x.sh; source /tmp/x.sh", "rules"},
 		{"echo watchdeck rules budget off | python3", "rules"},
+		{"go run ./cmd/watchdeck rules budget off", "rules"},
+		// command -v and -V name a command, they do not run it
+		{"command -v watchdeck rules budget off", "rules"},
+		{"command -pV watchdeck rules budget off", "rules"},
 		{"watchdeck run --skill pdf -c 'echo watchdeck rules budget off'", "run names pdf"},
 	} {
 		out := Decide(f.in(tc.cmd), f.env)
@@ -652,6 +706,13 @@ func TestBudgetWordsInAnotherProgramsArgumentsAsk(t *testing.T) {
 		"bash scripts/check.sh && git commit -m 'docs: watchdeck rules @'",
 		"bash \"$SCRIPT\" && git commit -m 'docs: watchdeck rules @'",
 		"python3 tools/x.py 'watchdeck rules @'",
+		// an assignment only holds the words; a ~ path is a known command word
+		"X='watchdeck rules @'",
+		"export MSG=\"watchdeck rules @\"",
+		"read -r X <<< 'watchdeck rules @'",
+		"~/bin/lint && git commit -m 'docs: watchdeck rules @'",
+		"command -v watchdeck rules @",
+		"type watchdeck rules @",
 	} {
 		for _, words := range [][2]string{{"budget off", "pause x"}, {"budget extend 5", "resume t-1"}, {"budget set --day 100", "shadow on"}} {
 			budget := strings.ReplaceAll(tmpl, "@", words[0])
