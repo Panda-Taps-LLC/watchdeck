@@ -8,7 +8,6 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/money"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/spend"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
 // The spend budget stage (Plan 11, DESIGN section 21). The user policy
@@ -26,12 +25,15 @@ import (
 //     session and cap, the next tool call's answer carries a systemMessage;
 //     the pipeline's own answer is otherwise untouched. A prompt never
 //     warns.
-//   - record unknown, once per session: the figure could not be counted
-//     (no transcript, one outside the projects dir, one that cannot be
-//     read), or it is only a floor (a model without a list price, a line or
-//     a usage block that was skipped, a read the deadline cut short, a day
-//     figure that does not cover every session). A floor is judged as it
-//     stands. An error never stops anything: the stage then has no opinion.
+//   - record unknown: the session's figure could not be counted (no
+//     transcript, one outside the projects dir, one that cannot be read),
+//     or it is only a floor (a model without a list price, a line or a
+//     usage block that was skipped, a read the deadline cut short): once
+//     per session, with scope session. With a day cap, a day figure that
+//     is a floor for a reason outside this session (another session's
+//     model, a sweep that did not cover every session): once per day, with
+//     scope day. A floor is judged as it stands. An error never stops
+//     anything: the stage then has no opinion.
 //   - nothing.
 //
 // It never answers allow or ask and never changes the pipeline's permission
@@ -145,20 +147,28 @@ func budgetStage(in Input, env Env, lp loadedPolicy, prompt bool) (b budgetResul
 		unknown(spend.CauseOf(err), 0)
 		return b
 	}
-	floor := fig.Floor
-	if caps.Day <= 0 {
-		// Without a day cap only the session's own figure is judged: what
-		// the day's ledger says about other sessions is no floor of it.
-		floor &^= spend.DayIncomplete | spend.Unpriced
-		if _, unpriced := tally.Cost(fig.Rows); len(unpriced) > 0 {
-			floor |= spend.Unpriced
-		}
+	// A floor belongs to the figure it is about. The session's own (its
+	// files could not be counted whole) is recorded once per session and
+	// stands on the session's records. What only the day's figure suffers
+	// from (another session's model without a list price, a sweep that did
+	// not finish) is no floor of this session: with a day cap it is
+	// recorded once per day, with scope day, and stands on the day's
+	// records; without one it concerns nothing that is judged.
+	own, day := fig.SessionFloor, fig.Floor
+	if own != 0 {
+		unknown(own, fig.Session)
 	}
-	if floor != 0 {
-		unknown(floor, fig.Session)
+	if caps.Day > 0 && day&^own != 0 && spend.Mark(env.StateDir, "unknown:day:"+fig.Date) {
+		note(budgetNote{Event: activity.BudgetUnknown, Scope: activity.ScopeDay, Spent: fig.Day, Cap: caps.Day, Floor: day.String()})
+	}
+	floorOf := func(scope string) string {
+		if scope == spend.ScopeDay {
+			return day.String()
+		}
+		return own.String()
 	}
 	if verdict := spend.Judge(fig, caps); verdict.Event == spend.EventStop {
-		n := budgetNote{Event: activity.BudgetStop, Scope: verdict.Scope, Spent: verdict.Spent, Cap: verdict.Cap, Floor: floor.String()}
+		n := budgetNote{Event: activity.BudgetStop, Scope: verdict.Scope, Spent: verdict.Spent, Cap: verdict.Cap, Floor: floorOf(verdict.Scope)}
 		if shadow {
 			if spend.Mark(env.StateDir, budgetKey("shadow-stop", verdict.Scope, in.SessionID, fig.Date)) {
 				note(n)
@@ -178,7 +188,7 @@ func budgetStage(in Input, env Env, lp loadedPolicy, prompt bool) (b budgetResul
 		if w.Event != spend.EventWarn || !spend.Mark(env.StateDir, budgetKey("warn", w.Scope, in.SessionID, fig.Date)) {
 			continue
 		}
-		note(budgetNote{Event: activity.BudgetWarn, Scope: w.Scope, Spent: w.Spent, Cap: w.Cap, Floor: floor.String()})
+		note(budgetNote{Event: activity.BudgetWarn, Scope: w.Scope, Spent: w.Spent, Cap: w.Cap, Floor: floorOf(w.Scope)})
 		if shadow {
 			continue
 		}
