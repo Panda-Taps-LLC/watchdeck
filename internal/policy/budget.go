@@ -35,8 +35,10 @@ type BudgetView struct {
 
 // mergeBudget is the budget NewAt keeps: the user file's block with its
 // session cap lowered by the project file's (never raised, never created).
-// A project file cannot give a person a budget, set the day cap or move
-// the warning threshold; each of those is reported through warn.
+// A project file cannot give a person a budget, raise the session cap, set
+// the day cap or move the warning threshold; each of those is reported
+// through warn (`policy check` prints them). The comparison is with the cap
+// in the user file, before any extra.
 func mergeBudget(user, project *manifest.Budget, warn func(field, reason string)) *manifest.Budget {
 	if project != nil {
 		if project.DayMicro != 0 {
@@ -45,8 +47,12 @@ func mergeBudget(user, project *manifest.Budget, warn func(field, reason string)
 		if project.WarnPercent != 0 {
 			warn("budget.warn", "only the user file can set the warning threshold")
 		}
-		if user == nil && project.SessionMicro != 0 {
+		switch {
+		case project.SessionMicro == 0:
+		case user == nil:
 			warn("budget.session", "applies only when your own file sets a budget")
+		case user.SessionMicro != 0 && project.SessionMicro > user.SessionMicro:
+			warn("budget.session", "higher than yours; a project file can only lower it")
 		}
 	}
 	if user == nil {

@@ -361,15 +361,31 @@ func TestBudgetProjectFile(t *testing.T) {
 	if v, ok := p.Budget("s"); !ok || v.SessionMicro != 2_000_000 || v.DayMicro != 20_000_000 || len(ws) != 0 {
 		t.Fatalf("lower: %+v %v %+v", v, ok, ws)
 	}
-	// never raises
+	// never raises, and says the project's higher cap is ignored (review
+	// of T2: `policy check` was silent about it)
 	p, ws = NewAt(now, budget(5_000_000, 20_000_000, 0), budget(50_000_000, 0, 0))
-	if v, _ := p.Budget("s"); v.SessionMicro != 5_000_000 || len(ws) != 0 {
+	if v, _ := p.Budget("s"); v.SessionMicro != 5_000_000 || len(ws) != 1 || !warned(ws, "budget.session") {
 		t.Fatalf("raise: %+v %+v", v, ws)
 	}
+	if got, want := ws[0].String(), "project policy ignored: budget.session (higher than yours; a project file can only lower it)"; got != want {
+		t.Fatalf("warning %q, want %q", got, want)
+	}
+	// the same cap changes nothing and ignores nothing
+	p, ws = NewAt(now, budget(5_000_000, 20_000_000, 0), budget(5_000_000, 0, 0))
+	if v, _ := p.Budget("s"); v.SessionMicro != 5_000_000 || len(ws) != 0 {
+		t.Fatalf("equal: %+v %+v", v, ws)
+	}
+	// an extra of yours does not make the project's cap "lower": the
+	// comparison is with the cap in your file
+	ux := budget(5_000_000, 0, 0)
+	ux.File.Temporary = []manifest.Temporary{{ID: "t-00000001", Kind: manifest.TempBudgetExtra, Session: "s", ExtraMicro: 3_000_000, Added: now.Add(-time.Hour), Until: now.Add(time.Hour)}}
+	if _, ws = NewAt(now, ux, budget(6_000_000, 0, 0)); !warned(ws, "budget.session") {
+		t.Fatalf("higher than the file's cap, under cap plus extra: %+v", ws)
+	}
 	// the person has a day cap only: the project's session cap applies
-	p, _ = NewAt(now, budget(0, 20_000_000, 0), budget(2_000_000, 0, 0))
-	if v, ok := p.Budget("s"); !ok || v.SessionMicro != 2_000_000 || v.DayMicro != 20_000_000 {
-		t.Fatalf("day-only user: %+v %v", v, ok)
+	p, ws = NewAt(now, budget(0, 20_000_000, 0), budget(2_000_000, 0, 0))
+	if v, ok := p.Budget("s"); !ok || v.SessionMicro != 2_000_000 || v.DayMicro != 20_000_000 || len(ws) != 0 {
+		t.Fatalf("day-only user: %+v %v %+v", v, ok, ws)
 	}
 	// day and warn from the project are ignored and reported
 	p, ws = NewAt(now, budget(5_000_000, 20_000_000, 70), budget(2_000_000, 1_000_000, 10))

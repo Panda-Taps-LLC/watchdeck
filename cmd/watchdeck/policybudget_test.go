@@ -15,7 +15,8 @@ import (
 // for the budget in force (the caps as the hook will apply them, the
 // warning threshold, a pause, extras), says when the project file lowers
 // the session cap, and lists the project keys that are ignored: a day cap,
-// a warning threshold, and any budget at all when your own file has none.
+// a warning threshold, a session cap higher than yours, and any budget at
+// all when your own file has none.
 // A budget the parser refuses is "invalid" with exit 1 and no value echoed.
 func TestPolicyCheckBudget(t *testing.T) {
 	e := newTestEnv(t)
@@ -99,11 +100,21 @@ func TestPolicyCheckBudget(t *testing.T) {
 	if strings.Contains(out, "budget.session") || strings.Contains(out, "ok: no warnings") {
 		t.Fatalf("a lowering session cap was reported as ignored:\n%s", out)
 	}
-	// a higher project cap changes nothing and is not a warning
-	write(project, "version: 2\nbudget: {session: 50}\n")
+	// a higher project cap changes nothing, and the check says it is
+	// ignored (review of T2: it printed "ok: no warnings")
+	write(project, "version: 2\nbudget: {session: 77.77}\n")
 	out = check(0)
-	if got, want := budgetLine(out), "budget:       session $5.00, day $20.00, warning at 80%"; got != want || !strings.Contains(out, "ok: no warnings") {
+	if got, want := budgetLine(out), "budget:       session $5.00, day $20.00, warning at 80%"; got != want {
 		t.Fatalf("higher project cap: %q\n%s", got, out)
+	}
+	if !strings.Contains(out, "warning: project policy ignored: budget.session (higher than yours; a project file can only lower it)\n") ||
+		strings.Contains(out, "ok: no warnings") || strings.Contains(out, "77.77") {
+		t.Fatalf("higher project cap is not reported, or its value is echoed:\n%s", out)
+	}
+	// the same cap as yours: nothing is ignored
+	write(project, "version: 2\nbudget: {session: 5}\n")
+	if out = check(0); !strings.Contains(out, "ok: no warnings") {
+		t.Fatalf("equal project cap:\n%s", out)
 	}
 	// your budget has a day cap only: the project's session cap applies
 	write(user, "version: 2\nbudget: {day: 20}\n")
