@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"math/rand"
 	"os"
@@ -1469,5 +1470,205 @@ func TestBudgetOwnFloorIsTheSessions(t *testing.T) {
 		if r := recs[0]; r.Event != activity.BudgetUnknown || r.Scope != activity.ScopeSession || r.Floor != "unpriced" || r.SpentMicro != fig.Session || r.CapMicro != 5_000_000 || r.SessionID != id {
 			t.Fatalf("%s: record %+v (the session has spent %d)", budget, r, fig.Session)
 		}
+	}
+}
+
+// TestBudgetSweepsOnAPromptOnly (R24): a tool call counts its own session
+// and reads the day's ledger; it does not walk the projects dir for
+// sessions no hook call has counted. A prompt does. So a session that
+// exists only as a file is in the day's figure from the next prompt on.
+func TestBudgetSweepsOnAPromptOnly(t *testing.T) {
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\nbudget: {day: 0.02}\n") // the day stands at 0.0086; the warning is at 0.016
+	if got := b.run(t, b.bash(b1Parent, "git status")); got != "" {
+		t.Fatalf("under the day cap: %s", got)
+	}
+	// a session no hook call has seen spends past the cap
+	b.session(t, b1Other, usageRow(b1Other, "msg_o_01", "claude-haiku-5-5", 100000))
+	if fig, err := spend.Fold(spend.Options{StateDir: t.TempDir(), ProjectsDir: b.projects, Now: b1Evening, Loc: time.UTC}, b.transcript(b1Other)); err != nil || fig.Session < 20000 {
+		t.Fatalf("the new session's figure %+v, %v: the test proves nothing", fig, err)
+	}
+	for i := 0; i < 2; i++ {
+		if got := b.run(t, b.bash(b1Parent, "git status")); got != "" {
+			t.Fatalf("a tool call swept the projects dir: %s", got)
+		}
+	}
+	if recs := b.budgetRecords(t); len(recs) != 0 {
+		t.Fatalf("records %+v", recs)
+	}
+	block := decodeOutput(t, b.run(t, b.prompt(b1Parent)))
+	if block.Decision != "block" || !strings.Contains(block.Reason, "today's $0.02 spend budget is used up") {
+		t.Fatalf("a prompt did not sweep: %+v", block)
+	}
+	// and the ledger has it now: the next tool call stops without a sweep
+	if o := decodeOutput(t, b.run(t, b.bash(b1Parent, "git status"))); o.Continue == nil || *o.Continue || !strings.Contains(o.StopReason, "today's $0.02 spend budget is used up") {
+		t.Fatalf("after the prompt's sweep: %+v", o)
+	}
+}
+
+// TestBudgetKeepsTheDayLedgerWithoutADayCap (R24): with a session cap
+// alone the stage still gives each session's messages to the day's ledger,
+// so a day cap set later in the day starts from what was spent, not from
+// nothing, and no later sweep has to count the sessions again.
+func TestBudgetKeepsTheDayLedgerWithoutADayCap(t *testing.T) {
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\nbudget: {session: 5}\n")
+	if got := b.run(t, b.bash(b1Fork, "git status")); got != "" {
+		t.Fatalf("under the cap: %s", got)
+	}
+	// reading the ledger alone (no sweep, nothing written)
+	fig, err := spend.Today(spend.Options{StateDir: b.state, ProjectsDir: b.projects, Now: b1Evening, Loc: time.UTC})
+	if err != nil || fig.Day != b1DayMicro || fig.Floor != 0 {
+		t.Fatalf("the day's ledger after a session-only budget's call: %+v, %v", fig, err)
+	}
+	b.writeUser(t, "version: 2\nbudget: {session: 5, day: 0.008}\n")
+	if o := decodeOutput(t, b.run(t, b.bash(b1Parent, "git status"))); o.Continue == nil || *o.Continue || !strings.Contains(o.StopReason, "today's $0.008 spend budget is used up") {
+		t.Fatalf("a day cap set later: %+v", o)
+	}
+}
+
+// TestBudgetDeadlineCutsTheFold (R24): the stage always counts under a
+// deadline, well inside the hook's watchdog. A read the deadline cuts
+// short is a floor: recorded once as unknown with the cause and what was
+// counted, judged as it stands (here: already over a small cap), and the
+// next calls go on from where the last one stopped until the figure is
+// the whole one.
+func TestBudgetDeadlineCutsTheFold(t *testing.T) {
+	if budgetDeadline != 1500*time.Millisecond || budgetDeadline >= DecideTimeout/2+time.Millisecond {
+		t.Fatalf("the stage's deadline is %s under a watchdog of %s", budgetDeadline, DecideTimeout)
+	}
+	defer func(d time.Duration) { budgetDeadline = d }(budgetDeadline)
+	b := newBudgetFx(t)
+	id := "88888888-8888-4888-8888-888888888888"
+	// spend looks at the clock once per MiB read: three and a bit of them
+	var rows strings.Builder
+	for n := 0; rows.Len() < 3<<20+1<<18; n++ {
+		rows.WriteString(usageRow(id, fmt.Sprintf("msg_d_%06d", n), "claude-haiku-5-5", 10))
+	}
+	b.session(t, id, rows.String())
+	whole, err := spend.Fold(spend.Options{StateDir: t.TempDir(), ProjectsDir: b.projects, Now: b1Evening, Loc: time.UTC, WantDay: true, Deadline: time.Now().Add(time.Minute)}, b.transcript(id))
+	if err != nil || whole.Floor != 0 || whole.Session <= 0 {
+		t.Fatalf("the whole session: %+v, %v", whole, err)
+	}
+	b.writeUser(t, "version: 2\nbudget: {session: 0.0001}\n")
+
+	budgetDeadline = -time.Hour // every call's deadline has passed when it starts
+	var last int64
+	calls := 0
+	for {
+		o := decodeOutput(t, b.run(t, b.bash(id, "git status")))
+		calls++
+		if o.Continue == nil || *o.Continue {
+			t.Fatalf("call %d: a floor over the cap did not stop: %+v", calls, o)
+		}
+		recs := b.budgetRecords(t)
+		stop := recs[len(recs)-1]
+		if stop.Event != activity.BudgetStop || stop.SpentMicro < last || stop.SpentMicro > whole.Session {
+			t.Fatalf("call %d: stop record %+v after %d of %d", calls, stop, last, whole.Session)
+		}
+		if calls == 1 {
+			// the first call: cut short, said once, with what was counted
+			if len(recs) != 2 || recs[0].Event != activity.BudgetUnknown || recs[0].Scope != activity.ScopeSession || recs[0].Floor != "deadline" ||
+				recs[0].SpentMicro <= 0 || recs[0].SpentMicro >= whole.Session || stop.Floor != "deadline" || stop.SpentMicro != recs[0].SpentMicro {
+				t.Fatalf("the first call under a passed deadline: %+v (the whole is %d)", recs, whole.Session)
+			}
+		}
+		if stop.Floor == "" {
+			if stop.SpentMicro != whole.Session {
+				t.Fatalf("call %d: read to the end at %d, the whole is %d", calls, stop.SpentMicro, whole.Session)
+			}
+			break
+		}
+		if stop.Floor != "deadline" || (calls > 1 && stop.SpentMicro == last) {
+			t.Fatalf("call %d: floor %q, %d after %d: no progress", calls, stop.Floor, stop.SpentMicro, last)
+		}
+		last = stop.SpentMicro
+		if calls > 40 {
+			t.Fatal("the read never finished")
+		}
+	}
+	if calls < 3 {
+		t.Fatalf("the read finished in %d calls: the deadline did not bite", calls)
+	}
+	unknowns := 0
+	for _, r := range b.budgetRecords(t) {
+		if r.Event == activity.BudgetUnknown {
+			unknowns++
+		}
+	}
+	if unknowns != 1 {
+		t.Fatalf("%d unknown records, want one per session", unknowns)
+	}
+}
+
+// TestBudgetWithoutAStateDirTouchesNothing: with no state dir the stage
+// has nowhere to keep figures and marks, so it has no opinion. It must not
+// fall back to a path under the working directory, which is the person's
+// project.
+func TestBudgetWithoutAStateDirTouchesNothing(t *testing.T) {
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\nbudget: {session: 0.0001, day: 0.0001}\n")
+	wd := t.TempDir()
+	t.Chdir(wd)
+	b.env.StateDir = ""
+	n := budgetWork(t)
+	for _, in := range []Input{b.bash(b1Fork, "git status"), b.call(b1Fork, "Task", nil), b.prompt(b1Fork)} {
+		if got := b.run(t, in); got != "" {
+			t.Fatalf("without a state dir: %s", got)
+		}
+	}
+	if entries, err := os.ReadDir(wd); err != nil || len(entries) != 0 {
+		t.Fatalf("the stage wrote under the working directory: %v, %v", entries, err)
+	}
+	if *n != 0 || len(b.budgetRecords(t)) != 0 {
+		t.Fatalf("work %d, records %+v", *n, b.budgetRecords(t))
+	}
+}
+
+// TestBudgetRecordCapIsTheCapInForce: cap_micro on a stop or a warn record
+// is the cap that was judged for that session: the person's cap, lowered
+// by the project file, plus that session's extras; for the day, the day
+// cap plus that session's extras. Day-scope warn records exist beside
+// session-scope ones. (The dashboard's notification ids are built from
+// scope and cap_micro.)
+func TestBudgetRecordCapIsTheCapInForce(t *testing.T) {
+	extra := "temporary:\n" + budgetTemp("t-0000e001", "budget_extra", "session: "+b1Fork+", extra: 0.002")
+	// lowered by the project, raised by the session's extra: 0.004 + 0.002
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\nbudget: {session: 5}\n"+extra)
+	b.writeProject(t, "version: 2\nbudget: {session: 0.004}\n")
+	o := decodeOutput(t, b.run(t, b.bash(b1Fork, "git status")))
+	if o.Continue == nil || *o.Continue || !strings.Contains(o.StopReason, "its $0.006 spend budget") {
+		t.Fatalf("stop %+v", o)
+	}
+	// the parent has no extra: 0.004, and 0.0028 of it is under the warning
+	if got := b.run(t, b.bash(b1Parent, "git status")); got != "" {
+		t.Fatalf("the parent: %s", got)
+	}
+	recs := b.budgetRecords(t)
+	if len(recs) != 1 || recs[0].Event != activity.BudgetStop || recs[0].Scope != activity.ScopeSession || recs[0].CapMicro != 6000 || recs[0].SpentMicro != b1ForkMicro || recs[0].Temporary != "t-0000e001" {
+		t.Fatalf("records %+v", recs)
+	}
+
+	// the day: 0.008 for everyone, 0.008 + 0.002 for the session with the extra
+	d := newBudgetFx(t)
+	d.writeUser(t, "version: 2\nbudget: {day: 0.008}\n"+extra)
+	o = decodeOutput(t, d.run(t, d.bash(b1Fork, "git status")))
+	if o.Continue != nil || !strings.Contains(o.SystemMessage, "of the day's $0.01 spend budget") {
+		t.Fatalf("the session with the extra: %+v", o)
+	}
+	o = decodeOutput(t, d.run(t, d.bash(b1Parent, "git status")))
+	if o.Continue == nil || *o.Continue || !strings.Contains(o.StopReason, "today's $0.008 spend budget is used up") {
+		t.Fatalf("the session without: %+v", o)
+	}
+	recs = d.budgetRecords(t)
+	if len(recs) != 2 {
+		t.Fatalf("records %+v", recs)
+	}
+	if r := recs[0]; r.Event != activity.BudgetWarn || r.Scope != activity.ScopeDay || r.CapMicro != 10000 || r.SpentMicro != b1DayMicro || r.SessionID != b1Fork || r.Temporary != "t-0000e001" {
+		t.Fatalf("the day's warn record: %+v", r)
+	}
+	if r := recs[1]; r.Event != activity.BudgetStop || r.Scope != activity.ScopeDay || r.CapMicro != 8000 || r.SpentMicro != b1DayMicro || r.SessionID != b1Parent || r.Temporary != "" {
+		t.Fatalf("the day's stop record: %+v", r)
 	}
 }

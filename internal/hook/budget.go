@@ -52,8 +52,8 @@ import (
 
 // budgetDeadline bounds the counting of one call, well inside the hook's
 // watchdog (DecideTimeout). What was read by then is kept and the next
-// call goes on from there.
-const budgetDeadline = 1500 * time.Millisecond
+// call goes on from there. A variable so tests can make it pass.
+var budgetDeadline = 1500 * time.Millisecond
 
 // testBudgetWork, when set (tests only), runs each time the stage goes
 // past its checks and is about to touch the filesystem.
