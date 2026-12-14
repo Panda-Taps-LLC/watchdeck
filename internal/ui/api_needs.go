@@ -37,11 +37,40 @@ type needsJSON struct {
 // Pausable is true when the item can be allowed for a while, and AllowFor
 // says for which ("session", "1h"; never null), from rulebook.AllowFor
 // (Plan 08 R10, R11): the page shows its allow buttons from these.
+//
+// A budget item (kind budget, Plan 11 R15) carries its numbers in budget
+// and has no fix. Its allow words mean something else: "session" adds
+// budget.extra_micro to the budget of the session the item names, and "1h"
+// pauses the budget for every session for an hour. Actions lists the POST
+// actions the item takes, in the order the page offers them (never null):
+// for a budget warn or stop "allow" (when AllowFor is not empty) and
+// "acknowledge" (not now); for a budget item that says the spend could not
+// be counted, "acknowledge" alone. A budget item is never dismissed and
+// has no rule to add. For every other kind Actions is what the route has
+// always taken: add_rule with a fix, allow when pausable, acknowledge and
+// dismiss.
 type needItem struct {
 	rulebook.Item
 	Fixes    []fixJSON `json:"fixes"`
 	Pausable bool      `json:"pausable"`
 	AllowFor []string  `json:"allow_for"`
+	Actions  []string  `json:"actions"`
+}
+
+// needActions is needItem.Actions for it.
+func needActions(it rulebook.Item, fixes []fixJSON, allow []string) []string {
+	out := []string{}
+	if it.Kind != rulebook.ItemBudget && len(fixes) > 0 {
+		out = append(out, rulebook.ResolveAddRule)
+	}
+	if len(allow) > 0 {
+		out = append(out, rulebook.ResolveAllow)
+	}
+	out = append(out, rulebook.ResolveAcknowledge)
+	if it.Kind != rulebook.ItemBudget {
+		out = append(out, rulebook.ResolveDismiss)
+	}
+	return out
 }
 
 // fixJSON is one fix. Steps and Files are every step's sentence and every
@@ -99,7 +128,8 @@ func (s *Server) handleNeeds(w http.ResponseWriter, r *http.Request) {
 		if allow == nil {
 			allow = []string{}
 		}
-		out.Items = append(out.Items, needItem{Item: it, Fixes: fixesFor(in, it.Project, it.Fix, s.opts.Paths.Home, s.projectScopeOK), Pausable: len(allow) > 0, AllowFor: allow})
+		fixes := fixesFor(in, it.Project, it.Fix, s.opts.Paths.Home, s.projectScopeOK)
+		out.Items = append(out.Items, needItem{Item: it, Fixes: fixes, Pausable: len(allow) > 0, AllowFor: allow, Actions: needActions(it, fixes, allow)})
 	}
 	out.Count = len(out.Items)
 	nonce, err := s.issueNonce(purposeNeeds)
@@ -234,11 +264,24 @@ type needsResult struct {
 //	             later items with the same kind, what and why stay out
 //	allow        rulebook.Allow for "for" (session | 1h): an ask's rules
 //	             paused, or a skill's request granted for an hour; then
-//	             an allow resolution naming the temporaries (Plan 08)
+//	             an allow resolution naming the temporaries (Plan 08).
+//	             On a budget item (Plan 11 R15, R28) it is
+//	             rulebook.AllowBudget: "session" adds one extra for the
+//	             session the item names (the amount is the item's
+//	             budget.extra_micro, worked out here, never sent by the
+//	             page), "1h" pauses the budget for an hour; the allow
+//	             resolution and the acknowledgements of the other items
+//	             the write answers are appended under the settings lock,
+//	             which is taken before the policy file's (R26)
 //	undo         rulebook.Undo: cancels the latest resolution in force
 //	             (removing the rules an add_rule wrote, an everywhere
 //	             fix's intent as RemoveIntent does, ending an allow's
 //	             temporaries) and reopens it
+//
+// A budget item takes allow, acknowledge ("not now") and undo; add_rule
+// and dismiss are a 400 (it has no rule to add, and a dismiss would have
+// to hide every later stop). An undo of its allow ends exactly the
+// temporary that allow wrote.
 //
 // The others need the id in the open list, read as GET /api/needs
 // reads it (404 otherwise); undo looks at the resolutions instead, and
@@ -377,6 +420,21 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 			resolution.IntentID = rulebook.IntentFor(req)
 		}
 	case rulebook.ResolveAllow:
+		if item.Kind == rulebook.ItemBudget {
+			res, err := rulebook.AllowBudget(s.budgetInput(), item, body.For)
+			if errors.Is(err, rulebook.ErrAllowRefused) {
+				writeJSON(w, http.StatusConflict, writeErrBody{Error: err.Error(), Nonce: fresh})
+				return
+			}
+			if err != nil {
+				budgetFail(w, err, fresh)
+				return
+			}
+			br := s.budgetResultOf(s.budgetInput(), res)
+			out.Written, out.Backups, out.TemporaryIDs = br.Written, br.Backups, br.TemporaryIDs
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
 		ids, err := rulebook.Allow(in, item, body.For)
 		if errors.Is(err, rulebook.ErrAllowRefused) || errors.Is(err, rulebook.ErrNotPausable) {
 			writeJSON(w, http.StatusConflict, writeErrBody{Error: err.Error(), Nonce: fresh})
@@ -389,6 +447,10 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 		out.TemporaryIDs = ids
 		resolution.TemporaryIDs = ids
 	case rulebook.ResolveDismiss:
+		if item.Kind == rulebook.ItemBudget {
+			writeJSON(w, http.StatusBadRequest, writeErrBody{Error: "a budget item is not dismissed; acknowledge it instead", Nonce: fresh})
+			return
+		}
 		resolution.Signature = rulebook.Signature(item)
 	}
 	err = claudesettings.Locked(stateDir, func() error { return rulebook.Resolve(stateDir, resolution) })

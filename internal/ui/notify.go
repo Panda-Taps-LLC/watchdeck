@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/notify"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
@@ -99,17 +100,49 @@ func (s *Server) NotifyOnce(ctx context.Context) {
 	}
 	out := make([]notify.Item, 0, len(items))
 	for _, it := range items {
-		out = append(out, notify.Item{ID: it.ID, Title: notifyTitle, Body: notifyBody(it)})
+		id := notifyID(it)
+		if id == "" {
+			continue
+		}
+		out = append(out, notify.Item{ID: id, Title: notifyTitle, Body: notifyBody(it)})
 	}
 	s.opts.Notify.Offer(ctx, out)
+}
+
+// notifyID is the id an item is remembered by, "" for an item that is
+// never announced. It is the item's own id, except for a budget item
+// (Plan 11, R19): that item keeps one id while its session goes from a
+// warning to a stop and from one cap to a raised one, and each of those is
+// news once, so its event and its cap are part of what is remembered. A
+// stop repeated at the same cap is not news again. A budget item that only
+// says the spend could not be counted is not announced.
+func notifyID(it rulebook.Item) string {
+	if it.Kind != rulebook.ItemBudget || it.Budget == nil {
+		return it.ID
+	}
+	switch it.Budget.Event {
+	case activity.BudgetWarn, activity.BudgetStop:
+		return it.ID + ":" + it.Budget.Event + ":" + strconv.FormatInt(it.Budget.CapMicro, 10)
+	}
+	return ""
 }
 
 const notifyTitle = paths.BinaryName
 
 // notifyBody is one fixed sentence for the item's kind and the project's
 // last path element. It never includes the call, its target, the reason or
-// anything else read from a transcript or the activity log.
+// anything else read from a transcript or the activity log; for a budget
+// item it includes no amount and no session.
 func notifyBody(it rulebook.Item) string {
+	name := notify.Clean(path.Base(strings.TrimRight(strings.ReplaceAll(it.Project, "\\", "/"), "/")), 40)
+	if name == "." || name == "/" || name == "~" {
+		name = ""
+	}
+	if it.Kind == rulebook.ItemBudget && it.Budget != nil {
+		if body := budgetNotifyBody(it.Budget, name); body != "" {
+			return body
+		}
+	}
 	what := "Something needs you"
 	switch it.Kind {
 	case rulebook.ItemDenial:
@@ -125,8 +158,30 @@ func notifyBody(it rulebook.Item) string {
 	case rulebook.KindLeak:
 		what = "A secret-shaped string appeared in a session"
 	}
-	if name := notify.Clean(path.Base(strings.TrimRight(strings.ReplaceAll(it.Project, "\\", "/"), "/")), 40); name != "" && name != "." && name != "/" && name != "~" {
+	if name != "" {
 		return what + " in " + name + "."
 	}
 	return what + "."
+}
+
+// budgetNotifyBody is the budget's sentence (R19): a session that has used
+// most of its budget, a session stopped at it, or the day's budget
+// reached, which stops every session and so names no project. name is the
+// project's cleaned last path element, "" when unknown.
+func budgetNotifyBody(b *rulebook.BudgetItem, name string) string {
+	who := "A session"
+	if name != "" {
+		who += " in " + name
+	}
+	switch {
+	case b.Event == activity.BudgetWarn && b.Scope == activity.ScopeSession:
+		return who + " has used most of its budget."
+	case b.Event == activity.BudgetWarn && b.Scope == activity.ScopeDay:
+		return "Most of today's budget is used."
+	case b.Event == activity.BudgetStop && b.Scope == activity.ScopeSession:
+		return who + " reached its budget and was stopped."
+	case b.Event == activity.BudgetStop && b.Scope == activity.ScopeDay:
+		return "Today's budget was reached; sessions are stopped."
+	}
+	return ""
 }
