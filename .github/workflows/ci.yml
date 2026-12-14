@@ -139,12 +139,13 @@ jobs:
   fuzz:
     # 20 s per target. A crasher lands in <pkg>/testdata/fuzz/<Target>/<id>
     # and is uploaded; add it to the package's seed corpus with the fix.
-    # None of the four needs a sandbox binary: FuzzGatesNeverAllow skips
-    # Bash and asserts only "never allow", FuzzEval and FuzzParsePolicyFile
-    # are pure, and FuzzSpendIncrementalEqualsCold reads and writes only
-    # under the test's temp dir. The spend target writes files, so about one
-    # input in four reaches new code and would be minimized for the default
-    # 60 s each, past the end of the job: its minimization is bounded.
+    # None of the five needs a sandbox binary: FuzzGatesNeverAllow and
+    # FuzzBudgetNeverAllows skip Bash and assert only "never allow", FuzzEval
+    # and FuzzParsePolicyFile are pure, and FuzzSpendIncrementalEqualsCold
+    # reads and writes only under the test's temp dir. The spend target and
+    # the budget target write files (spend state under temp dirs), so an
+    # input that reaches new code would be minimized for the default 60 s
+    # each, past the end of the job: their minimization is bounded.
     strategy:
       fail-fast: false
       matrix:
@@ -153,6 +154,9 @@ jobs:
             pkg: ./internal/rules
           - target: FuzzGatesNeverAllow
             pkg: ./internal/hook
+          - target: FuzzBudgetNeverAllows
+            pkg: ./internal/hook
+            flags: -fuzzminimizetime=10x
           - target: FuzzParsePolicyFile
             pkg: ./internal/policy
           - target: FuzzSpendIncrementalEqualsCold
