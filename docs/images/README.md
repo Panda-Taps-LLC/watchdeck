@@ -40,6 +40,17 @@ Capture settings:
 
 `sessions-cost.png` was added on 2026-12-05 UTC by a later run of `scripts/screenshots.sh`, with the same flags and `--now 2026-12-05T01:41:06Z`, after the script gained that shot. Only that image was kept from the run; the other seven are the 2026-11-26 ones.
 
+### The spend budget (2026-12-15 UTC)
+
+`rules-budget.png` and `home-budget.png` were added on 2026-12-15 UTC by `scripts/screenshots.sh --only rules-budget --only home-budget`, which took and copied only those two (the other eight were not retaken). Same flags and capture settings as above, with `--now 2026-12-15T01:02:25Z`. The fixture now also holds the spend budget, all synthetic and written by `scripts/fixture-sessions.py`: a budget of $5.00 a session and $50.00 a day with the warning at 80% in `overrides.yaml`, an extra of $2.50 for session A, and three ended sessions in `/Users/you/work/api`, `web` and `data` whose budget records the hook would have written (one stopped at its cap, one warned, one partly from a model with no list price). Today's figure is the dashboard's own count over every fixture session of the day.
+
+| Image | Size | Route and state |
+|---|---|---|
+| `rules-budget.png` | 134 KB | `#/rules` with `rules-budget` (the Spend budget group scrolled to the top, under the last Claude Code rules): the lead, "The budget is on." with "Today ≥ $15.44 of $50.00" (≥ because one session's spend is only a floor) and "Checked on every tool call. Each prompt is checked too." beside Pause for an hour; "Each session is stopped at $5.00.", "All sessions together are stopped at $50.00 a day." and "A notice comes at 80% of a cap.", each with Change…; "One session may spend $2.50 more." with its end time, Open the session and End now; and the Turn off… row |
+| `home-budget.png` | 154 KB | `#/` with `home-budget`: the stopped session's decision sheet open at the top edge over Home (the page's lead card shows "Today ≥ $15.44 of $50.00" at its right): "A session reached its $5.00 budget and was stopped.", "In api, 21 min ago. Allow more for this session, or pause the budget?", the reason box "About $5.04 of its $5.00 budget is spent, at API list prices.", the For popup on This session, the sentence on what the allow does, the file `~/.config/watchdeck/overrides.yaml` with its backup sentence, Not now, Cancel and the filled "Allow $5.00 more for this session"; behind it the Needs list with the stopped and the warned session's rows, each with "Allow $5.00 more for this session…" |
+
+Both were read by eye before they were committed: fixture paths and fixture amounts only.
+
 Every image was reviewed by eye for login names, real paths, tokens and the fake Slack token. They show only fixture paths (`/Users/you/...`, `~/...`), fixture commands and the fixture's own times; no part of the token appears in any of them.
 
 ## Earlier captures (2026-10-14, removed 2026-10-20)
