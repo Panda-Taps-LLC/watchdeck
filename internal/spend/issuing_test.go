@@ -190,3 +190,105 @@ func TestFoldIssuingMemoryBounded(t *testing.T) {
 		})
 	}
 }
+
+// TestFoldIssuingSiblingInASubagentFile: a subagent's file remembers the
+// calls of its newest message that issued any, as the main file does. A
+// later fold with nothing new to read still finds the row of either call
+// of that message, from the state alone. Without this memory the second
+// parallel call of a subagent message would wait the full 250 ms (R48
+// re-check, 2026-12-15).
+func TestFoldIssuingSiblingInASubagentFile(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	path := e.session("-p", "s-1")
+	u := use{in: 2, out: 30, read: 500}
+	c.put(t, path, prompt(noon, "go")+toolRow(noon, "msg_1", modelA, u, "toolu_task"))
+	c.put(t, e.agent("-p", "s-1", "a1"), prompt(noon, "sub")+toolRow(noon, "msg_a1", modelA, u, "toolu_a1", "toolu_a2"))
+	if fig := e.fold(t, path, looking("toolu_a1")); !fig.ToolUseRead {
+		t.Fatalf("the fold that reads the subagent's row: %+v", fig)
+	}
+	// nothing new below, and no recount: each answer comes from the state
+	n := countCold(func() {
+		for _, id := range []string{"toolu_a1", "toolu_a2", "toolu_task"} {
+			if fig := e.fold(t, path, looking(id)); !fig.ToolUseRead {
+				t.Errorf("%s, with nothing new to read: %+v", id, fig)
+			}
+		}
+	})
+	if n != 0 {
+		t.Errorf("%d recounts, want 0", n)
+	}
+}
+
+// TestFoldIssuingMemorySkipsALongID: one tool use id over maxToolUseID
+// among short ones of the same message is found by the fold that reads
+// its row, and it is not kept. The short ones are kept, and the state
+// stays valid, so later folds go on from it. A kept long id would make
+// the state invalid, and every later fold would count the session again
+// from its start (R48 re-check, 2026-12-15).
+func TestFoldIssuingMemorySkipsALongID(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	path := e.session("-p", "s-1")
+	u := use{in: 2, out: 30, read: 500}
+	long := "toolu_" + strings.Repeat("y", maxToolUseID)
+	c.put(t, path, prompt(noon, "go")+toolRow(noon, "msg_1", modelA, u, "toolu_a", long, "toolu_b"))
+	if fig := e.fold(t, path, looking(long)); !fig.ToolUseRead {
+		t.Fatalf("the long id, in the fold that reads its row: %+v", fig)
+	}
+	n := countCold(func() {
+		for _, tc := range []struct {
+			id   string
+			want bool
+		}{{"toolu_a", true}, {"toolu_b", true}, {long, false}} {
+			if fig := e.fold(t, path, looking(tc.id)); fig.ToolUseRead != tc.want {
+				t.Errorf("%.12s…, with nothing new to read: ToolUseRead %v, want %v", tc.id, fig.ToolUseRead, tc.want)
+			}
+		}
+	})
+	if n != 0 {
+		t.Errorf("%d recounts, want 0: the state was not usable", n)
+	}
+	b, err := os.ReadFile(e.stateFile(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"tool_uses":["toolu_a","toolu_b"]`) {
+		t.Errorf("the state does not hold the two short ids alone: %s", b)
+	}
+}
+
+// TestFoldIssuingRowOnlyFromToolUseBlocks: in an assistant row that issued
+// a call, a block of another type that carries an id (a server tool's
+// block, a text block with an id field) is not a call of that row. A hook
+// call with that id has not had its row read, in the fold that reads the
+// row or in a later one.
+func TestFoldIssuingRowOnlyFromToolUseBlocks(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	path := e.session("-p", "s-1")
+	u := use{in: 2, out: 30, read: 500}
+	row := jsonLine(map[string]any{"type": "assistant", "timestamp": noon.Format(time.RFC3339Nano), "message": map[string]any{
+		"id": "msg_1", "role": "assistant", "model": modelA, "usage": u.block(), "content": []any{
+			map[string]any{"type": "server_tool_use", "id": "toolu_y", "name": "web_search", "input": map[string]any{"query": "x"}},
+			map[string]any{"type": "text", "id": "toolu_z", "text": "ok"},
+			map[string]any{"type": "tool_use", "id": "toolu_x", "name": "Bash", "input": map[string]any{"command": "echo x"}},
+		}}})
+	c.put(t, path, prompt(noon, "go")+row)
+	if fig := e.fold(t, path, looking("toolu_y")); fig.ToolUseRead || fig.Session != cost(t, modelA, u) {
+		t.Fatalf("a server tool's block, in the fold that reads its row: %+v", fig)
+	}
+	for _, tc := range []struct {
+		id   string
+		want bool
+	}{{"toolu_y", false}, {"toolu_z", false}, {"toolu_x", true}} {
+		if fig := e.fold(t, path, looking(tc.id)); fig.ToolUseRead != tc.want {
+			t.Errorf("%s, with nothing new to read: ToolUseRead %v, want %v", tc.id, fig.ToolUseRead, tc.want)
+		}
+	}
+	// a cold count that looks for the text block's id does not find it
+	// either
+	if fig := e.cold(t, path, looking("toolu_z")); fig.ToolUseRead {
+		t.Errorf("a text block's id, counted cold: %+v", fig)
+	}
+}
