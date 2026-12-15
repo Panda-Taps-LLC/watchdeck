@@ -2584,7 +2584,7 @@ A budget record never holds a command, a prompt, a tool's input or a reason, and
 
 - typed directly;
 - behind a wrapper the guard knows, such as `env`, `sudo`, `nohup`, `timeout`, `nice`, `xargs`, `flock` or `script` (`internal/hook/runguard.go`);
-- in a shell's `-c` string (sh, bash, zsh, dash, ksh, fish, csh, tcsh);
+- in a shell's `-c` string (bash, sh, zsh, dash, the ksh family, yash, posh, ash, fish, csh, tcsh), and after `find -exec`;
 - in an `eval` or `trap` string;
 - in a command or process substitution;
 - in text a shell reads on its stdin;
@@ -2706,7 +2706,7 @@ Over every run in the hook task and its reviews, the medians were 5.7 to 7.3 ms 
 1. **Not a boundary.** A model with unsandboxed Bash can edit or delete the policy file, the spend state or the transcript, and the guard reads only commands it can parse. The budget stops runaway spend by a session that is not trying to get around it.
 2. **Guard spellings.**
    - Spellings that hide the binary's name from the hook get no answer at all, as for every watchdeck command the model types (section 10): an expansion or a glob inside the name, or a copy or link under another name.
-   - Some text gets the mutating guard's ask instead of the deny: code for an interpreter that is not a shell, a script file, `go run`, a wrapper the guard does not know, `ssh`, and fish's `--command` and `-C`.
+   - Some text gets the mutating guard's ask instead of the deny: code for an interpreter that is not a shell, a script file, `go run`, a wrapper the guard does not know, `ssh`, fish's `--command` and `-C`, an attached `-c'…'` for fish, csh and tcsh, and a budget command whose words after `budget` cannot be read (an expansion, a glob, braces).
    - Accepted false denies:
      - a mention of a budget command after `sudo -n echo` or `script -q /dev/null echo` (a word after an option is taken as the option's value);
      - a command whose command word is an expansion and which also mentions a budget change;
