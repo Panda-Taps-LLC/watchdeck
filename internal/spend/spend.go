@@ -24,7 +24,9 @@
 //
 // A session's state holds, for each of its files, the offset read so far,
 // the message being counted there and a fingerprint of the bytes before
-// the offset, plus the tokens per model. It is a function of a prefix of
+// the offset (and, once a fold looked for a call, the tool use ids of the
+// newest message there that issued any: Options.ToolUseID), plus the
+// tokens per model. It is a function of a prefix of
 // the session's files, so two processes that write it at once both write
 // something true and no lock is needed: it is written to a temp file and
 // renamed. It is used only when its version and path match, no file
@@ -133,6 +135,11 @@ type Options struct {
 	// counted yet (see the package comment). A ledger that records no
 	// sweep, whole or incomplete, is swept whatever Sweep says.
 	Sweep bool
+	// ToolUseID is the tool use a hook call is about. With it, Fold says
+	// in Figure.ToolUseRead whether the row of the message that issued it
+	// has been read (see there). Only the session's own files are looked
+	// at, never the sessions a sweep reads. Empty means look for nothing.
+	ToolUseID string
 }
 
 // Cause says why a figure is a floor, or why there is none. It is a set.
@@ -225,6 +232,14 @@ type Figure struct {
 	// Rows are the session's tokens per model and variant (tally.Cost
 	// prices them to Session).
 	Rows []tally.ModelUsage
+	// ToolUseRead says that an assistant row holding a tool_use block with
+	// the id Options.ToolUseID has been read, in the main file or a
+	// subagent file, so the message that issued that call is in Session as
+	// far as that row gives it: read by this fold, or by an earlier one
+	// when that message is still the newest of its file that issued tool
+	// uses (another call of the same message, which read the row first).
+	// Always false without Options.ToolUseID.
+	ToolUseRead bool
 }
 
 var (
@@ -274,6 +289,11 @@ type run struct {
 	bytes     int64 // bytes read by this call
 	nextCheck int64 // bytes at which the deadline is looked at next
 	expired   bool  // the deadline passed
+
+	// call is Options.ToolUseID while the session's own files are read
+	// (never during a sweep); found is set when a row holding it is read.
+	call  string
+	found bool
 }
 
 func newRun(o Options) *run {
@@ -351,11 +371,14 @@ func Fold(o Options, transcriptPath string) (Figure, error) {
 		r.day = r.openDay(true)
 		defer r.day.close()
 	}
+	r.call = o.ToolUseID // the session's own files only: not the sweep's
 	st, floor, err := r.foldSession(&sf)
+	r.call = ""
 	if err != nil {
 		return Figure{Floor: Unreadable}, ErrUnreadable
 	}
 	fig := Figure{Rows: append([]tally.ModelUsage(nil), st.Rows...)}
+	fig.ToolUseRead = o.ToolUseID != "" && (r.found || st.issued(o.ToolUseID))
 	var unpriced []string
 	if fig.Session, unpriced = tally.Cost(st.Rows); len(unpriced) > 0 {
 		floor |= Unpriced

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
@@ -189,12 +190,13 @@ func (r *run) read(sf *transcript.SessionFiles, prev *state) (st *state, a *acc,
 		if was != nil {
 			fs = *was
 			fs.Pairing = was.Pairing.Clone()
+			fs.ToolUses = slices.Clone(was.ToolUses)
 		}
 		// a file that cannot be read contributes nothing: work on copies
 		rows := append(tally.Tally(nil), a.rows...)
-		lines, usage, pushes := a.skippedLines, a.skippedUsage, len(a.pushes)
+		lines, usage, pushes, found := a.skippedLines, a.skippedUsage, len(a.pushes), r.found
 		if err := r.scanFile(ref, &fs, a); err != nil {
-			a.rows, a.skippedLines, a.skippedUsage, a.pushes = rows, lines, usage, a.pushes[:pushes]
+			a.rows, a.skippedLines, a.skippedUsage, a.pushes, r.found = rows, lines, usage, a.pushes[:pushes], found
 			if errors.Is(err, errRecount) || kind == kindMain {
 				return err
 			}
@@ -327,6 +329,9 @@ func (r *run) scanFile(ref *transcript.FileRef, fs *fileState, a *acc) error {
 			}
 			cur, res := tally.Row(row.Type, row.Message)
 			count(cur, res, parseTS(row.Timestamp))
+			if r.call != "" && row.Type == "assistant" && bytes.Contains(line, toolUseKey) {
+				r.noteToolUses(fs, line)
+			}
 		}
 		r.bytes += lr.Consumed - done
 		done = lr.Consumed
@@ -346,6 +351,63 @@ func (r *run) scanFile(ref *transcript.FileRef, fs *fileState, a *acc) error {
 		}
 	}
 	return nil
+}
+
+// toolUseKey is a tool_use block's type as Claude Code writes it: an
+// assistant row without these bytes issued no tool use, and is not decoded
+// again to find one.
+var toolUseKey = []byte(`"tool_use"`)
+
+// toolUses is the part of an assistant row that names the tool uses it
+// issued: the message's id and its content blocks' types and ids. A field
+// of another shape is left empty (json.Unmarshal goes on past a type it
+// cannot fill), so such a row names no tool use or fewer.
+type toolUses struct {
+	Message struct {
+		ID      string `json:"id"`
+		Content []struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		} `json:"content"`
+	} `json:"message"`
+}
+
+// noteToolUses reads the tool uses an assistant row of the session's own
+// files issued (a fold that looks for a call, run.call): it sets run.found
+// when one is the call, and keeps them in the file's state as the newest
+// message's (fileState.ToolUses), so a later call of the same message
+// finds its row read. A row of another message starts the list again. Ids
+// past the bounds are not kept; the call is still found in this read.
+func (r *run) noteToolUses(fs *fileState, line []byte) {
+	var row toolUses
+	_ = json.Unmarshal(line, &row) // the line is JSON; a field of another shape stays empty
+	msg := row.Message.ID
+	if len(msg) > maxToolUseID {
+		msg = ""
+	}
+	started := false
+	for _, b := range row.Message.Content {
+		if b.Type != "tool_use" || b.ID == "" {
+			continue
+		}
+		if b.ID == r.call {
+			r.found = true
+		}
+		if len(b.ID) > maxToolUseID {
+			continue
+		}
+		if !started {
+			started = true
+			// without a message id a row cannot be told to be of the same
+			// message as the one before: it starts the list
+			if msg == "" || msg != fs.ToolMsg {
+				fs.ToolMsg, fs.ToolUses = msg, nil
+			}
+		}
+		if len(fs.ToolUses) < maxToolUses && !slices.Contains(fs.ToolUses, b.ID) {
+			fs.ToolUses = append(fs.ToolUses, b.ID)
+		}
+	}
 }
 
 // emit notes a message's cost so far for the day's ledger, when a day

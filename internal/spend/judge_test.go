@@ -83,6 +83,40 @@ func TestJudgeShareIsExact(t *testing.T) {
 	}
 }
 
+// TestNear: a figure is near its caps at or over the warning point of a
+// cap in force (the session figure for the session cap, the day figure for
+// the day cap), so at or over a cap too; without a warning share the point
+// is the cap itself. Near agrees with Judge: whatever Judge warns or stops
+// on is near.
+func TestNear(t *testing.T) {
+	const usd = 1_000_000
+	cases := []struct {
+		name string
+		f    Figure
+		c    Caps
+		want bool
+	}{
+		{"no caps", Figure{Session: 9 * usd, Day: 9 * usd}, Caps{WarnPerMille: 800}, false},
+		{"under both warning points", Figure{Session: 4*usd - 1, Day: 16*usd - 1}, Caps{Session: 5 * usd, Day: 20 * usd, WarnPerMille: 800}, false},
+		{"at the session warning point", Figure{Session: 4 * usd}, Caps{Session: 5 * usd, Day: 20 * usd, WarnPerMille: 800}, true},
+		{"at the day warning point", Figure{Session: 1, Day: 16 * usd}, Caps{Session: 5 * usd, Day: 20 * usd, WarnPerMille: 800}, true},
+		{"over a cap", Figure{Session: 6 * usd}, Caps{Session: 5 * usd, WarnPerMille: 800}, true},
+		{"the day figure is not held against the session cap", Figure{Session: 1, Day: 9 * usd}, Caps{Session: 5 * usd, WarnPerMille: 800}, false},
+		{"the session figure is not held against the day cap", Figure{Session: 9 * usd, Day: 1}, Caps{Day: 5 * usd, WarnPerMille: 800}, false},
+		{"no warning share: below the cap", Figure{Session: 5*usd - 1}, Caps{Session: 5 * usd}, false},
+		{"no warning share: at the cap", Figure{Session: 5 * usd}, Caps{Session: 5 * usd}, true},
+		{"zero spend is near no cap", Figure{}, Caps{Session: 100, Day: 100, WarnPerMille: 1}, false},
+	}
+	for _, c := range cases {
+		if got := Near(c.f, c.c); got != c.want {
+			t.Errorf("%s: Near %v, want %v", c.name, got, c.want)
+		}
+		if v := Judge(c.f, c.c); v.Event != "" && !Near(c.f, c.c) {
+			t.Errorf("%s: Judge says %s, Near says no", c.name, v.Event)
+		}
+	}
+}
+
 // TestCauseWords: every cause has a word the activity record's floor
 // field accepts, a set prints its words in a fixed order, and each of the
 // package's errors has its cause.

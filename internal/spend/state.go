@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -27,6 +28,13 @@ const (
 	kindMain  = "main"
 	kindAgent = "agent"
 	kindCalls = "calls"
+
+	// maxToolUses bounds the tool uses of one message a file's state keeps
+	// (fileState.ToolUses), maxToolUseID the length of one id and of the
+	// message id. A call past them is found only by the fold that reads its
+	// row.
+	maxToolUses  = 64
+	maxToolUseID = 256
 )
 
 // state is one session's state file: a function of a prefix of the
@@ -79,6 +87,13 @@ type fileState struct {
 	// Tail is a fingerprint of the tailLen bytes before Offset: a file
 	// rewritten under the same name does not continue the old count.
 	Tail string `json:"tail,omitempty"`
+	// ToolMsg is the newest message of the file that issued tool uses, as
+	// far as a fold that looked for a call (Options.ToolUseID) read, and
+	// ToolUses the ids of its tool uses (kinds main and agent): at most
+	// maxToolUses, each at most maxToolUseID bytes. A hook call of the same
+	// message finds its row read already, after another call read it.
+	ToolMsg  string   `json:"tool_msg,omitempty"`
+	ToolUses []string `json:"tool_uses,omitempty"`
 	// Pairing is the model-calls record's pairing state (kind calls).
 	Pairing tally.Calls `json:"pairing,omitzero"`
 }
@@ -117,8 +132,14 @@ func (st *state) valid(resolved string) bool {
 	}
 	for i := range st.Files {
 		f := &st.Files[i]
-		if f.Offset < 0 || f.Size < 0 || len(f.Pairing.Open) > tally.MaxOpenCalls {
+		if f.Offset < 0 || f.Size < 0 || len(f.Pairing.Open) > tally.MaxOpenCalls ||
+			len(f.ToolMsg) > maxToolUseID || len(f.ToolUses) > maxToolUses {
 			return false
+		}
+		for _, id := range f.ToolUses {
+			if id == "" || len(id) > maxToolUseID {
+				return false
+			}
 		}
 		switch f.Kind {
 		case kindMain:
@@ -146,6 +167,17 @@ func (st *state) valid(resolved string) bool {
 		}
 	}
 	return true
+}
+
+// issued reports whether the newest message that issued tool uses, in the
+// main file or a subagent file, issued the tool use id (fileState.ToolUses).
+func (st *state) issued(id string) bool {
+	for i := range st.Files {
+		if f := &st.Files[i]; f.Kind != kindCalls && slices.Contains(f.ToolUses, id) {
+			return true
+		}
+	}
+	return false
 }
 
 // saveState writes a session's state through a temp file and a rename. A
