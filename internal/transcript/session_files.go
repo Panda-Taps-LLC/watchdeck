@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +18,11 @@ var ErrNotRegular = errors.New("transcript: session file is not a regular file")
 // ErrStopped is returned by ModifiedSince when its stop func ended the
 // listing before every project dir was looked at.
 var ErrStopped = errors.New("transcript: listing stopped before every project dir was looked at")
+
+// ErrUnlisted is returned by ModifiedSince, with every session it could
+// list, when a project dir could not be listed or an entry in it could not
+// be looked at: the sessions in that dir may be missing from the result.
+var ErrUnlisted = errors.New("transcript: a project dir could not be listed")
 
 // SessionFilesFor lists one session's files from its transcript path, the
 // path a hook is given: the main file, its subagent files and its
@@ -86,6 +92,12 @@ func SessionFilesFor(projectsDir, transcriptPath string) (SessionFiles, error) {
 // answers true the listing ends there: the result is the sessions found so
 // far, in the same order, with ErrStopped.
 //
+// A project dir that cannot be listed, or holds a session file that cannot
+// be looked at (a dir that lists but cannot be searched), is not skipped in
+// silence: the listing goes on, and the result is every session it could
+// list, with ErrUnlisted (ErrStopped when the listing was also stopped). A
+// project dir or a file gone since its dir was listed is no error.
+//
 // The filter looks at the main file alone. That rests on an assumption no
 // capture has put to the test: that a session whose subagent file or
 // record changed writes to its main file too. A session whose main file
@@ -110,6 +122,7 @@ func ModifiedSince(projectsDir string, t time.Time, stop func() bool) ([]Session
 	}
 	seen := map[string]bool{}
 	var out []SessionFiles
+	unlisted := false // a project dir or an entry of one could not be read
 	for _, d := range dirs {
 		if stop != nil && stop() {
 			sortNewestFirst(out)
@@ -134,6 +147,10 @@ func ModifiedSince(projectsDir string, t time.Time, stop func() bool) ([]Session
 		}
 		entries, err := os.ReadDir(rdir)
 		if err != nil {
+			// gone since the projects dir was listed: nothing in it to miss
+			if !errors.Is(err, fs.ErrNotExist) {
+				unlisted = true
+			}
 			continue
 		}
 		for _, e := range entries {
@@ -147,7 +164,15 @@ func ModifiedSince(projectsDir string, t time.Time, stop func() bool) ([]Session
 			if e.Type().IsRegular() {
 				// a plain file in a resolved dir: no link to follow, and
 				// Lstat is Stat
-				if st, err = e.Info(); err != nil || !st.Mode().IsRegular() || st.ModTime().Before(t) {
+				if st, err = e.Info(); err != nil {
+					// a dir that lists but cannot be searched (mode 0600):
+					// whether the session changed cannot be known
+					if !errors.Is(err, fs.ErrNotExist) {
+						unlisted = true
+					}
+					continue
+				}
+				if !st.Mode().IsRegular() || st.ModTime().Before(t) {
 					continue
 				}
 				resolved = filepath.Join(rdir, name)
@@ -182,6 +207,9 @@ func ModifiedSince(projectsDir string, t time.Time, stop func() bool) ([]Session
 		}
 	}
 	sortNewestFirst(out)
+	if unlisted {
+		return out, ErrUnlisted
+	}
 	return out, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -325,5 +326,71 @@ func TestModifiedSinceStops(t *testing.T) {
 	}
 	if got, err := ModifiedSince(projects, time.Time{}, nil); err != nil || len(got) != 4 {
 		t.Errorf("no stop: %d sessions, err %v", len(got), err)
+	}
+}
+
+// TestModifiedSinceReportsUnlistedDir (R47, the fix wave of 2026-12-14): a
+// project dir whose entries cannot be read (mode 0300) or looked at (mode
+// 0600: its names list, but no entry can be stat'd) is not skipped in
+// silence. The listing goes on, and returns every session it could list
+// with ErrUnlisted, so a caller knows the sessions of that dir are missing.
+// A dir gone since the projects dir was listed is not reported: it holds
+// nothing to miss.
+func TestModifiedSinceReportsUnlistedDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root lists a dir of any mode")
+	}
+	projects := filepath.Join(t.TempDir(), "projects")
+	for i := 0; i < 4; i++ {
+		dir := filepath.Join(projects, fmt.Sprintf("-p%d", i))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("s-%d.jsonl", i)), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(got []SessionFiles) string {
+		var s []string
+		for _, sf := range got {
+			s = append(s, sf.ID)
+		}
+		sort.Strings(s)
+		return strings.Join(s, " ")
+	}
+	for _, mode := range []os.FileMode{0o300, 0o600, 0o000} {
+		dir := filepath.Join(projects, "-p1")
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ModifiedSince(projects, time.Time{}, nil)
+		os.Chmod(dir, 0o700)
+		if !errors.Is(err, ErrUnlisted) || ids(got) != "s-0 s-2 s-3" {
+			t.Errorf("a project dir of mode %#o: sessions %q, err %v; want s-0 s-2 s-3 and ErrUnlisted", mode, ids(got), err)
+		}
+	}
+	// a stop after an unlisted dir: ErrStopped says the listing is not whole
+	if err := os.Chmod(filepath.Join(projects, "-p0"), 0o300); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	got, err := ModifiedSince(projects, time.Time{}, func() bool { asked++; return asked == 3 })
+	os.Chmod(filepath.Join(projects, "-p0"), 0o700)
+	if !errors.Is(err, ErrStopped) || ids(got) != "s-1" {
+		t.Errorf("a stop after an unlisted dir: sessions %q, err %v", ids(got), err)
+	}
+	// A project dir removed after the projects dir was listed and before it
+	// is (stop is asked just before -p3 is looked at) is no error.
+	asked = 0
+	got, err = ModifiedSince(projects, time.Time{}, func() bool {
+		if asked++; asked == 4 {
+			if err := os.RemoveAll(filepath.Join(projects, "-p3")); err != nil {
+				t.Error(err)
+			}
+		}
+		return false
+	})
+	if err != nil || ids(got) != "s-0 s-1 s-2" || asked != 4 {
+		t.Errorf("a dir removed between the listings: sessions %q, asked %d times, err %v", ids(got), asked, err)
 	}
 }
