@@ -2742,7 +2742,7 @@ On 2026-12-14 the pricing page named in section 18 was read again. Every cell of
 
 Four later runs compared the last guard commit with the one before it (same binary size), two by the fixer and two by the re-checker. The median deltas were +0.21, −0.05, −0.18 and −0.36 ms, and the p95 deltas +0.24, +0.88, −0.67 and −1.05 ms. All four were within the limits of `CHECK=1` (+1 ms median, +2 ms p95).
 
-The script now also reports three rows, after the change only. A binary from before this work refuses a policy file with a budget, so these rows are not gated. Times are median / p95 in ms, from the last two runs:
+The hook task made the script report three more rows, after the change only (the wait later added a fourth, below). A binary from before this work refuses a policy file with a budget, so these rows are not gated. Times are median / p95 in ms, from the last two runs:
 
 | Row | What it measures | Quiet run | Run with other work |
 |---|---|---|---|
@@ -2752,7 +2752,24 @@ The script now also reports three rows, after the change only. A binary from bef
 
 Over every run in the hook task and its reviews, the medians were 5.7 to 7.7 ms for budget-idle, 6.9 to 8.4 ms for budget-warm and 5.7 to 7.5 ms for budget-prompt. The in-process benchmarks put the stage itself at 11 µs for a prompt with no budget (47 µs with a policy file) and 126 µs for a session under its budget (`BenchmarkPromptNoBudget`, `BenchmarkPromptNoBudgetWithPolicy`, `BenchmarkBudgetIdle`). The rest is the process start the no-opinion row already pays.
 
-The fix wave after the whole-branch review (2026-12-14 and 2026-12-15) ran `CHECK=1` six times against the branch as that review found it, on a busy machine (a load average over 100 where it was noted). Every run passed: median deltas +0.24, −0.61, −0.93, −0.03, −0.75 and +0.22 ms, p95 deltas +0.06, −1.25, −5.52, +0.30, −1.67 and +0.44 ms. The budget rows' medians were 6.1 to 7.0 ms for budget-idle, 7.2 to 8.1 ms for budget-warm and 5.9 to 7.0 ms for budget-prompt. The sweep fixes added 32 bytes to the binary and the project-file fixes 16,512, with no init work. The second round of project-file fixes, the front-end fixes and the script fixes were not measured. The fast path against `main` at the close is recorded by the integrator.
+The fix wave after the whole-branch review (2026-12-14 and 2026-12-15) ran `CHECK=1` six times against the branch as that review found it, on a busy machine (a load average over 100 where it was noted). Every run passed: median deltas +0.24, −0.61, −0.93, −0.03, −0.75 and +0.22 ms, p95 deltas +0.06, −1.25, −5.52, +0.30, −1.67 and +0.44 ms. The budget rows' medians were 6.1 to 7.0 ms for budget-idle, 7.2 to 8.1 ms for budget-warm and 5.9 to 7.0 ms for budget-prompt. The sweep fixes added 32 bytes to the binary and the project-file fixes 16,512, with no init work. The second round of project-file fixes, the front-end fixes and the script fixes were not measured on their own; the close below covers them.
+
+**The wait (2026-12-15)** added a reported row, budget-wait: a PreToolUse in a session past its warning point, with a new tool use id at each spawn, whose issuing row is appended 90 ms after the spawn (50 spawns). budget-idle and budget-warm are neither a session's first tool call nor past a warning point, so they do not wait. A call that does not wait costs what it did before: an interleaved run of the binaries from just before and just after the wait, 150 spawns each, gave medians of 6.31 and 6.29 ms with nothing new in the transcript, 6.97 and 6.99 ms after a 1 KiB row, and 7.00 and 7.23 ms after a 256 KiB row that issued tool calls (limit 18). A row that never comes costs the whole wait: 257 to 278 ms in the tests. The wait added 16,704 bytes to the binary and no init work.
+
+**At the close (2026-12-15).** Three runs of `CHECK=1 scripts/measure-hook.sh`, with BEFORE the `main` this work started from (the plugin's 0.1.1 fix after v0.2.0) and AFTER the branch with the wait; darwin arm64, go1.27.2, 200 spawns a row (50 for budget-wait), a load average of 12 to 19. Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, change | −0.03 | +0.53 | +0.10 |
+| No-opinion p95, change | +0.42 | +0.89 | +0.48 |
+| budget-idle, median | 5.93 | 6.13 | 6.09 |
+| budget-warm, median | 7.15 | 7.30 | 7.19 |
+| budget-prompt, median | 5.88 | 5.90 | 5.91 |
+| budget-wait, median / p95 | 112.54 / 121.38 | 107.94 / 114.04 | 110.28 / 123.97 |
+| the row landed after the spawn, median | 101.18 | 100.37 | 100.99 |
+| the hook exited after the row, median | 11.05 | 9.71 | 10.30 |
+
+Every run passed the acceptance (+1 ms median, +2 ms p95). The stripped binary grew from 11,787,874 bytes, the size of the v0.2.0 release binary, to 12,173,138 (+385,264). No module package has init work. So a call that waits for its issuing row takes about 0.1 s more than one that does not.
 
 ### Verified (2026-12-14, this Mac, darwin arm64)
 
@@ -2762,7 +2779,9 @@ The fix wave after the whole-branch review (2026-12-14 and 2026-12-15) ran `CHEC
 - **The CLI by hand.** In a scratch home, with session A stopped on a tool call, B blocked at a prompt and C only warned, a bare `extend 2 --yes` exited 2 naming A and B and wrote nothing. `--session B` raised B and left the day item open.
 - **The evidence script's preflight.** `scripts/budget-e2e.sh --check` passed, and `scripts/test-budget-e2e.sh` passed its eleven cases in about 45 s (2026-12-15 UTC, darwin arm64). Through a settings-file wrapper, the built binary answered the stop and the block in the captured shapes and wrote one stop record for the tool call and one for the prompt. Against the stand-in for Claude Code, the real mode's checks passed and failed where they should.
 - **The dashboard pages (2026-12-15 UTC, after the copy fixes).** The walk passed its 17 rows, the key pass its 97 steps and axe its 32 runs (both colour schemes), and both budget screenshots were retaken and read (`docs/images/README.md`).
-- **Not yet recorded:** the whole-branch gates at the close and the real run of the evidence script. The integrator records them here.
+- **The wait (2026-12-15).** In its build and again in a separate re-check: `go vet ./...` and the whole suite (45 packages); `-race` on `internal/hook`, `internal/spend` and `internal/transcript`, and the wait's tests ten times over under `-race`; the guard corpus unchanged (12,740 commands: 11,494 denied, 1,216 asked, 30 subject-less runs passed); `FuzzBudgetNeverAllows` for 20 s (about 49,000 runs); `scripts/test-budget-e2e.sh` with its thirteen cases (about 50 s); and `scripts/budget-e2e.sh --check`.
+- **The gates at the close (2026-12-15).** On the branch with the wait: `go vet ./...` and the whole suite (45 packages), `staticcheck` 0.8.2 clean for darwin and linux, and gitleaks 8.30.1 with no leaks over 179 commits. On the branch just before the wait, whose pages and plugin the wait did not change: `claude plugin validate plugin --strict` and `claude plugin test plugin` (50 passed, 0 failed) under Claude Code 2.1.347, `scripts/test-install.sh`, the walk's 17 rows plain and with `--many`, the key pass's 97 steps and axe's 32 runs. The fast path is under "Fast path", "At the close". The final pass after these gates (the mutating guard's reworded ask reason with its tests, three more tests for the wait, and these docs) is not covered by them.
+- **The evidence script on a real account (2026-12-15):** two runs, the second with every check passing (see "Runs on a real account").
 
 ### Known limits
 
@@ -2843,7 +2862,11 @@ The fix wave after the whole-branch review (2026-12-14 and 2026-12-15) ran `CHEC
 
 - What an interactive session shows for the stop, the warning and the block; every capture is headless.
 - Linux. Nothing ran there beyond `GOOS=linux go vet` and `staticcheck`. The lock, FIFO and `O_NOFOLLOW` tests ran on darwin only. The CI `install` job runs the evidence script's `--check` on ubuntu-24.04 once pushed.
-- `scripts/budget-e2e.sh` on a real account. It was run in `--check` and against a stand-in for Claude Code only; the integrator records the real run here.
+- The issuing row's lag anywhere but this Mac, headless, under Claude Code 2.1.347: other machines, other versions and an interactive session. The 250 ms wait leaves room for about 2.5 times the lag B2 saw.
+- A subagent's issuing row in a real capture; the wait for it is unit-tested only (`TestBudgetWaitsForASubagentsIssuingRow`).
+- Many calls of one message past the 64 ids a file's state keeps; only the bound is tested.
+- That Claude Code makes no model call outside the transcript before a stop. The evidence script's check of the stop record against `total_cost_usd` rests on it; both real runs agree with it, and neither proves it.
+- The evidence script with a model other than claude-haiku-5-5, or on Linux; both real runs were on this Mac.
 - An automatic compaction, other `source` values in the model-calls record, and whether `cost-state` and the record exist before Claude Code 2.1.346.
 - How the plugin's in-session mod treats an answer with `continue: false`, or with only `systemMessage`.
 - `doctor --prove` with a budget in a real policy file.
