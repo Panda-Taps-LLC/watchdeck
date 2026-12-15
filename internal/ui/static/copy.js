@@ -227,8 +227,8 @@ export const COPY = {
         openSession: "Open the session",
         openSessionLabel: (id) => `Open the session ${id}`,
         dayOthers: {
-          stop: ["Any other session today's cap stopped stays stopped: raise it when it shows here again, or run ", { code: extendCmd }, " in a terminal."],
-          warn: ["Any other session is stopped at today's cap as before: raise it when it shows here, or run ", { code: extendCmd }, " in a terminal."],
+          stop: ["Every other session that today's cap stopped stays stopped: raise it when it shows here again, or run ", { code: extendCmd }, " in a terminal."],
+          warn: ["Every other session that reaches today's cap is stopped as before: raise it when it shows here, or run ", { code: extendCmd }, " in a terminal."],
         },
       },
     },

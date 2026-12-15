@@ -351,8 +351,8 @@ func TestHomeDaySheetNamesTheSession(t *testing.T) {
 	}
 	others := jsBlock(b, "dayOthers: {")
 	for _, want := range []string{
-		`stop: ["Any other session today's cap stopped stays stopped: raise it when it shows here again, or run ", { code: extendCmd }, " in a terminal."],`,
-		`warn: ["Any other session is stopped at today's cap as before: raise it when it shows here, or run ", { code: extendCmd }, " in a terminal."],`,
+		`stop: ["Every other session that today's cap stopped stays stopped: raise it when it shows here again, or run ", { code: extendCmd }, " in a terminal."],`,
+		`warn: ["Every other session that reaches today's cap is stopped as before: raise it when it shows here, or run ", { code: extendCmd }, " in a terminal."],`,
 	} {
 		if !strings.Contains(others, want) {
 			t.Errorf("COPY.home.need.budget.dayOthers lacks %s:\n%s", want, others)
