@@ -236,9 +236,10 @@ func TestFoldLongLineIsFloor(t *testing.T) {
 // (a 48 GiB line took every call to the 3 s watchdog). The call returns
 // with the deadline floor, and the next call goes on from the byte it
 // reached inside the line, so the rows after it are counted in the end and
-// the session's figure is the one an uncut read gives. (With a deadline
-// that has passed, every sweep's listing is cut too, so the day's figure
-// stays a floor until a call with time left.)
+// the session's figure is the one an uncut read gives. (The first call is
+// out of time before its sweep can list, and records the sweep as
+// incomplete; no later call sweeps, so the day's figure stays a floor until
+// a prompt's sweep with time left.)
 func TestFoldDeadlineInsideAnOverLongLine(t *testing.T) {
 	defer func(n int64) { deadlineEvery = n }(deadlineEvery)
 	deadlineEvery = 64 << 10
@@ -274,19 +275,22 @@ func TestFoldDeadlineInsideAnOverLongLine(t *testing.T) {
 	if calls < 5 {
 		t.Errorf("the read finished in %d calls; the deadline did not bite inside the line", calls)
 	}
-	if fig.Session != whole.Session || fig.Day != whole.Day || fig.SessionFloor != SkippedLine || fig.Floor != SkippedLine|Deadline|DayIncomplete || !sameRows(fig.Rows, whole.Rows) {
+	if fig.Session != whole.Session || fig.Day != whole.Day || fig.SessionFloor != SkippedLine || fig.Floor != SkippedLine|DayIncomplete || !sameRows(fig.Rows, whole.Rows) {
 		t.Errorf("after %d calls %+v, the whole is %+v", calls, fig, whole)
 	}
-	if fig := e.fold(t, path); fig.Floor != SkippedLine || fig.Day != whole.Day || fig.Session != whole.Session {
-		t.Errorf("a call with time left: %+v, the whole is %+v", fig, whole)
+	if got := e.sweptLines(t, noon); len(got) != 1 || !strings.HasSuffix(got[0], " incomplete") {
+		t.Errorf("sweep lines %q, want the one incomplete sweep of the first call", got)
+	}
+	if fig := e.fold(t, path, withSweep); fig.Floor != SkippedLine || fig.Day != whole.Day || fig.Session != whole.Session {
+		t.Errorf("a prompt's call with time left: %+v, the whole is %+v", fig, whole)
 	}
 }
 
 // TestFoldDeadlineResumes: a deadline that passes during a long read ends
 // it; what was read is kept, the figure is a floor, and the next calls go
-// on from there until the figure is the whole one. A deadline that has
-// passed already cuts every sweep at its listing too, so the day's figure
-// is whole only after a call with time left.
+// on from there until the figure is the whole one. The first call is out of
+// time before its sweep can list and records the sweep as incomplete, so
+// the day's figure is whole only after a prompt's sweep with time left.
 func TestFoldDeadlineResumes(t *testing.T) {
 	defer func(n int64) { deadlineEvery = n }(deadlineEvery)
 	deadlineEvery = 4 << 10
@@ -329,17 +333,21 @@ func TestFoldDeadlineResumes(t *testing.T) {
 	if calls < 4 {
 		t.Errorf("the read finished in %d calls; the deadline did not bite", calls)
 	}
-	if last.Session != whole.Session || last.Day != whole.Day || !sameRows(last.Rows, whole.Rows) || last.SessionFloor != 0 || last.Floor != Deadline|DayIncomplete {
+	if last.Session != whole.Session || last.Day != whole.Day || !sameRows(last.Rows, whole.Rows) || last.SessionFloor != 0 || last.Floor != DayIncomplete {
 		t.Errorf("after %d calls %+v, the whole is %+v", calls, last, whole)
 	}
-	if fig := e.fold(t, path); fig.Floor != 0 || fig.Day != whole.Day || fig.Session != whole.Session {
-		t.Errorf("a call with time left: %+v, the whole is %+v", fig, whole)
+	if got := e.sweptLines(t, noon); len(got) != 1 || !strings.HasSuffix(got[0], " incomplete") {
+		t.Errorf("sweep lines %q, want the one incomplete sweep of the first call", got)
+	}
+	if fig := e.fold(t, path, withSweep); fig.Floor != 0 || fig.Day != whole.Day || fig.Session != whole.Session {
+		t.Errorf("a prompt's call with time left: %+v, the whole is %+v", fig, whole)
 	}
 	// a deadline that has not passed changes nothing
 	if fig := e.cold(t, path, func(o *Options) { o.Deadline = time.Now().Add(time.Hour) }); fig.Floor != 0 || fig.Session != whole.Session {
 		t.Errorf("with a deadline ahead: %+v", fig)
 	}
-	// the sweep stops at the deadline too, and says the day is incomplete
+	// the sweep stops at the deadline too, and says the day is incomplete:
+	// the calls after the first do not sweep
 	e2 := newEnv(t)
 	for i := 0; i < 5; i++ {
 		var b strings.Builder
@@ -354,20 +362,20 @@ func TestFoldDeadlineResumes(t *testing.T) {
 		t.Fatalf("a sweep cut short: floor %q", fig.Floor)
 	}
 	for i := 0; i < 200 && fig.SessionFloor != 0; i++ {
-		if fig = e2.fold(t, s0, past); fig.Floor&(Deadline|DayIncomplete) != Deadline|DayIncomplete {
-			t.Fatalf("a sweep with no time: floor %q", fig.Floor)
+		if fig = e2.fold(t, s0, past); fig.Floor != fig.SessionFloor|DayIncomplete {
+			t.Fatalf("a call after a cut sweep: floor %q, its own %q", fig.Floor, fig.SessionFloor)
 		}
 	}
 	if fig.SessionFloor != 0 {
 		t.Fatalf("the session's own read never finished: %+v", fig)
 	}
-	// A deadline that passes inside another session's read cuts it there;
-	// the next call goes on from the byte it reached, and reads the
-	// sessions the cut sweep did not reach from their start.
+	// A deadline that passes inside another session's read cuts a prompt's
+	// sweep there; the next prompt's sweep goes on from the byte it reached,
+	// and reads the sessions the cut sweep did not reach from their start.
 	const limit = 250 * time.Millisecond
 	within := func(o *Options) { o.Deadline = time.Now().Add(limit) }
 	onCold = func() { time.Sleep(limit + 50*time.Millisecond) }
-	fig = e2.fold(t, s0, within)
+	fig = e2.fold(t, s0, withSweep, within)
 	onCold = nil
 	if fig.Floor != Deadline|DayIncomplete || fig.SessionFloor != 0 {
 		t.Errorf("a sweep cut inside a session's read: %+v", fig)
@@ -377,7 +385,7 @@ func TestFoldDeadlineResumes(t *testing.T) {
 		t.Errorf("a sweep cut inside its first session: day %d, want part of one session's on top of s-0's", fig.Day)
 	}
 	if n := countCold(func() {
-		if fig = e2.fold(t, s0, within); fig.Floor != 0 || fig.Day != want {
+		if fig = e2.fold(t, s0, withSweep, within); fig.Floor != 0 || fig.Day != want {
 			t.Errorf("after the sweep finished: %+v, want day %d", fig, want)
 		}
 	}); n != 3 {
@@ -419,6 +427,16 @@ func TestSweepDeadlineBetweenSessions(t *testing.T) {
 	if cold != 2 || fig.Floor != Deadline|DayIncomplete || fig.SessionFloor != 0 || fig.Day != 3*cost(t, modelA, u) {
 		t.Errorf("a sweep past its deadline: read %d sessions, %+v", cold, fig)
 	}
+	if got := e.sweptLines(t, noon); len(got) != 2 || !strings.HasSuffix(got[1], " incomplete") {
+		t.Errorf("sweep lines %q, want the cut recorded as incomplete", got)
+	}
+	if got := countCold(func() {
+		if fig := e.fold(t, mine, within); fig.Floor != DayIncomplete {
+			t.Errorf("a tool call after the cut: %+v", fig)
+		}
+	}); got != 0 {
+		t.Errorf("a tool call after the cut read %d sessions; it must not sweep", got)
+	}
 	// the next call goes on from there
 	if got := countCold(func() {
 		if fig := e.fold(t, mine, withSweep, within); fig.Floor != 0 || fig.Day != (n+1)*cost(t, modelA, u) {
@@ -427,11 +445,17 @@ func TestSweepDeadlineBetweenSessions(t *testing.T) {
 	}); got != n-2 {
 		t.Errorf("the next sweep read %d sessions from their start, want the %d the cut one did not", got, n-2)
 	}
+	if got := e.sweptLines(t, noon); len(got) != 3 || strings.HasSuffix(got[2], " incomplete") {
+		t.Errorf("sweep lines %q, want a whole sweep last", got)
+	}
 	// every session is up to date: a pass that reads nothing is cut too
 	onListed = func() { time.Sleep(limit + 50*time.Millisecond) }
 	defer func() { onListed = nil }()
 	if fig := e.fold(t, mine, withSweep, within); fig.Floor != Deadline|DayIncomplete || fig.SessionFloor != 0 {
 		t.Errorf("a pass with no news past its deadline: %+v", fig)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 4 || !strings.HasSuffix(got[3], " incomplete") {
+		t.Errorf("sweep lines %q, want the cut pass recorded as incomplete", got)
 	}
 }
 
@@ -439,7 +463,8 @@ func TestSweepDeadlineBetweenSessions(t *testing.T) {
 // listing looks at the clock before each project dir, so a projects dir of
 // many sessions, none of today, cannot hold a call past its deadline. The
 // figure carries Deadline and DayIncomplete, the session's own figure is
-// whole, and the cut sweep records nothing in the ledger.
+// whole, and the cut sweep is recorded as incomplete (one line, however
+// many cuts follow), so a tool call after it does not sweep (R47).
 func TestSweepDeadlineInListing(t *testing.T) {
 	e := newEnv(t)
 	c := newClock()
@@ -465,11 +490,91 @@ func TestSweepDeadlineInListing(t *testing.T) {
 	if fig, err := Today(e.opts(withSweep, past)); err != nil || fig.Floor != Deadline|DayIncomplete || fig.Day != cost(t, modelA, u) {
 		t.Errorf("Today, a listing past its deadline: %+v err %v", fig, err)
 	}
-	if got := e.sweptLines(t, noon); strings.Join(got, "|") != strings.Join(lines, "|") {
-		t.Errorf("sweep lines %q after cut sweeps, want them unchanged: %q", got, lines)
+	cut := fmt.Sprintf("swept %d incomplete", noon.Unix())
+	if got := e.sweptLines(t, noon); len(got) != len(lines)+1 || strings.Join(got[:len(lines)], "|") != strings.Join(lines, "|") || got[len(lines)] != cut {
+		t.Errorf("sweep lines %q after cut sweeps, want %q and then %q", got, lines, cut)
+	}
+	if fig := e.fold(t, mine, past); fig.Floor != DayIncomplete || fig.Day != cost(t, modelA, u) {
+		t.Errorf("a tool call after the cut, its deadline passed too: %+v (a sweep would have been cut and say deadline)", fig)
 	}
 	if fig := e.fold(t, mine, withSweep); fig.Floor != 0 {
 		t.Errorf("a sweep with time left: %+v", fig)
+	}
+	if got := e.sweptLines(t, noon); len(got) != len(lines)+2 || strings.HasSuffix(got[len(got)-1], " incomplete") {
+		t.Errorf("sweep lines %q, want a whole sweep last", got)
+	}
+}
+
+// TestSweepCutListingMarksIncompleteOnce (R47, the fix wave of 2026-12-14):
+// a projects dir whose listing alone takes longer than the deadline. The
+// day's first tool call finds no sweep recorded and sweeps; its listing is
+// cut, and the cut is recorded as "swept <t> incomplete". The tool calls
+// after it do not sweep (the sweep is the prompt's work, R31), so only the
+// first pays the deadline, and every figure says day_incomplete. A prompt's
+// sweep with time left then reads every session, records "swept <t>", and
+// the floor is gone. (A cut that recorded nothing made every later tool
+// call sweep, and pay the whole deadline, for the rest of the day.)
+func TestSweepCutListingMarksIncompleteOnce(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	mine := e.session("-p", "s-0")
+	u := use{in: 5, out: 100}
+	one := cost(t, modelA, u)
+	c.put(t, mine, asst(noon, "msg_s0_1", modelA, u))
+	const others = 8
+	for i := 1; i <= others; i++ {
+		c.put(t, e.session(fmt.Sprintf("-q%d", i), fmt.Sprintf("s-%d", i)), asst(noon, fmt.Sprintf("msg_%d", i), modelA, u))
+	}
+	// Each look the listing takes at the clock comes after a pause: the
+	// nine project dirs take three times the deadline to list.
+	const limit = 100 * time.Millisecond
+	within := func(o *Options) { o.Deadline = time.Now().Add(limit) }
+	asks := 0
+	onListAsk = func() { asks++; time.Sleep(limit / 3) }
+	defer func() { onListAsk = nil }()
+	spent := Micro(0)
+	for call := 1; call <= 8; call++ {
+		if call > 1 {
+			c.put(t, mine, asst(noon, fmt.Sprintf("msg_s0_%d", call), modelA, u)) // the model's next message
+		}
+		spent += one
+		before := asks
+		fig := e.fold(t, mine, within)
+		want := DayIncomplete
+		if call == 1 {
+			want |= Deadline
+		}
+		if fig.Floor != want || fig.SessionFloor != 0 || fig.Day != spent {
+			t.Errorf("tool call %d: %+v, want floor %q and day %d", call, fig, want, spent)
+		}
+		switch {
+		case call == 1 && asks == before:
+			t.Errorf("the first tool call did not sweep")
+		case call > 1 && asks != before:
+			t.Errorf("tool call %d swept (%d looks at the clock in a listing); after a cut only a prompt sweeps", call, asks-before)
+		}
+	}
+	cut := fmt.Sprintf("swept %d incomplete", noon.Unix())
+	if got := e.sweptLines(t, noon); len(got) != 1 || got[0] != cut {
+		t.Errorf("sweep lines %q, want the one line %q", got, cut)
+	}
+	if fig, err := Today(e.opts()); err != nil || fig.Floor != DayIncomplete || fig.Day != spent {
+		t.Errorf("Today without a sweep: %+v err %v", fig, err)
+	}
+
+	// a prompt's sweep with time left
+	onListAsk = func() { asks++ }
+	all := spent + others*one
+	if fig := e.fold(t, mine, withSweep, func(o *Options) { o.Deadline = time.Now().Add(time.Minute) }); fig.Floor != 0 || fig.Day != all {
+		t.Errorf("a prompt's sweep with time left: %+v, want day %d and no floor", fig, all)
+	}
+	whole := fmt.Sprintf("swept %d", noon.Unix())
+	if got := e.sweptLines(t, noon); len(got) != 2 || got[0] != cut || got[1] != whole {
+		t.Errorf("sweep lines %q, want %q then %q", got, cut, whole)
+	}
+	before := asks
+	if fig := e.fold(t, mine, within); fig.Floor != 0 || fig.Day != all || asks != before {
+		t.Errorf("a tool call after the whole sweep: %+v, %d looks at the clock in a listing", fig, asks-before)
 	}
 }
 

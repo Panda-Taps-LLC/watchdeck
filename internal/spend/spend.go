@@ -56,12 +56,15 @@
 // The sweep makes the day figure complete: it lists the sessions whose main
 // file changed since the day began (Stat only) and folds each one whose
 // state is behind. It runs when Options.Sweep is set and whenever the
-// ledger records no sweep, which is how a deleted ledger is rebuilt. A
-// sweep that could not read a session (its main file could not be read for
-// any reason but its absence, or the listing failed) is recorded as
-// incomplete, and every day figure is then DayIncomplete until a sweep
-// reads every session; a call without Options.Sweep does not sweep again
-// for it.
+// ledger records no sweep, which is how a deleted ledger is rebuilt.
+// However it ends, a sweep is recorded: whole when it read every session,
+// incomplete when it did not (the deadline cut it, in its listing or
+// between two sessions; the listing failed; a session's main file could not
+// be read for any reason but its absence). Every day figure is then
+// DayIncomplete until a sweep reads every session, and a call without
+// Options.Sweep does not sweep again for it: the next sweep is the next
+// call with Options.Sweep (the hook's next prompt), and it goes on from the
+// session states the cut one advanced.
 //
 // # Floors
 //
@@ -105,7 +108,9 @@ type Options struct {
 	// which is resolved only when a day figure is asked for.
 	Loc *time.Location
 	// Deadline ends the reading early: what was read is kept, the figure
-	// is a floor (Deadline) and the next call goes on. It is checked
+	// is a floor (Deadline) and a later call goes on: the session's own
+	// read on its next call, a sweep on the next call that sweeps (see
+	// Sweep, and the package comment). It is checked
 	// against the wall clock after every MiB read, and in a sweep before
 	// each project dir of its listing and before each session. It does not
 	// bound the work between two looks: one project dir's listing, one
@@ -122,7 +127,7 @@ type Options struct {
 	WantDay bool
 	// Sweep makes the day figure cover the sessions no hook call has
 	// counted yet (see the package comment). A ledger that records no
-	// finished sweep is swept whatever Sweep says.
+	// sweep, whole or incomplete, is swept whatever Sweep says.
 	Sweep bool
 }
 
@@ -146,8 +151,8 @@ const (
 	// record, which then contributes nothing new.
 	Unreadable
 	// DayIncomplete: the day figure does not cover every session (the
-	// sweep did not finish, the ledger could not be used or is over its
-	// read cap).
+	// last sweep did not read every session, the ledger could not be used
+	// or is over its read cap).
 	DayIncomplete
 	// Outside: the transcript path is not a session file under the
 	// projects dir (ErrOutside).
