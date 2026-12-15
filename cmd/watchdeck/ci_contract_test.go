@@ -41,6 +41,7 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 		"claude plugin test plugin",
 		"sh scripts/test-install.sh",
 		"sh scripts/test-release-scripts.sh",
+		"sh scripts/test-budget-e2e.sh",
 		"- target: FuzzEval",
 		"- target: FuzzGatesNeverAllow",
 		"- target: FuzzBudgetNeverAllows",
