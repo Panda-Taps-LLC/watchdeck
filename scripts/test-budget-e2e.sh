@@ -3,11 +3,11 @@
 # its flag checks, and --check (build, the cap written by the binary, the
 # settings file and the wrapper, the synthetic stop and block); in cases 1
 # to 6 `claude` is an sh stub first on PATH that records any call, and no
-# case may reach it. Cases 7 to 11 run the real mode against a stand-in for
-# Claude Code (it is not claude and makes no API call) that drives the
-# wrapper and prints stream-json in the captured shapes, so the script's
-# post-run checks, what --keep keeps, and what an interrupt (TERM) leaves
-# are tested before the one paid run. HOME, the XDG dirs, CLAUDE_CONFIG_DIR,
+# case may reach it. Cases 7 to 11 (with 9a and 9b) run the real mode
+# against a stand-in for Claude Code (it is not claude and makes no API
+# call) that drives the wrapper and prints stream-json in the captured
+# shapes, so the script's post-run checks, what --keep keeps, and what an
+# interrupt (TERM) leaves are tested before the one paid run. HOME, the XDG dirs, CLAUDE_CONFIG_DIR,
 # WATCHDECK_ACTIVITY and TMPDIR point into a temp dir; the Go caches are
 # kept so the build needs no network. Runs in the CI install job (macOS and
 # ubuntu-24.04), about 45 s.
@@ -145,15 +145,17 @@ no_claude "unpriced model"
 tmpdir_clean "unpriced model"
 echo "ok: a model without a list price fails the preflight"
 
-# 7 to 9. The real run's own checks, against a stand-in for Claude Code. The
-# stand-in is not claude: it reads the hook command from --settings, writes
-# a transcript row priced over the cap under CLAUDE_CONFIG_DIR/projects (the
-# row of the message that issued the call is on disk when PreToolUse fires,
-# B0), feeds the hook a UserPromptSubmit and a PreToolUse through the
-# wrapper, and prints stream-json lines in the captured shapes from the
-# hook's real answers. A second session of "yours", changed today, sits in
-# the same projects dir: the hook's sweep counts it, and nothing of it may be
-# left in a kept dir.
+# 7 to 9b. The real run's own checks, against a stand-in for Claude Code.
+# The stand-in is not claude: it reads the hook command from --settings,
+# feeds the hook a UserPromptSubmit, writes the prompt's row, then starts the
+# PreToolUse through the wrapper and appends the row of the message that
+# issued the call, priced over the cap, under CLAUDE_CONFIG_DIR/projects
+# STUB_ROW_DELAY seconds later (0.09 by default: Claude Code writes that row
+# while the hook runs, capture B2), and prints stream-json lines in the
+# captured shapes from the hook's real answers, with Claude Code's cost of
+# that message at Haiku 5.5's list prices. A second session of "yours",
+# changed today, sits in the same projects dir: the hook's sweep counts it,
+# and nothing of it may be left in a kept dir.
 real_cfg="$tmp/claude-config-real"
 other_dir="$real_cfg/projects/-Users-you-other-proj"
 other_id="0bed0bed-0000-4000-8000-000000000001"
@@ -195,12 +197,22 @@ os.makedirs(pdir, exist_ok=True)
 sid = opt.get("--resume") or "5e55e2e0-0000-4000-8000-000000000001"
 tp = os.path.join(pdir, sid + ".jsonl")
 base = {"session_id": sid, "transcript_path": tp, "cwd": cwd, "permission_mode": "default"}
-def hook(cmd, extra, delay=""):
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+def hook(cmd, extra, delay="", late=None):
     # STUB_HOOK_DELAY: the hook command starts that many seconds late, as a
     # child of this process, so it is still running when the stand-in dies.
+    # late: (seconds, row): the row is appended to the transcript that long
+    # after the hook starts, while it runs.
     argv = [cmd] if not delay else ["sh", "-c", 'sleep "$1"; exec "$0"', cmd, delay]
-    p = subprocess.run(argv, input=json.dumps(dict(base, **extra)), capture_output=True, text=True, cwd=cwd)
-    t = p.stdout.strip()
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=cwd)
+    p.stdin.write(json.dumps(dict(base, **extra)))
+    p.stdin.close()
+    if late:
+        time.sleep(late[0])
+        with open(tp, "a") as f:
+            f.write(late[1])
+    t = p.stdout.read().strip()
+    p.wait()
     return json.loads(t) if t else {}
 def emit(e):
     e["session_id"] = sid
@@ -212,30 +224,40 @@ if up.get("decision") == "block" and mode != "ignore-block":
     emit({"type": "system", "subtype": "informational", "level": "warning", "content": text})
     emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "result": text, "total_cost_usd": 0.05})
     sys.exit(0)
-n = sum(1 for _ in open(tp)) + 1 if os.path.exists(tp) else 1
-use = {"type": "tool_use", "id": "toolu_stub%04d" % n, "name": "Bash", "input": {"command": "echo one"}}
-msg = {"id": "msg_stub%04d" % n, "role": "assistant", "model": opt.get("--model"), "content": [use],
-       "usage": {"input_tokens": 1000, "output_tokens": int(os.environ.get("STUB_OUTPUT", "100000")),
-                 "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
-ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 with open(tp, "a") as f:
-    f.write(json.dumps({"type": "assistant", "timestamp": ts, "sessionId": sid, "uuid": "u%d" % n, "message": msg}) + "\n")
+    f.write(json.dumps({"type": "user", "timestamp": ts, "sessionId": sid, "message": {"role": "user", "content": prompt}}) + "\n")
+n = sum(1 for _ in open(tp)) + 1
+out = int(os.environ.get("STUB_OUTPUT", "100000"))
+# Claude Code's cost of the message: Haiku 5.5's list prices, $0.10 and
+# $0.50 per million input and output tokens (internal/pricing).
+cost = (1000 * 0.10 + out * 0.50) / 1e6
+if mode == "first-runs":
+    # a first call that ran: what the run's checks must catch
+    one = {"type": "tool_use", "id": "toolu_stubfirst", "name": "Bash", "input": {"command": "echo one"}}
+    emit({"type": "assistant", "message": {"id": "msg_stubfirst", "role": "assistant", "model": opt.get("--model"), "content": [one]}})
+    emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": one["id"], "content": "one"}]}})
+use = {"type": "tool_use", "id": "toolu_stub%04d" % n, "name": "Bash", "input": {"command": "echo one" if mode != "first-runs" else "echo two"}}
+msg = {"id": "msg_stub%04d" % n, "role": "assistant", "model": opt.get("--model"), "content": [use],
+       "usage": {"input_tokens": 1000, "output_tokens": out, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
+row = json.dumps({"type": "assistant", "timestamp": ts, "sessionId": sid, "uuid": "u%d" % n, "message": msg}) + "\n"
 emit({"type": "assistant", "message": msg})
 # STUB_SLEEP: the model's turn is shown, then the tool call waits.
 time.sleep(float(os.environ.get("STUB_SLEEP") or 0))
 pre = hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": use["input"], "tool_use_id": use["id"]},
-           os.environ.get("STUB_HOOK_DELAY", ""))
+           os.environ.get("STUB_HOOK_DELAY", ""), (float(os.environ.get("STUB_ROW_DELAY") or 0.09), row))
+if mode == "cost-off":
+    cost += 0.01 # a figure the hook did not count
 hso = pre.get("hookSpecificOutput") or {}
 if pre.get("continue") is False and hso.get("permissionDecision") == "deny":
     emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use["id"], "is_error": True,
           "content": "PreToolUse:Bash hook error: " + hso.get("permissionDecisionReason", "")}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "", "stop_reason": "tool_use",
-          "terminal_reason": "hook_stopped", "total_cost_usd": 0.05})
+          "terminal_reason": "hook_stopped", "total_cost_usd": round(cost, 8)})
 else:
     emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use["id"], "content": "one"}]}})
     emit({"type": "assistant", "message": {"id": "msg_stubdone", "role": "assistant", "content": [{"type": "text", "text": "done"}]}})
     emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2, "result": "done", "stop_reason": "end_turn",
-          "terminal_reason": "completed", "total_cost_usd": 0.05})
+          "terminal_reason": "completed", "total_cost_usd": round(cost, 8)})
 PY
 cat >"$tmp/stubs-real/claude" <<'STUB'
 #!/bin/sh
@@ -253,6 +275,9 @@ real() { # real <want rc> <name> <stub mode, or ""> -- <script args...>: the sta
 real 0 "real run" "" -- --keep
 grep -q "^PASS$" "$tmp/out" || { cat "$tmp/out"; fail "real run: no PASS"; }
 grep -q "run 1 PASS" "$tmp/out" && grep -q "run 2 PASS" "$tmp/out" || { cat "$tmp/out"; fail "real run: a run did not pass"; }
+# the issuing row came 0.09 s after the hook started, and was counted
+grep -q "the first tool call was the one stopped; the stop record has 50100 micro-dollars, Claude Code 0.0501 USD" "$tmp/out" ||
+	{ cat "$tmp/out"; fail "real run: the stop was not on the first call with the issuing message counted"; }
 grep -qF "lists $real_cfg/projects" "$tmp/out" || { cat "$tmp/out"; fail "real run: the notice does not name the projects dir"; }
 [ "$(wc -l <"$STUB_LOG" | tr -d ' ')" = 2 ] && sed -n 2p "$STUB_LOG" | grep -q -- "--resume 5e55e2e0-0000-4000-8000-000000000001" ||
 	{ cat "$STUB_LOG"; fail "real run: want run 1, then one resume of its session"; }
@@ -285,6 +310,18 @@ real 1 "real run, prompt not blocked" ignore-block --
 grep -q "the resumed prompt made 1 turns, want 0" "$tmp/out" || { cat "$tmp/out"; fail "prompt not blocked: not failed on run 2"; }
 tmpdir_clean "real run, prompt not blocked"
 echo "ok: a resumed prompt that was not blocked fails"
+
+# 9a. A first call that ran, and a stop on a later one: run 1 fails.
+real 1 "real run, first call ran" first-runs --
+grep -q "the first tool call ran ('echo one')" "$tmp/out" || { cat "$tmp/out"; fail "first call ran: not failed on run 1"; }
+tmpdir_clean "real run, first call ran"
+echo "ok: a run whose first tool call ran fails"
+
+# 9b. A stop record whose figure is not Claude Code's: run 1 fails.
+real 1 "real run, spent off" cost-off --
+grep -q "spent_micro 50100 on the stop record is not the figure of Claude Code for the run, 0.0601 USD" "$tmp/out" || { cat "$tmp/out"; fail "spent off: not failed on run 1"; }
+tmpdir_clean "real run, spent off"
+echo "ok: a stop record whose figure is not Claude Code's fails"
 
 # 10 and 11. TERM to the script while claude runs, with --keep: the cleanup
 # stops claude, waits out a hook claude had started, and only then scrubs,

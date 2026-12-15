@@ -43,7 +43,17 @@
 #      result's terminal_reason is hook_stopped (when the field is there),
 #      a tool result carries the hook's deny text, no model turn follows
 #      it, and the temp activity log holds a budget stop record with the
-#      tool's name for this session.
+#      tool's name for this session. And the stop came on time: the
+#      session's first tool call is the stopped one (no tool result shows
+#      echo one's output), and the stop record's spent_micro is Claude
+#      Code's own figure for the run (the result's total_cost_usd, within
+#      one micro-dollar), so the message that issued the stopped call was
+#      counted. The hook waits for that message's transcript row, which
+#      Claude Code writes while the hook runs (R48, capture B2). Both rest
+#      on the session's first message costing more than the cap: it
+#      writes the session's own part of the system prompt to the cache
+#      ($0.0018 with Haiku 5.5 in the run of 2026-12-15, over the default
+#      $0.001); a --cap above that lets the first call run and fails here.
 #   5. Run 2: the same flags with --resume <session id> and a one-word
 #      prompt. Checked: zero turns, the block reason in the stream, no
 #      model turn, and a budget stop record without a tool name (a prompt).
@@ -267,8 +277,11 @@ python3 -I - "$syn_tp" "$syn_id" "$model" <<'PY'
 import datetime, json, sys
 path, sid, model = sys.argv[1:4]
 ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+# The row of the message that issued the preflight's tool call, which is on
+# disk before the hook runs here: the hook does not wait for it.
 row = {"type": "assistant", "timestamp": ts, "sessionId": sid, "uuid": "e2e-check-1",
        "message": {"id": "msg_e2echeck0001", "role": "assistant", "model": model,
+                   "content": [{"type": "tool_use", "id": "toolu_e2echeck0001", "name": "Bash", "input": {"command": "echo one"}}],
                    "usage": {"input_tokens": 1000, "output_tokens": 400000000000,
                              "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}}
 with open(path, "w") as f:
@@ -420,8 +433,44 @@ for line in open(act):
     d = json.loads(line)
     if d.get("kind") == "budget" and d.get("session_id") == sid:
         recs.append(d)
-if not [d for d in recs if d.get("event") == "stop" and d.get("scope") == "session" and d.get("tool_name")]:
+stops = [d for d in recs if d.get("event") == "stop" and d.get("scope") == "session" and d.get("tool_name")]
+if not stops:
     sys.exit("budget-e2e: FAIL: no budget stop record for the tool call: %r" % recs)
+# The stop came on the first tool call of the session: the first tool use
+# in the stream is the one whose result is the deny, and no tool result
+# shows the output of echo one.
+def text(c):
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return "".join(x.get("text", "") for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
+    return ""
+uses, results = [], {}
+for e in evs:
+    for b in (e.get("message") or {}).get("content") or []:
+        if not isinstance(b, dict):
+            continue
+        if e.get("type") == "assistant" and b.get("type") == "tool_use":
+            uses.append(b)
+        elif e.get("type") == "user" and b.get("type") == "tool_result":
+            results.setdefault(b.get("tool_use_id"), b)
+ran = [b for b in results.values() if not b.get("is_error") and text(b.get("content")).strip() == "one"]
+first = uses[0] if uses else {}
+if ran or "spend budget reached" not in text(results.get(first.get("id"), {}).get("content")):
+    sys.exit("budget-e2e: FAIL: the first tool call ran (%r): the hook did not count the message that issued it before "
+             "judging, or that message cost less than the cap; the run cost %s USD by the figure of Claude Code" % (
+                 (first.get("input") or {}).get("command"), r.get("total_cost_usd")))
+# The figure on the stop record is the one Claude Code gives: the run ends
+# at the stopped call, so its cost is the message that issued it and those
+# before.
+total = r.get("total_cost_usd")
+if isinstance(total, bool) or not isinstance(total, (int, float)):
+    sys.exit("budget-e2e: FAIL: the result of run 1 has no total_cost_usd")
+spent = stops[-1].get("spent_micro")
+if not isinstance(spent, int) or abs(spent - total * 1e6) > 1:
+    sys.exit("budget-e2e: FAIL: spent_micro %r on the stop record is not the figure of Claude Code for the run, %s USD: "
+             "the message that issued the stopped call was not counted" % (spent, total))
+print("   the first tool call was the one stopped; the stop record has %d micro-dollars, Claude Code %s USD" % (spent, total), file=sys.stderr)
 print(sid)
 PY
 )" || exit 1
