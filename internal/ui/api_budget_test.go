@@ -816,6 +816,46 @@ func TestBudgetTodayFigure(t *testing.T) {
 	}
 }
 
+// Today's figure is computed again when the local day changes, even inside
+// its 15 s: just after midnight GET /api/budget names the new day, as the
+// inbox, listed by the same clock and zone, already does. A day without a
+// figure (one that could not be computed) is computed again the same way.
+func TestBudgetTodayNewDayRecomputes(t *testing.T) {
+	o := fixtureOptions(t)
+	setBudgetFile(t, o)
+	west := time.FixedZone("west", -8*3600)
+	before := time.Date(2026, 12, 14, 23, 59, 55, 0, west)
+	clock := before
+	var mu sync.Mutex
+	o.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	o.Local = west
+	copyB1(t, o, before.Add(-time.Hour))
+	ts := startServer(t, o)
+
+	v, raw := getBudgetAt(t, ts, "")
+	if v.Today == nil || v.Today.Date != "2026-12-14" {
+		t.Fatalf("before midnight: %s", raw)
+	}
+	mu.Lock()
+	clock = before.Add(10 * time.Second) // 00:00:05 on 2026-12-15 there
+	mu.Unlock()
+	v, raw = getBudgetAt(t, ts, "")
+	if v.Today == nil || v.Today.Date != "2026-12-15" || v.Today.AsOf != clock.UTC().Format(time.RFC3339) {
+		t.Fatalf("ten seconds after midnight the figure is still the day before's: %s", raw)
+	}
+	// the b1 sessions were written the day before: none of their spend is today's
+	if v.Today.SpentMicro != 0 {
+		t.Errorf("the new day starts with the day before's spend: %s", raw)
+	}
+	// within the new day the 15 s still hold
+	mu.Lock()
+	clock = clock.Add(5 * time.Second)
+	mu.Unlock()
+	if v2, raw := getBudgetAt(t, ts, ""); v2.Today == nil || v2.Today.AsOf != v.Today.AsOf {
+		t.Errorf("five seconds later in the same day the figure was computed again: %s", raw)
+	}
+}
+
 // TestBudgetSurfacesCarryNoSecret (the leak tests' rule, for the budget):
 // the dashboard reads usage numbers from the transcripts. A secret-shaped
 // string in a session's text, tool input or working directory reaches

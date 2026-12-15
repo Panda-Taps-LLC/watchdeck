@@ -12,7 +12,8 @@ import (
 // has cost today at API list prices, from spend.Today with a sweep, so it
 // covers sessions no hook call has counted. The dashboard computes it at
 // most once per todayMaxAge, when a request asks and the one it has is
-// older; requests in between get the one it has. It is not computed
+// older or was computed on another local day; requests in between get the
+// one it has. It is not computed
 // without a budget (nothing would read it, and the sweep writes state for
 // every session of the day) and never under --no-transcripts, when the
 // dashboard reads no transcript. The dashboard only counts: it writes the
@@ -59,7 +60,7 @@ func (s *Server) todayFigure(budgetSet bool) (*todayJSON, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := s.opts.Now()
-	if !c.have || now.Sub(c.at) >= todayMaxAge || now.Before(c.at) {
+	if !c.have || now.Sub(c.at) >= todayMaxAge || now.Before(c.at) || !sameLocalDay(c.at, now, s.opts.Local) {
 		if now.Sub(c.pruned) >= pruneEvery {
 			s.pruneSpendLocked(now)
 		}
@@ -85,6 +86,21 @@ func (s *Server) todayFigure(budgetSet bool) (*todayJSON, string) {
 		Floor: floor, Incomplete: c.fig.Floor&(spend.DayIncomplete|spend.Deadline) != 0,
 		AsOf: c.at.UTC().Format(time.RFC3339),
 	}, ""
+}
+
+// sameLocalDay reports whether a and b fall on one day in loc (time.Local
+// when nil). A figure computed on another day is not served: just after
+// midnight it would name the day before, while the inbox, listed by the
+// same clock and zone, already lists the new one. The comparison is of
+// the times, not of the figure's Date, so a figure that could not be
+// computed (it has no date) is cached the same way.
+func sameLocalDay(a, b time.Time, loc *time.Location) bool {
+	if loc == nil {
+		loc = time.Local
+	}
+	ay, am, ad := a.In(loc).Date()
+	by, bm, bd := b.In(loc).Date()
+	return ay == by && am == bm && ad == bd
 }
 
 // pruneSpend removes the spend state nothing has touched for eight days
