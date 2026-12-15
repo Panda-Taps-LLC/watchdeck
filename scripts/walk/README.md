@@ -81,7 +81,7 @@ miss is an error on that route. The checks need the fixture parts that
 are not vacuous.
 
 The spend budget (Plan 11) adds checks on both routes. Home must show
-today's figure ("Today …", a link to Rules, waited for up to 20 s) and the
+today's figure ("Today …", a link to the budget on Rules, waited for up to 20 s) and the
 fixture's three budget rows: the stopped session's and the warned session's
 buttons read "Allow $5.00 more for this session…" and "Allow $5.00 more…",
 and the row whose spend could not be counted in full reads "Not now…".
@@ -141,11 +141,17 @@ session" (its filled button "Allow $5.00 more for this session"), "An hour"
 turns that button into "Pause the budget for an hour", the sheet has no
 "Don't show this again"; the allow is then written and undone from its
 toast (focus on the Needs heading, the row back); the row whose spend could
-not be counted opens a sheet whose one answer is "Not now". On Rules the
+not be counted opens a sheet whose one answer is "Not now"; today's spend is
+reached by Tab before Needs you, and last on Home its link opens
+`#/rules/budget` with focus on the Spend budget heading. On Rules the
 session cap's Change… opens the confirm with focus in the amount and "Remove
 this cap" showing, Escape gives focus back, then 6 and 5 are saved in turn
-(focus on the row's button, whose label names the new amount), and the
-budget is paused and resumed (focus on Resume, then on Pause for an hour). A `focus` step focuses its element again on
+(focus on the row's button, whose label names the new amount); the day cap
+is removed with "Remove this cap" (focus on its Set…) and set to 50 again;
+the warning point's Change…, the extra's End now and Turn off… each open
+their confirm and Escape gives focus back to them; Tab reaches the extra's
+session link; and the budget is paused and resumed (focus on Resume, then on
+Pause for an hour). A `focus` step focuses its element again on
 every poll, because Home re-renders Needs you after the dismiss. A failure prints the route, the step, what was
 expected and the element that had focus; the rest of that route is marked
 not run. An empty script, or a route with no steps, fails the pass.

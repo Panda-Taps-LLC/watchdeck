@@ -74,11 +74,11 @@ export const COPY = {
     seeSettings: "See what is missing in Settings",
     installed: "watchdeck is on in your user settings.",
     // Today's spend under the lead (Plan 11), only with a spend budget:
-    // GET /api/budget's figure, "≥" when it is a floor, "of" the day's cap.
-    // With no figure, the reason's line; with no budget, nothing.
+    // GET /api/budget's figure, "≥" when it is a floor, "of" the day's cap;
+    // on Home a link to the budget on Rules, named by its own text. With no
+    // figure, the reason's line; with no budget, nothing.
     today: {
       line: (usd, cap, floor) => `Today ${floor ? "≥" : "≈"} $${usd}${cap ? ` of $${cap}` : ""}`,
-      label: (usd, cap, floor) => `Today's spend, ${floor ? "at least" : "about"} $${usd}${cap ? ` of $${cap}` : ""}, at API list prices. Open the budget in Rules.`,
       title: "Every session's spend today, estimated at API list prices",
       incomplete: " so far",
       paused: (until) => ` · paused until ${until}`,

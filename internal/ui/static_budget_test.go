@@ -71,6 +71,10 @@ func TestRulesWiresBudget(t *testing.T) {
 		`.filter((t) => !BUDGET_KINDS.has(t.kind));`,
 		`.some((t) => t.session && !BUDGET_KINDS.has(t.kind))`,
 		`if (budget.error) return wrap(`,
+		// #/rules/budget, Home's link: focus on the group once it shows,
+		// kept across the page's later renders
+		`budgetAsked = view === "list" && kind === "budget";`,
+		`if (headFocused || (budgetAsked && (budget || budgetError))) {`,
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("rules.js lacks %q", want)
@@ -84,6 +88,13 @@ func TestRulesWiresBudget(t *testing.T) {
 		if strings.Contains(setCap, bad) {
 			t.Errorf("setCap() contains %q: a cap goes to the route as the text typed", bad)
 		}
+	}
+	// Turn off's cancel gives focus back to Turn off…, not to another row's
+	// control (the opener's row is the first key; the session's Set… once
+	// the budget is off and that row is gone).
+	turnOff := jsFunc(rules, "turnOff")
+	if !regexp.MustCompile(`payload: \{ off: true \} \},(?:\s*//[^\n]*)*\s*"off",\s*"session",\s*\);`).MatchString(turnOff) {
+		t.Errorf("turnOff does not give focus back to its own row first:\n%s", turnOff)
 	}
 	// A poll of the budget never asks for a confirmation: only loadBudget
 	// with mint does, and only write()'s retry and the list view call it so.
@@ -109,6 +120,9 @@ func TestHomeWiresBudget(t *testing.T) {
 		`ch.budget ? N.budget.notNow : N.justAck`,
 		`if (item.kind === "budget") loadBudget();`,
 		`nudge(loadBudget);`,
+		// today's link opens the budget group itself, and its name is the
+		// text it shows (WCAG 2.5.3): no aria-label
+		`h("a", { class: "home-today-link", href: "#/rules/budget", title: T.title }, text)`,
 	} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home.js lacks %q", want)

@@ -2,7 +2,9 @@
 // machine, in the rulebook's five groups (GET /api/rules), with the
 // Recommended block on top while any recommended rule is missing, and two
 // drill-ins: "#/rules/skill/<name>" (skill-detail.js; "*" is the defaults
-// for every skill) and "#/rules/mcp/<name>" (read-only).
+// for every skill) and "#/rules/mcp/<name>" (read-only). "#/rules/budget"
+// (Home's link on today's spend) is the list with focus on the Spend budget
+// group once it shows.
 //
 // Controls per row: a native rule watchdeck added → Remove; a built-in pack
 // rule → an on/off switch; a policy-file regex rule and the first row of a
@@ -132,6 +134,7 @@ function rulesPage() {
   let hitTimer = null;
   let budget = null; // GET /api/budget, or null (not loaded)
   let budgetError = null;
+  let budgetAsked = false; // the route was #/rules/budget: focus the budget group once it shows
 
   // ------------------------------------------------------------ data
 
@@ -214,34 +217,41 @@ function rulesPage() {
   };
 
   /**
-   * budgetWrite(opts, key): one confirmed budget write (write() with the
-   * budget's confirmation), then the budget read again; focus goes back to
-   * the row's control, else the group's heading; the route's warning about
-   * where the budget is checked is shown.
+   * budgetWrite(opts, ...keys): one confirmed budget write (write() with the
+   * budget's confirmation), then the budget read again; focus goes to the
+   * control of the first row of keys still shown (the opener's row first,
+   * so a cancel lands back on it), else the group's heading; the route's
+   * warning about where the budget is checked is shown.
    */
-  async function budgetWrite(opts, key) {
+  async function budgetWrite(opts, ...keys) {
     const r = await write({ ...opts, conf: BUDGET_CONF });
-    focusBudget(key);
+    focusBudget(...keys);
     if (r !== cancelled() && r.ok && typeof r.data.warning === "string" && r.data.warning) toast(r.data.warning, "");
     return r;
   }
 
-  /** focusBudget(key): the control on the budget row with that key, else the group's heading. */
-  function focusBudget(key) {
+  /** focusBudget(...keys): the control on the first budget row of keys that has one, else the group's heading. */
+  function focusBudget(...keys) {
     if (!root) return;
-    for (const li of root.querySelectorAll("li.budget-row")) {
-      if (li.dataset.budget !== key) continue;
-      const b = li.querySelector("button");
-      if (b) {
-        b.focus();
-        return;
+    for (const key of keys) {
+      for (const li of root.querySelectorAll("li.budget-row")) {
+        if (li.dataset.budget !== key) continue;
+        const b = li.querySelector("button");
+        if (b) {
+          b.focus();
+          return;
+        }
       }
     }
-    const head = root.querySelector("#rules-g-budget");
-    if (head) {
-      head.setAttribute("tabindex", "-1");
-      head.focus();
-    }
+    focusBudgetHead();
+  }
+
+  /** focusBudgetHead(): the Spend budget group's heading (focus scrolls it into view). */
+  function focusBudgetHead() {
+    const head = root && root.querySelector("#rules-g-budget");
+    if (!head) return;
+    head.setAttribute("tabindex", "-1");
+    head.focus();
   }
 
   // ------------------------------------------------------------ spend budget
@@ -338,6 +348,9 @@ function rulesPage() {
     const B = C.budget;
     const r = await budgetWrite(
       { title: B.offTitle, body: [B.offBody], file: budget.file, backup: !!budget.file, confirmLabel: B.offConfirm, danger: true, path: BUDGET, payload: { off: true } },
+      // A cancel goes back to Turn off…; once the budget is off that row is
+      // gone, and the session cap's Set… takes focus.
+      "off",
       "session",
     );
     if (r === cancelled() || !r.ok) return;
@@ -1181,7 +1194,14 @@ function rulesPage() {
         rows.length ? h("ul", { class: "rule-list card" }, rows.map(ruleRow)) : h("p", { class: "src" }, C.emptyGroup),
       );
     });
+    // The budget's heading keeps focus across a render (the page's loads land
+    // one by one); #/rules/budget gives it focus once the budget is in.
+    const headFocused = !!document.activeElement && document.activeElement.id === "rules-g-budget";
     replace(sh.body, statsCaption(), ...noticeBlock(), tempBlock(), recommendedBlock(), ...groups, budgetBlock());
+    if (headFocused || (budgetAsked && (budget || budgetError))) {
+      budgetAsked = false;
+      focusBudgetHead();
+    }
   }
 
   // ------------------------------------------------------------ Add rule sheet
@@ -1725,6 +1745,7 @@ function rulesPage() {
     teardown();
     view = nextView;
     viewName = name || null;
+    budgetAsked = view === "list" && kind === "budget";
     if (view === "skill") {
       showSkill(name);
     } else if (view === "mcp") {
@@ -1774,6 +1795,7 @@ function rulesPage() {
       stats = null;
       budget = null;
       budgetError = null;
+      budgetAsked = false;
       shell = null;
       trySeq++;
       clearTimeout(hitTimer);

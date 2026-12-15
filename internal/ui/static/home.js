@@ -864,7 +864,8 @@ function homePage() {
     const cap = b.day_micro > 0 ? b.day_usd : "";
     const spent = dollars(t.spent_micro);
     const text = T.line(spent, cap, floor) + (t.incomplete ? T.incomplete : "") + (b.paused_until ? T.paused(fmt.time(b.paused_until)) : "");
-    replace(n.today, h("a", { class: "home-today-link", href: "#/rules", title: T.title, "aria-label": T.label(spent, cap, floor) }, text));
+    // No aria-label: the link's name is the text shown, pause and all; the title describes it.
+    replace(n.today, h("a", { class: "home-today-link", href: "#/rules/budget", title: T.title }, text));
   }
 
   /** needRow(it): one sentence, one muted line, one button that opens the sheet. */
