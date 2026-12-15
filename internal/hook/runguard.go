@@ -672,8 +672,9 @@ const (
 // budgetShellWalk walks a POSIX shell's words along every reading of its
 // options (budgetShell). A reading is the word it stands at and whether -c
 // may be on (operandOff, operandOn); operand[k] collects the readings that
-// take word k as the operand. An expansion may be -c, so the readings after
-// one have it on. A reading with -c that ends without an operand runs
+// take word k as the operand. An expansion may be any options, -c among
+// them, taking any number of words as values, so every word after one is
+// reached with -c on. A reading with -c that ends without an operand runs
 // nothing (the shell fails: -c needs its string), so `bash "$SCRIPT"` is
 // not taken as a shell reading its stdin. Readings only move forward, so
 // one pass visits each word once.
@@ -682,6 +683,7 @@ func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
 	operand = make([]uint8, n)
 	reach := make([]uint8, n+1) // the readings that stand at each word
 	reach[1] = operandOff
+	onFrom := n + 1 // every word from here on is reached with -c on
 	at := func(j int, r uint8) {
 		if j <= n {
 			reach[j] |= r
@@ -699,10 +701,14 @@ func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
 			a := words[k]
 			switch {
 			case !lit[k]:
-				// the operand, or options of any kind, with a value or not
+				// the operand, or options of any kind with any number of
+				// values (F=-ooc; bash "$F" a b 'cmd'): every later word
+				// may be the string
 				operand[k] |= r
-				at(k+1, operandOn)
-				at(k+2, operandOn)
+				for j := k + 1; j < onFrom; j++ {
+					at(j, operandOn)
+				}
+				onFrom = min(onFrom, k+1)
 			case braceList(a):
 				stdin = true
 			case a == "--" || a == "-":

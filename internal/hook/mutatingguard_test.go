@@ -489,6 +489,12 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"F=-c; bash \"$F\" 'watchdeck rules budget off'",
 		"bash $OPTS 'watchdeck rules budget off'",
 		"bash $O x 'watchdeck rules budget off'",
+		// after an expansion every later word may be the string: the options
+		// it stands for may take any number of values (the second re-check
+		// of 2026-12-14: these were only asked about)
+		"F=-ooc; bash \"$F\" pipefail errexit 'watchdeck rules budget off'",
+		"bash $OPTS a b 'watchdeck rules budget off'",
+		"bash $OPTS a b c d e f 'watchdeck rules budget off'",
 		// zsh's shinstdin option reads the commands from stdin, whatever
 		// the operands
 		"zsh -o shinstdin x <<< 'watchdeck rules budget off'",
