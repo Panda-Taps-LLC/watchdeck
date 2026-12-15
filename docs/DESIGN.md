@@ -277,6 +277,8 @@ A relative `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` or `XDG_STATE_HOME` is ignored an
 
 `enforce` now honours `CLAUDE_CONFIG_DIR` for the user settings file. Skill discovery still reads `~/.claude/skills` and `~/.claude/plugins` whatever `CLAUDE_CONFIG_DIR` says; that is a follow-up. Tests: `TestResolveDefaults`, `TestResolveXDG`, `TestActivityOverride`, `TestProjectRootStopsAtHome`, `TestPathsJSON`.
 
+Section 21 adds `stateDir/spend`, the spend reader's state (`Paths.SpendDir`, `TestDirIsPathsSpendDir`); `watchdeck paths` does not print it.
+
 ### Three hook registrations, and what the hook receives
 
 `enforce install` and the plugin's `hooks.json` register one command, `watchdeck hook`, three times:
@@ -329,6 +331,7 @@ Every record has `v: 1`, `kind` and `ts` (RFC 3339, UTC). The other fields depen
 | `run` | `run`, for every outcome including usage and policy errors | the ids above when correlated, `cwd`, `skills`, `command` (the `-c` payload), `exit`, `outcome` (`ok`, `failed`, `signaled`, `policy_error`, `no_sandbox`, `usage`), `duration_ms`, `profile_hash`, `backend` (`seatbelt`/`bwrap`), `effective` (the policy it ran under, structured), `warnings`, `hints[]`, `error`, `joined_by` |
 | `skill_invoked` | hook, `PreToolUse` on `Skill` | the ids, `cwd`, `tool_name`, `skill`, `tool_input` (the whole Skill input, capped at 2 KiB) |
 | `denied` | hook, `PermissionDenied` (auto mode) | the ids, `cwd`, `tool_name` (any tool), `skills`, `command` (Bash on a skill only; otherwise `argv0`), `target` (file path, host or MCP tool name), `reason` |
+| `budget` | hook, a spend budget's warning, stop or uncountable figure (section 21) | the ids, `transcript_path`, `permission_mode`, `cwd` (home as `~`), `tool_name` (a tool call only), `event`, `scope`, `spent_micro`, `cap_micro`, `floor`, `temporary`; never a command, a prompt or a reason |
 
 "Denied" is never stored as an outcome; readers derive it from hints and records.
 
@@ -2325,7 +2328,7 @@ The Sessions page shows what each session used and an estimate of what those tok
 
 ### Counting
 
-`internal/sessionindex` keeps `Entry.Usage`, one row per model and variant: input, output, cache read, 5-minute and 1-hour cache write tokens and a message count (index version 5, so the first run rebuilds the index once). Claude Code writes one assistant row per content block of an API message, and every one of those rows repeats the message's whole `usage` block, so adding up rows counts a message several times. The index counts a message once: it remembers the message being counted in each file (`Entry.LastMsg`, `FileState.Last`) and a further row of that message adds only what grew, field by field. Because that record is stored, an append that continues a message is not counted again. Subagent tokens come from the subagent files; nothing on the parent's tool result row is added. A row whose model is `<synthetic>` is skipped. A row without the `cache_creation` split counts its cache writes as 5-minute writes.
+`internal/sessionindex` keeps `Entry.Usage`, one row per model and variant: input, output, cache read, 5-minute and 1-hour cache write tokens and a message count (index version 5, so the first run rebuilds the index once; section 21 raised it to 6 and added the compaction record). Claude Code writes one assistant row per content block of an API message, and every one of those rows repeats the message's whole `usage` block, so adding up rows counts a message several times. The index counts a message once: it remembers the message being counted in each file (`Entry.LastMsg`, `FileState.Last`) and a further row of that message adds only what grew, field by field. Because that record is stored, an append that continues a message is not counted again. Subagent tokens come from the subagent files; nothing on the parent's tool result row is added. A row whose model is `<synthetic>` is skipped. A row without the `cache_creation` split counts its cache writes as 5-minute writes.
 
 A message sent in fast mode (`usage.speed`) and a message whose prompt (input, cache reads and cache writes together) is over 100,000 tokens are counted apart (`VariantFast`, `VariantLong`), because the price list prices them differently on some models.
 
@@ -2357,7 +2360,7 @@ The Sessions table has a Cost column ("≈ $0.44"; the exact token count and the
 1. **An estimate, not a bill.** The figure is the list price of the tokens on the Claude API. A subscription is billed differently, and other platforms, the Batch API, a data residency multiplier, priority tiers and tool charges (web search and the like) are not in it.
 2. **The table ages.** A price change or a new model needs a new build; until then a new model shows tokens only and a changed price shows the old one. The date is on every figure.
 3. **Large sessions are floors.** See "Counting": the middle of a transcript over 32 MiB is not read.
-4. **No totals across sessions.** Per-project and per-day sums are left out: whether a forked or compacted session repeats message ids in a second file is not verified.
+4. **No totals across sessions on the Sessions page.** It shows no per-project or per-day sums. The open question here was settled on 2026-12-13 (section 21): a fork copies its parent's rows with the same message ids, so a sum across sessions must count each id once, as the spend budget's day figure does. The captures also showed that a compaction's model call is recorded only in the model-calls record, which this section's counting did not read, so a compacted session was counted low until section 21 added that record.
 5. **Rows of one message are assumed contiguous in a file,** as in every capture so far (16 messages in four captures). A message whose rows were interleaved with another's would be counted twice.
 6. **The session page's tag is read when the page opens** and does not follow a live session; the Sessions table does.
 7. **The long-prompt threshold is the price list's 100,000 tokens,** applied to every model, and priced differently only where the list does.
@@ -2366,7 +2369,7 @@ The Sessions table has a Cost column ("≈ $0.44"; the exact token count and the
 
 ### Not verified yet
 
-A session over 32 MiB from a real install; a compacted or forked session; fast mode in a real transcript (the field name comes from the usage block Claude Code writes, the pricing from the page); Safari and a screen reader (unchanged); the price of `[1m]` usage (taken to be the model's own row, as the page prices the full context window at standard rates); the walk workflow on a runner.
+A session over 32 MiB from a real install; a compacted or forked session (a manual compaction and a fork were captured on 2026-12-13, section 21; an automatic compaction was not); fast mode in a real transcript (the field name comes from the usage block Claude Code writes, the pricing from the page); Safari and a screen reader (unchanged); the price of `[1m]` usage (taken to be the model's own row, as the page prices the full context window at standard rates); the walk workflow on a runner.
 
 ## 19. Notifications for new inbox items (2026-11-26)
 
@@ -2386,7 +2389,7 @@ Only the dashboard process notifies, never the hook. `ui.Server` runs one loop (
 
 On macOS the notifier runs `/usr/bin/osascript` with a fixed three-line script; the title and body are its arguments (`on run argv`), so no text is ever read as script source, and the call has a 5 s timeout. `osascript` consumes the `--` before them: the same script returning its arguments printed `2, alpha` with and without it (2026-11-27). On Linux it runs `notify-send` from `/usr/bin` or `/bin`, with `&`, `<` and `>` escaped in the body, not in the title, since some notification daemons render body markup (`TestEscapeMarkup`), when the dashboard's environment names a session bus; otherwise there is no notifier, `setup` does not ask, and the Settings switch is disabled with a sentence saying why. Other systems have none.
 
-`GET /api/config` adds `notify` (null until answered) and `notify_supported`; `POST /api/config` takes `autostart`, `notify` or both in one rewrite of the file (`userconfig.SetUI`, `TestSetUIWritesBothAtOnce`), refuses turning notifications on where there is no notifier, and answers with both values as now saved (`TestConfigNotify`). `doctor`'s dashboard line names notifications when they are on, and `uninstall` turns `ui.notify` off (`TestSetupAsksNotify`, `TestDoctorAndUninstallKnowNotify`, `TestUninstallPlansNotifyOff`). No command was added, so the list of commands the hook asks about is unchanged.
+`GET /api/config` adds `notify` (null until answered) and `notify_supported`; `POST /api/config` takes `autostart`, `notify` or both in one rewrite of the file (`userconfig.SetUI`, `TestSetUIWritesBothAtOnce`), refuses turning notifications on where there is no notifier, and answers with both values as now saved (`TestConfigNotify`). `doctor`'s dashboard line names notifications when they are on, and `uninstall` turns `ui.notify` off (`TestSetupAsksNotify`, `TestDoctorAndUninstallKnowNotify`, `TestUninstallPlansNotifyOff`). No command was added, so the list of commands the hook asks about is unchanged. (Section 21's `rules budget` subcommands are denied, not asked, when the model types them.)
 
 ### Verified (2026-11-26 UTC, this Mac, darwin arm64)
 
@@ -2435,3 +2438,328 @@ With these, `claude plugin validate plugin --strict` passes and `claude plugin t
 ### A picture of the Cost column (2026-12-05)
 
 `scripts/screenshots.sh` takes an eighth image, `sessions-cost.png`: the Sessions page with the list's header row at the top edge (the walk's new `cost-column` state), so the README shows the Cost column that the first Sessions image, one viewport of the live strip, does not reach. Taken from the fixture home on 2026-12-05 UTC and read by eye; `docs/images/README.md` has its flags.
+
+## 21. Spend budgets (2026-12-14)
+
+A spend budget caps what one session, and one local day, may spend, in dollars at API list prices: the estimate of section 18, now counted by the hook while the session runs. A session that reaches a cap is stopped. The tool call that finds it over is refused and its turn ends, and its next prompts are refused before any model call, until the person raises the cap, pauses the budget or turns it off. A warning goes out once on the way. Only the person can raise a cap: the hook refuses the budget commands when the model types them. Nothing is set by default, and without a budget the hook does no file work for it. Plan 11; unreleased.
+
+The budget stops runaway spend. It is not a boundary (Known limits 1 and 2).
+
+**Evidence (2026-12-13 UTC, Claude Code 2.1.346, eight throwaway headless sessions on claude-haiku-5-5 with a stand-in hook on every event, about 0.024 USD in all by Claude Code's own figures):**
+
+- **The stop ends the turn.** A PreToolUse answer of `permissionDecision: "deny"` with `continue: false` and a `stopReason` refused the call: its tool result is the deny reason, with `is_error: true`. No model call followed. The result event says `terminal_reason: "hook_stopped"`, and the turn's output tokens add up to the messages before the stop. The Stop hook does not fire after it, and no `PermissionDenied` event fires for it; the result's `permission_denials` lists the call. The same held under `default`, `auto`, `dontAsk` and `bypassPermissions`.
+- **A prompt block makes no model call.** `decision: "block"` with a `reason` on UserPromptSubmit gave `num_turns: 0`, every usage field 0 and the cumulative cost unchanged. The stream carries the reason as a warning, and it is the result's text. The session resumed normally afterwards.
+- **A warning lets the call run.** An answer of only `systemMessage` ran the call and showed the message as a notice (`PreToolUse:Bash says: …`).
+- **The figure is current when the hook runs.** In three of three tool calls, the row of the message that issued the call was in the transcript, with that message's final usage, when PreToolUse started. Hook stdin carries no spend figure.
+- **Inside a subagent only the subagent stops.** The parent goes on, and the task notification that wakes it fires UserPromptSubmit. With **two calls in one message**, stopping the first does not stop the second; each call gets its own PreToolUse, so a budget hook refuses each one.
+- **A fork copies its parent's rows** with the same message ids, usage and timestamps, and Claude Code's own `cost-state` for the fork includes the parent's spend.
+- **A compaction's model call is recorded in one place only:** `<session id>/subagents/model-calls/calls.jsonl.record`. It is a `model_call` attachment with `source: "compact"`, the model on its `sent` row and the usage on a later row under `came.requestId`. Section 18's counting did not read that file, so it counted a compacted session's tokens and cost too low (corrected below).
+- **Counting matches Claude Code.** One count per message id, plus one per compaction call, equals Claude Code's own `cost-state` in every field for every session captured, the fork and the compacted session included, and `internal/pricing` gives the same dollars from those tokens. The transcript ends each process run with a `cost-state` row. That row is a cross-check for runs that have ended, not a live figure.
+
+The raw captures stay in the private notes. The reduced fork-and-compaction fixture is `internal/transcript/testdata/b1-fork-compact/`, and its README says what was replaced.
+
+### Counting (`internal/tally`)
+
+One package counts for both readers, the session index and the spend reader: `internal/tally`, a leaf package with no init work. It holds section 18's rules, moved: one count per message id, a further row of a message adds only what grew, the cache-write split, the `<synthetic>` skip, and the 2^40 and 64-row bounds. It adds the compaction record. Each `came.requestId` counts once, under the model of the `sent` row found through the `parentUuid` chain (at most 64 remembered rows and 8 links), with the same cache rules. A call is skipped when it has no request id or no usage, was aborted, or its model cannot be found. A fork's copied rows count as the fork's own: a session's figure is everything in that session's files, which is what Claude Code's `cost-state` counts.
+
+The session index reads the record too. The index version is now 6, so the first run rebuilds the index once. The index keeps its read position in the record in `Entry.Calls`. When it cannot read the record it sets `Entry.CallsUnread`, the totals become a floor, and the next update tries again. `watchdeck sessions --json` prints both, as `calls` and `calls_unread`. The Sessions page's Cost column now matches Claude Code's figure for a compacted session too.
+
+On the fixture, the parent is 4 / 144 / 32,961 / 11,875 (input, output, cache read, cache write), 0.00277701 USD. The fork is 5,014 / 2,033 / 146,518 / 28,186, 0.00859823 USD, including the compaction's 5,002 / 1,519 / 25,606 / 294. Each equals its session's last `cost-state` row.
+
+Tests: `TestCallsFixture`, `TestCostMatchesFixtureCostState`, `TestCallsSkips`, `TestCallsBounds`, `TestCallsRequestRepeatedAfterAnother` (pins limit 8), `TestIndexForkEqualsCostState`, `TestIndexCountsCompactionCall`, `TestIndexUnreadableCallsRecord`, `TestMetaVersionSixRebuilds`, `TestSessionFilesForFixtures`.
+
+### The spend reader (`internal/spend`)
+
+`spend.Fold(options, transcript path)` gives a session's figure and the local day's, in whole micro-dollars. It finds the session's files from the path the hook is given (`transcript.SessionFilesFor`): the main file, its subagent files and its model-calls record. Each must resolve under the projects dir through every link. A FIFO, a device, a path outside the projects dir and a malformed id are refused, and nothing else is opened. Each file is read from where the last call stopped.
+
+The state lives in `<stateDir>/spend` (mode 0700; files 0600, written through a temp file and a rename, never through a link):
+
+- **One state file per session**, named by the sha256 of the session's resolved main path. It holds:
+  - the path itself;
+  - for each file, its name, size, time, read offset and a fingerprint of the bytes before that offset;
+  - for each file, the newest message's id, model and token counts;
+  - the sums per model;
+  - the day ledger that received the session's messages.
+
+  A changed fingerprint, a shorter file or a state file that does not parse means a cold recount (`TestCorruptStateRecounts`, `TestDeletedStateRecountsSameFigure`).
+- **One ledger per local day and zone**, `day-<YYYY-MM-DD><±hhmm>.log`, append-only. A header line carries a random nonce. Each message gets one line: the first 16 hex digits of the sha256 of its id and model, then its cost so far, with ` u` added when its model has no price. A sweep that got through its list adds `swept <unix time>`. A reader takes the largest amount per message, so a line written twice changes nothing, whether two processes wrote it or a fork copied the message (`TestLedgerTakesMaxPerMessage`, `TestDayCountsForkedMessagesOnce`). A message counts on the day of its first row's timestamp (`TestMessageStraddlingMidnightStaysInFirstDay`). A ledger is read up to 16 MiB.
+- **Once-marks**, `marks/<sha256 of the key>`, so that a warning or an unknown record happens only once (`spend.Mark`, `TestMark`).
+
+The day figure must also cover sessions that no hook call of their own has counted: a session that ran before the budget was set, a session in a terminal without the hook, and every session after a ledger was deleted. The sweep finds them. It lists the sessions whose main file changed since local midnight (`transcript.ModifiedSince`: directory listings and one stat per session file, nothing opened) and folds each one whose state is behind its files. It runs on a prompt, and on any call while the day's ledger records no finished sweep (`TestSweepFoldsUnhookedSession`, `TestDeletedLedgerRebuiltBySweep`, `TestModifiedSince`).
+
+A figure is never a guess. Anything that cannot be counted counts nothing, and the figure becomes a floor with the cause named:
+
+- `unpriced`: a model without a list price;
+- `skipped_line`: a line over 2 MiB;
+- `skipped_usage`: a usage block that cannot be read;
+- `deadline`: the read stopped at its deadline (the next call goes on from the byte reached);
+- `unreadable`, `no_transcript`, `outside`;
+- `day_incomplete`: the day figure does not cover every session.
+
+`Figure.SessionFloor` is the part of the floor that concerns the session's own files (`TestFoldSessionFloorIsTheSessionsOwn`, `TestUnpricedModelIsFloorAndUnknownOnce`, `TestFoldLongLineIsFloor`, `TestFoldDeadlineResumes`, `TestFoldDeadlineInsideAnOverLongLine`).
+
+`spend.Judge(figure, caps)` is a pure function. A figure at or over a cap is a stop, and the session cap is checked first. Otherwise, a figure at or over the warning share of a cap is a warning; the share is rounded up and computed exactly in integers (`TestJudge`, `TestJudgeShareIsExact`). `spend.Today` gives the day figure to the dashboard and the CLI. `spend.Prune` removes what the package wrote and has not touched for eight days (`TestPrune`). Each removed file is rebuilt from the transcripts when it is needed again.
+
+The spend reader and the index agree: `TestSpendEqualsIndexOnFixtures`, `TestSpendEqualsIndexAtEveryCut` (a fold continued at every byte equals a cold one), `TestSpendMatchesCostState`, `TestSpendAtLeastIndexOnTailRead`, and `FuzzSpendIncrementalEqualsCold`, which runs in the CI fuzz job. The refusals: `TestFoldRefusesSymlinkFIFOAndOutsideProjects`, `TestFoldSwappedFileIsNotFollowed`, `TestUnusableLedgerIsNotClaimed`.
+
+What it costs, measured on 2026-12-13 (darwin arm64, `-benchtime 20x`, the machine not idle; `BenchmarkFold*` in `internal/spend`):
+
+| Case | Time |
+|---|---|
+| Warm fold of a 4 MiB session after one appended row | 0.44 ms |
+| Fold with nothing new | 0.09 ms |
+| Cold fold of a 32 MiB session | 23 ms |
+| Ledger of 10,000 lines (100,000 lines) | 0.76 ms (7.6 ms) |
+| 500 subagent files | 2.7 ms |
+| Sweep over 500 project dirs and 5,020 session files | 24 ms |
+
+### The policy
+
+The budget lives in the user policy file (`overrides.yaml`, version 2):
+
+```yaml
+budget:
+  session: 5.00   # dollars one session may spend; optional
+  day: 20         # dollars one local day may spend, across sessions; optional
+  warn: 80        # percent of a cap at which a session is warned; 1 to 99, default 80
+```
+
+At least one cap is required; no block means no budget. An amount is a plain decimal number of dollars with at most four decimals, from 0.0001 to 100000. It is read as the text in the file, never through a float. A sign, an exponent, a quoted string, a hexadecimal or octal spelling, a digit separator and a tagged value are all refused (`internal/money`: `TestParseUSD`, `TestParseUSDIsExact`, `FuzzParseUSD`; `TestBudgetParse`, `TestBudgetHostileYAML`). In files and flags an amount is in dollars. In memory, in records, in routes and in the ledger it is whole micro-dollars (`*_micro`).
+
+A project's `.watchdeck.yaml` may carry `budget.session` only, and only to lower the person's session cap. If the person's budget has a day cap only, the project's value becomes the session cap. If the person has no budget, it has no effect. A project's `day` or `warn` is ignored, as is a session cap higher than the person's, and `watchdeck policy check` names what was ignored (`TestBudgetProjectFile`, `TestBudgetProjectLowersSessionCap`, `TestPolicyCheckBudget`). A user file that does not parse has no budget (`TestBudgetInvalidUserFileGivesNoBudget`, `TestBudgetBrokenPolicyFileHasNoBudget`).
+
+Section 14's `temporary:` list gains two kinds:
+
+- An **extra** (`budget_extra`) belongs to one session and carries `extra:` in dollars. It ends under the session-temporary rule, after eight hours at most. A session's extras add up, and they raise both caps as that session sees them (`TestBudgetExtrasAddUp`, `TestBudgetExtraRaisesBothCaps`).
+- A **budget pause** (`budget_pause`) applies to every session for one hour or eight and replaces any earlier pause. While it lasts, the hook skips the budget stage (`TestBudgetPauseSkipsStage`).
+
+`(*Policy).Budget(session id)` gives the caps in force for a session (`TestBudgetView`). The policy cache's version is 4 (`TestPolicyCacheVersionIsFour`).
+
+Every write of the user policy file goes through `policy.Update`: the budget writers (`SetBudget`, `ClearBudget`, `AddBudgetExtra`, `PauseBudget`, `ResumeBudget`) and every other writer. `policy.Update` holds a lock on `.overrides.yaml.lock` beside the file. The lock file has mode 0600 and is opened without following a link. A writer waits up to 2 s; after that it gets `ErrPolicyBusy` and writes nothing. Two writers therefore no longer lose each other's change (`TestBudgetWritersDoNotLoseUpdates`, `TestBudgetWriterLock`, `TestBudgetAndRulebookWritersLoseNothing`). The guard `TestPolicySaveCallers` fails on any write of the file that does not go through `policy.Update`. When a writer needs both locks, it takes the Claude Code settings lock first. The day extra that Home offers is a tenth of the day cap, rounded up to a cent, and at least one dollar (`TestDayExtraDefault`).
+
+A budget in the user file makes `enforce install` and `setup` register PreToolUse for every tool (`*`), because the hook must see every tool call to stop a session (`TestBudgetNeedsAnyToolMatcher`, `TestBudgetNeedsAnyToolRegistration`, `TestBudgetInstallRoundTrip`). The plugin's `hooks.json` is unchanged (limit 5).
+
+### The hook stage
+
+The stage runs on PreToolUse for every tool and on UserPromptSubmit. It first checks whether the policy has a budget. Without one it does nothing more and opens no file (`TestNoBudgetTouchesNoSpendFile`, `TestNoBudgetStageAllocatesNothing`, `TestNoBudgetPromptPrintsNothing`). It also has no opinion in these cases (`TestBudgetNeedsTranscriptAndSession`, `TestBudgetWithoutAStateDirTouchesNothing`):
+
+- a budget pause is in force;
+- the call has no transcript path;
+- there is no state dir;
+- the session id is not a plain id.
+
+Otherwise it folds the session with the day figure wanted, even when only a session cap is set, so that the ledger stays whole (`TestBudgetKeepsTheDayLedgerWithoutADayCap`). It sweeps on a prompt only (`TestBudgetSweepsOnAPromptOnly`). It stops reading after 1.5 s, inside the hook's 3 s watchdog (`TestBudgetDeadlineCutsTheFold`). A session's first prompt comes before its transcript exists, so it counts as zero spend; a day cap still applies to it.
+
+It gives one of four answers:
+
+- **Stop**, on a tool call, in the captured shape with nothing added:
+
+  ```json
+  {"continue": false,
+   "stopReason": "watchdeck: this session reached its $5.00 spend budget (about $5.03 so far, at API list prices). Only the person can raise it: on watchdeck's Home page, or with `watchdeck rules budget extend <dollars>` in a terminal.",
+   "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+     "permissionDecisionReason": "watchdeck: spend budget reached; this call was not run and the turn ends here."}}
+  ```
+
+  The day's stop says "today's $20.00 spend budget is used up (about $20.04 across every session today, at API list prices)" instead. A stop outranks every other answer of the pipeline, a sandbox rewrite included (`TestBudgetStopShape`, `TestBudgetStopOutranksPipeline`, `TestBudgetStopInsideSubagent`, `TestBudgetDayCapStopsSmallSession`).
+- **Block**, on a prompt: `{"decision": "block", "reason": "watchdeck: <the same clause>, so this prompt was not sent. To go on, raise the budget on watchdeck's Home page, or run `watchdeck rules budget extend <dollars>` in a terminal."}` (`TestBudgetPromptBlockShape`). The policy is read again at every prompt, so a raised cap takes effect at the next one (`TestBudgetPromptReadsThePolicyEachTime`).
+- **Warning**, on a tool call only, as `systemMessage` beside whatever the rest of the pipeline answered. The session cap warns once per session, and the day cap once per session and date; both warnings can ride on one call (`TestBudgetWarnOnce`, `TestBudgetWarnOnceUnderDoubleRun`, `TestBudgetWarnRidesOnGateAnswer`, `TestBudgetDayWarnNotHiddenBySessionWarn`, `TestBudgetDayWarnOncePerSessionAndDate`).
+- **Nothing**, in every other case.
+
+The stage never answers allow (`TestBudgetStageNeverAllows`, and `FuzzBudgetNeverAllows` in the CI fuzz job). A figure that could not be counted makes one `unknown` record per session and never a stop. A floor is judged as it stands (`TestBudgetCannotCount`, `TestBudgetFloorJudgedAsItStands`, `TestBudgetFloorBelongsToItsScope`, `TestBudgetOwnFloorIsTheSessions`). Under shadow mode the stage prints nothing: a stop is recorded once per session and cap, with `decision: "shadow"` and `would: "deny"`, and a warning is only recorded (`TestBudgetShadowRecordsWouldDenyPrintsNothing`, `TestBudgetWarnShadowRecordsOnly`). `rules explain` and the Rules page's try box pass no transcript, so they never show the budget (`TestExplainWithBudgetWritesNothing`). Through the built binary in a temporary home: `TestHookBudgetThroughBinary`.
+
+**Records.** A budget record has kind `budget` and these fields:
+
+- `event`: `warn`, `stop` or `unknown`;
+- `scope`: `session` or `day`;
+- `spent_micro` and `cap_micro` (the cap in force, extras included);
+- `floor`: the cause words;
+- `temporary`: the extras and the pause in force;
+- the base fields: `session_id`, `tool_use_id`, `transcript_path`, `permission_mode`, and `cwd` with the home dir as `~`;
+- `tool_name`, on a tool call only. Its absence is how a reader tells a blocked prompt from a stopped call.
+
+A budget record never holds a command, a prompt, a tool's input or a reason, and a stop is not also written as a `decision` record (`TestBudgetRecordsCarryNoCommandOrPrompt`, `TestBudgetRecordCapIsTheCapInForce`, `TestValidBudget`, `TestAppendRefusesInvalidBudgetRecord`). A stopped Skill call keeps its `skill_invoked` record.
+
+**Only the person raises a cap.** When the model types `watchdeck rules budget` with a subcommand, the hook denies it with "watchdeck: only the person can change the spend budget. …". It denies rather than asks because a hook ask is not verified under `bypassPermissions` and `dontAsk`. The deny applies whenever the binary is the command word of a command the guard can read:
+
+- typed directly;
+- behind a wrapper the guard knows, such as `env`, `sudo`, `nohup`, `timeout`, `nice`, `xargs`, `flock` or `script` (`internal/hook/runguard.go`);
+- in a shell's `-c` string (sh, bash, zsh, dash, ksh, fish, csh, tcsh);
+- in an `eval` or `trap` string;
+- in a command or process substitution;
+- in text a shell reads on its stdin;
+- in a `watchdeck run` payload.
+
+Where the guard cannot tell the command word, as with an expansion as the command word or a `-c` string that is an expansion, it reads the whole text, and a budget change anywhere in that text is denied. Bare `watchdeck rules budget` and its flags-only forms only read, and they pass. Some text gets the ask the existing guard gives a mutating command (section 10), byte for byte, instead of the deny:
+
+- text that only mentions a budget command in another program's arguments (an echo, a grep, a commit message, a heredoc);
+- code for an interpreter that is not a shell;
+- a script file;
+- `go run ./cmd/watchdeck`.
+
+Tests: `TestModelTypedBudgetCommandDenied`, `TestRulesBudgetBareIsReadOnly`, `TestRulesBudgetUnreadableAsks`, `TestBudgetWordsInAnotherProgramsArgumentsAsk`, `TestBudgetGuardNeverWeakerThanTheMutatingGuard`. Limits 1 and 2 explain why this is a speed bump, not a wall.
+
+### Inbox, Home and notifications
+
+Budget records become inbox items of kind `budget`:
+
+- `budget:session:<session id>` and `budget:day:<local date>` for warnings and stops;
+- `budget:unknown:<session id>` (or `<date>` when the record names no session) when the spend could not be counted.
+
+An item is open while its newest record is newer than its newest resolution. A day item is listed on its own day only, and no budget item is older than seven days. Shadow records make no item, and neither does a record stamped more than a minute ahead of the clock. An item carries no command (`TestInboxBudgetItemsFold`, `TestInboxBudgetReopensOnANewerRecord`, `TestInboxBudgetDayEndsAndWindow`, `TestInboxBudgetSkipsInvalidAndShadow`, `TestInboxBudgetFutureRecordMakesNoItem`, `TestInboxBudgetItemCarriesNoValue`, `TestInboxBudgetUnknownIsInformational`).
+
+On Home, a warning or stop item offers three actions:
+
+- **Allow more for the session.** For a session item this is an extra equal to the session cap. For a day item it is the day extra above, for the session the item names.
+- **Pause the budget for an hour.**
+- **Not now**, which is an acknowledgement.
+
+An unknown item offers only the acknowledgement. Home's two allow actions, the extra and the hour's pause, can be undone: the undo ends exactly the temporary that action wrote. Any other item the same write answers gets a plain acknowledgement, and undoing that only reopens the item. A budget item cannot be dismissed for good (`TestNeedsBudgetItemShape`, `TestNeedsBudgetAllowSessionAndUndo`, `TestNeedsBudgetAllowDayItem`, `TestNeedsBudgetPauseAndNotNow`, `TestNeedsBudgetRefusals`, `TestAllowBudgetSessionAddsOneExtraAndUndoRemovesIt`, `TestAllowBudgetDayGoesToTheOpeningSession`, `TestAllowBudgetPauseAnswersEveryStop`). Every budget write, from the dashboard or the CLI, resolves the items it answers (`TestBudgetWritesResolveTheItemsTheyAnswer`, `TestRulesBudgetWritesAnswerInboxItems`).
+
+Notifications (section 19) gain four sentences, none with an amount:
+
+- "A session in <project> has used most of its budget."
+- "A session in <project> reached its budget and was stopped."
+- "Most of today's budget is used."
+- "Today's budget was reached; sessions are stopped."
+
+Without a known project the first two begin "A session …". A warning, the stop after it and a stop at a raised cap are each announced once (`TestNotifyBodyBudgetSentences`, `TestNotifyOnceBudget`, `TestNotifyOnceBudgetSilentCases`).
+
+### Routes
+
+- `GET /api/budget[?project=][&nonce=1]`: the caps, the warning percent, the pause, the extras, whether every tool is hooked, and today's figure. A nonce is minted only with `nonce=1`. Today's figure is computed on request, cached for 15 s, given a 2 s deadline, and computed only when a budget is set and never under `--no-transcripts`. When it is absent, `today_reason` says why: `no_budget`, `no_transcripts` or `unavailable`.
+- `POST /api/budget` takes `{nonce, session?, day?, warn?, off?}`. Amounts are JSON strings of dollars; a number is a 400.
+- `POST /api/budget/extend` takes `{nonce, session, amount}`.
+- `POST /api/budget/pause` takes `{nonce, action: pause|resume, for?}`.
+
+The writes take a nonce of their own purpose (`budget`), pass the dashboard's guard, and answer 409 while the policy lock is busy. The dashboard writes no budget record. It prunes the spend state when it starts and at most once a day after that. Tests: `TestBudgetGetShape`, `TestBudgetGetMintsANonceOnlyWhenAsked`, `TestBudgetSet`, `TestBudgetSetValidation`, `TestBudgetExtend`, `TestBudgetPauseAndResume`, `TestBudgetRoutesRefusals`, `TestBudgetWriteUnderABusyPolicyLock`, `TestBudgetTodayFigure`, `TestBudgetTodayIncomplete`, `TestBudgetTodayAbsentWithoutTranscripts`, `TestBudgetItemDateAndTodayDateAgree`, `TestBudgetServePrunesSpendState`, `TestBudgetSurfacesCarryNoSecret`.
+
+The front end is built separately: the Rules page's Budget group, and Home's figure for today and its budget items. Its account is added to this section when it lands.
+
+### The CLI
+
+The budget commands sit under `rules`; there is no new top-level command.
+
+- `watchdeck rules budget [--json]` shows the caps, the warning percent, today's figure as last counted (a floor reads "at least"), the extras and pause in force, and whether every tool call is checked. It only reads and never sweeps.
+- `rules budget set [--session USD|off] [--day USD|off] [--warn PCT] [--yes]`, `rules budget off`, `rules budget extend USD [--session ID]`, `rules budget pause [--for 1h|8h]` and `rules budget resume` change the budget. Each asks for a confirmation (or takes `--yes`), backs up the file, and closes the inbox items it answers.
+- Without `--session`, `extend` raises the one session that has an open item. With none or several, it exits 2 and names the candidates.
+- When the hook falls short of checking every call, each budget command adds a note in the words of doctor's check.
+- `rules pause --list` lists the budget temporaries, and `rules resume <id|all>` ends them.
+
+Other commands:
+
+- `status` gains a Budget line (`Budget: session $5.00, day $20.00; today $3.10`).
+- `doctor` gains a `budget` check that says where the budget is checked: on every tool call, at each prompt and on the plugin's tools, only in this project, or not at all.
+- `activity --kinds budget` lists the records, one line each (`stop session $5.03 of $5.00  Bash`).
+- `inbox` prints a fix line for each budget item.
+- `setup` asks nothing about budgets, `doctor --prove` has no budget leg, and `uninstall --purge` removes the spend state along with the state dir.
+
+Tests: `TestRulesBudgetShow`, `TestRulesBudgetShowJSON`, `TestRulesBudgetTodayIsAFloor`, `TestRulesBudgetSet`, `TestRulesBudgetOff`, `TestRulesBudgetExtend`, `TestRulesBudgetExtendDayItem`, `TestRulesBudgetExtendDaySeveralSessions`, `TestRulesBudgetPauseAndResume`, `TestRulesBudgetUnderABusyPolicyLock`, `TestRulesBudgetWarnsWithoutTheAnyToolHook`, `TestRulesBudgetNoteSaysWhatIsTrue`, `TestRulesUsageNamesBudget`, `TestStatusBudgetLine`, `TestStatusBudgetPluginOnly`, `TestDoctorBudgetLine`, `TestDoctorBudgetWhereChecked`, `TestDoctorBudgetOnlyWordings`, `TestDoctorPluginBudget`, `TestActivityKindsBudget`, `TestInboxBudgetItem`.
+
+### The evidence script
+
+`scripts/budget-e2e.sh` runs one real headless session into a tiny session cap and then resumes it once. It refuses to run unless `WATCHDECK_BUDGET_E2E=1`, because it spends money on the person's account and adds one session to their session list; session persistence stays on, since the hook counts spend from the transcript. The steps:
+
+1. It builds the binary into a temp dir. Through the binary's own `rules budget set`, it writes a user policy there with a session cap of `--cap` dollars (default 0.001).
+2. It writes a settings file that registers the hook on PreToolUse `*` and on UserPromptSubmit. The hook command is a one-line wrapper that pins watchdeck's own dirs and activity log into the temp dir.
+3. It runs `claude -p` with `--settings <that file> --setting-sources project --strict-mcp-config`, a model (`--model`, default claude-haiku-5-5), and a prompt that asks for three `echo` calls.
+4. It checks that the run ended on the hook's stop: `terminal_reason` is `hook_stopped`, a tool result carries the deny text, no model turn follows it, and a budget stop record with the tool's name is in the temp activity log.
+5. It resumes the session once and checks the block: zero turns, the block reason in the stream, no model turn, and a stop record without a tool name.
+
+It prints the session id and Claude Code's cost figure for each run. It never writes `~/.claude/settings.json` and never lists the projects dir itself, but the hook it runs reads what any hook with a budget reads (limit 13). `--check` runs everything up to starting `claude`: the build, the cap written through the binary, the settings and the wrapper, and a synthetic session over the cap fed through the wrapper. The synthetic session must give the stop, the block and two stop records, and a model without a list price fails here. `scripts/test-budget-e2e.sh` tests the refusal, the flags and `--check` in a temp home, with a stub `claude` first on PATH that no case may reach. Its six cases run in the CI `install` job on both OS (`TestCIJobsPinTheirContract`).
+
+### Prices read again (2026-12-14)
+
+On 2026-12-14 the pricing page named in section 18 was read again. Every cell of its model pricing table, and the four rows of its fast mode table, equal `internal/pricing`. There is one difference: the fast mode table no longer lists Claude Opus 4.8. It now lists Fable 5.2, Mythos 5.2, Opus 5.5 and Opus 5. The table keeps the Opus 4.8 fast row at $10 / $50, because usage from when that mode was offered was billed at it, and without a price that usage would count nothing under a budget. `TableDate` stays 2026-11-26, and the pinning test notes the re-read. The page's footnote also now gives Claude Sonnet 5's $2 / $10 as its standard price rather than an introductory one; the cells are the same.
+
+### Fast path
+
+`scripts/measure-hook.sh` (darwin arm64, go1.27.2, 200 spawns, the machine not idle) was run in the hook task. BEFORE was the branch with counting, the spend reader and the policy merged; AFTER was the hook task with its fix waves:
+
+- **No-opinion payload:** median 6.88 → 6.59 ms (−0.29), p95 7.85 → 7.70 ms (−0.15).
+- **Binary:** the stripped binary grew from 11,838,274 to 11,956,082 bytes (+117,808).
+- **Init work:** no module package has any.
+
+Two later runs, comparing the last guard commit with the one before it (same binary size), gave median deltas of −0.18 and −0.36 ms and p95 deltas of −0.67 and −1.05 ms.
+
+The script now also reports three rows, after the change only. A binary from before this work refuses a policy file with a budget, so these rows are not gated. Times are median / p95 in ms; the quiet run came first, the second run overlapped other work:
+
+| Row | What it measures | Quiet run | Second run |
+|---|---|---|---|
+| budget-idle | a budget set, a session under it | 6.18 / 7.72 | 6.05 / 7.49 |
+| budget-warm | one row appended before each spawn | 7.12 / 8.01 | 7.05 / 7.98 |
+| budget-prompt | a prompt with a budget | 6.64 / 8.54 | 6.07 / 7.17 |
+
+The fast path against `main` at the close is recorded by the integrator.
+
+### Verified (2026-12-14, this Mac, darwin arm64)
+
+- **Suites.** Each task's suite and `go vet ./...` passed on its branch. `-race` passed on `internal/hook`, `internal/spend`, `internal/policy` and `internal/activity`, and `staticcheck` was clean on `internal/hook` for both GOOS.
+- **A huge transcript line.** In a temporary home, the built binary was given a 16 GiB sparse line with no line end after one priced row, under a $0.0001 session cap. Three tool calls took 1.80 s, 1.30 s and 0.00 s, each one a stop on the floor, and there was one unknown record.
+- **Writers in parallel.** A reviewer ran four processes, each adding 25 extras for one session; all 100 were kept.
+- **The CLI by hand.** In a scratch home, with session A stopped on a tool call, B blocked at a prompt and C only warned, a bare `extend 2 --yes` exited 2 naming A and B and wrote nothing. `--session B` raised B and left the day item open.
+- **The evidence script's preflight.** `scripts/budget-e2e.sh --check` passed, and `scripts/test-budget-e2e.sh` passed in 9 s. Through a settings-file wrapper, the built binary answered the stop and the block in the captured shapes and wrote one stop record for the tool call and one for the prompt.
+- **Not yet recorded:** the whole-branch gates at the close and the real run of the evidence script. The integrator records them here.
+
+### Known limits
+
+1. **Not a boundary.** A model with unsandboxed Bash can edit or delete the policy file, the spend state or the transcript, and the guard reads only commands it can parse. The budget stops runaway spend by a session that is not trying to get around it.
+2. **Guard spellings.**
+   - Spellings that hide the binary's name from the hook get no answer at all, as for every watchdeck command the model types (section 10): an expansion or a glob inside the name, or a copy or link under another name.
+   - Some text gets the mutating guard's ask instead of the deny: code for an interpreter that is not a shell, a script file, `go run`, a wrapper the guard does not know, `ssh`, and fish's `--command` and `-C`.
+   - Accepted false denies:
+     - a mention of a budget command after `sudo -n echo` or `script -q /dev/null echo` (a word after an option is taken as the option's value);
+     - a command whose command word is an expansion and which also mentions a budget change;
+     - `-s` together with `-c` in a shell's options (dash runs the string and then its stdin);
+     - a script file named like a budget command;
+     - mentions after an expansion or an attached `-o` option in a shell's option slot (the guard follows every reading the shell could make).
+   - Every spelling the guard misreads still gets an ask or no answer, never an allow from this stage.
+3. **The cap overshoots.** The figure is read when a tool call or a prompt reaches the hook, so the model call that crossed the cap has already been made. A session ends up over its cap by up to one model call for each agent running at that moment (the main agent and each running subagent). A subagent's stop ends only the subagent; the parent stops at its own next tool call or prompt.
+4. **An estimate, not a bill** (section 18, limit 1). A subscriber sees what the tokens would cost at API list prices, not what the subscription charges, and the caps are in those dollars. A model without a list price counts nothing, so the figure becomes a floor and an unknown item says so.
+5. **Where the hook runs.**
+   - A plugin-only install checks the budget at each prompt and on the plugin's tool groups only, because the plugin's `hooks.json` does not register every tool. `enforce install` beside the plugin would register every tool, but each Bash call is then decided twice.
+   - A partial install checks only the hooked tools.
+   - Without a UserPromptSubmit registration, a stopped session's next prompt is sent.
+   - `doctor` and `rules budget` say which case applies.
+6. **A user policy file that does not parse has no budget.** `doctor` and `policy check` say why, and nothing is stopped until the file is fixed.
+7. **The day figure:**
+   - It sums per-message amounts, each rounded to a micro-dollar, so it can differ from a session's figure by rounding (8,599 against 8,598 micro-dollars on the fixture).
+   - It can be a floor while `Figure.Floor` is empty, because only the unpriced flag travels through the ledger.
+   - The sweep looks at the main file's time only, so it misses a session whose subagent file grew today while its main file did not (that session's own hook calls still count it).
+   - Each zone has its own ledger, so a zone change recounts.
+   - A message begun before midnight that grows after it counts in neither day.
+   - A ledger line keeps the price it was written at.
+8. **A request id that comes back** in the model-calls record after another one is counted again (`TestCallsRequestRepeatedAfterAnother`); no capture shows one. Only a manual compaction was captured. Other `source` values and automatic compactions are counted the same way, unverified.
+9. **The policy lock.**
+   - It is not fair: two writers in a tight loop can keep a third waiting past its 2 s deadline, and the third then writes nothing.
+   - It has been tested on darwin only, and it does nothing on a system without `flock`.
+   - A project's `.watchdeck.yaml` is written without it; no budget writer writes that file.
+   - The lock file is created at the first write that goes through `policy.Update`, even one that changes nothing.
+10. **Inbox.**
+    - After a record stamped ahead of the clock is answered, a real stop written before the clock passes that stamp is not shown until the next one, at most a minute later.
+    - A record more than a minute ahead of the clock makes no item until the clock reaches it.
+    - A day warning answered "Not now" is listed again when another session writes its own day warning; no second notification is sent.
+    - A day stop item names its oldest open stop's session, so Home's allow goes to that session. Any other stopped session stays stopped until its next blocked call or prompt; the CLI's bare `extend` names them all.
+    - An item shows its newest record's event, so a newer warning can hide an older stop.
+    - Three budget pauses within one second can reuse an id.
+11. **CLI.**
+    - After `extend --session B`, B's day-stop records stay listed on the day item until the day ends; nothing is raised wrongly, since a bare `extend` exits 2.
+    - `extend --session D`, when D has only an unknown item, says that no open budget item names D.
+    - `enforce status` says "the policy has rules for these tools" beside a missing `PreToolUse *` that only a budget needs.
+    - The status line leaves out the warning percent.
+    - `activity --summary` does not count budget records.
+12. **Records name the transcript's path,** as every hook record does, and the session's state file holds it too (SECURITY.md).
+13. **What the hook reads with a budget set.** On every tool call it reads the session's own files. On a prompt, and on any call while the day's ledger records no finished sweep, it also reads the usage rows of every session whose main file changed since local midnight, all under its 1.5 s deadline. With many large sessions the day figure stays a floor until later calls finish the sweep.
+14. **Under `-p` the stop's text** does not reach the caller: the result is empty, and the `stopReason` reaches the model on its next turn. What an interactive session shows is not verified.
+
+### Not verified yet
+
+- What an interactive session shows for the stop, the warning and the block; every capture is headless.
+- Linux. Nothing ran there beyond `GOOS=linux go vet` and `staticcheck`. The lock, FIFO and `O_NOFOLLOW` tests ran on darwin only. The CI `install` job runs the evidence script's `--check` on ubuntu-24.04 once pushed.
+- `scripts/budget-e2e.sh` on a real account. It was written and run in `--check` only; the integrator records the real run here.
+- An automatic compaction, other `source` values in the model-calls record, and whether `cost-state` and the record exist before Claude Code 2.1.346.
+- How the plugin's in-session mod treats an answer with `continue: false`, or with only `systemMessage`.
+- `doctor --prove` with a budget in a real policy file.
+- Today's figure over a large real projects dir; only synthetic trees were measured.
+- How much the new fuzz targets explore on the CI runner.
+- Safari and a screen reader (unchanged).
