@@ -217,7 +217,7 @@ budget:
   warn: 80        # percent of a cap at which a session is warned once; 1 to 99, default 80
 ```
 
-- At least one of `session` and `day` is required. There is no `off` key: no block means no budget (`watchdeck rules budget off` removes it).
+- In your own file at least one of `session` and `day` is required. In a project's `.watchdeck.yaml` a block with only `day` or `warn`, or with no key, is accepted; those keys are ignored, `watchdeck policy check` names them, and `watchdeck rules add --project` still writes the file (`TestBudgetProjectFileParses`, `TestProjectScopeWriteKeepsACaplessBudget`). There is no `off` key: no block means no budget (`watchdeck rules budget off` removes it).
 - An amount is a plain decimal number of dollars with at most four decimals, from 0.0001 to 100000. It is read as the text in the file, never through a float, so a sign, an exponent (`1e3`), a quoted string, a hexadecimal or octal spelling, a digit separator and a tagged value are all refused, and with them the whole file (`TestBudgetParse`, `TestBudgetHostileYAML`). Errors name the key and the rule, never the value.
 - `watchdeck rules budget set|off|extend|pause|resume` and the dashboard write this block and the temporaries below. `watchdeck allow`, the rules commands and the dashboard rewrite the file as described under "Migration and backups", so comments in it are dropped.
 - **An older binary refuses the whole file.** A binary from before budgets reads `budget:` as an unknown field, so every tool call its hook sees asks until the file is fixed. Before going back to an older version, remove the block (`watchdeck rules budget off`).
