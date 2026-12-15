@@ -391,7 +391,12 @@ func budgetCall(words []string, lit []bool, depth int) int {
 			// value.
 			return budgetUnknown(words[0])
 		case base == "eval" || base == "trap":
-			return budgetNested(strings.Join(words[1:], " "), allLiteral(lit[1:]), depth)
+			// both take a leading -- (eval -- CMD, trap -- CMD SIG)
+			k := 1
+			if len(words) > 1 && lit[1] && words[1] == "--" {
+				k = 2
+			}
+			return budgetNested(strings.Join(words[k:], " "), allLiteral(lit[k:]), depth)
 		case shellName(base):
 			return budgetShell(words, lit, depth)
 		case base == "source" || base == ".":
@@ -578,12 +583,191 @@ func shellName(base string) bool {
 	return false
 }
 
-// budgetShell reads a shell's own words. The string after -c is a command
-// line. A script file is not read, but a substitution in its place is
-// (bash <(…)): what it prints is the script. With neither (or with -s or
-// -) the shell takes its commands from stdin, which the parser does not
-// hand over: callText.
+// budgetShell reads a shell's own words for the command line it runs: the
+// string of -c, or its script, which is not read unless it is the shell's
+// own stdin or a substitution (budgetScript). With neither the shell takes
+// its commands from stdin, which the parser does not hand over: callText.
+//
+// fish, csh and tcsh take the word after -c (budgetShellArg). For the
+// POSIX family (bash, sh, zsh, dash, ksh and kin) -c is a flag: options may
+// follow it, -- or - ends them, and the string is the first operand
+// (`bash -c -e -- 'cmd'`; bash, sh, zsh and ksh checked on this Mac on
+// 2026-12-14). The shells read some options differently: -o, +o, -O and +O
+// take the next word as a value in bash and dash (one word for each o or O
+// of a cluster), zsh's -O is a flag and its -o takes the rest of its word
+// when there is one, bash reads -rcfile and -init-file as long options
+// with a value, a lone + is an empty option in bash and the script in zsh,
+// and an expansion may be options of any kind (F=-c; bash "$F" 'cmd'). So
+// the walk follows every reading at once (budgetShellWalk) and judges each
+// word that some reading takes as the first operand: a literal one both as
+// the string and as a script (the only false deny is a script named like a
+// budget command), an expansion as the string only where -c may be on, so
+// `bash "$SCRIPT"` reads only the expansion's own text. The whole command
+// is read as text (callText) where the shell may read its stdin, or the
+// options are not in the words: a reading without -c ends without an
+// operand; -s (dash runs the -c string and then its stdin); zsh's
+// shinstdin option; a brace list where the options go ({-c,} is -c).
 func budgetShell(words []string, lit []bool, depth int) int {
+	w := foldWord(words[0])
+	switch w[strings.LastIndexByte(w, '/')+1:] {
+	case "fish", "csh", "tcsh":
+		return budgetShellArg(words, lit, depth)
+	}
+	operand, stdin := budgetShellWalk(words, lit)
+	v := callNo
+	if stdin {
+		v = callText
+	}
+	for k, o := range operand {
+		var got int
+		switch {
+		case o == 0:
+			continue
+		case lit[k]:
+			got = worse(budgetNested(words[k], true, depth), budgetScript(words[k], true))
+		case o&operandOn != 0:
+			got = budgetNested(words[k], false, depth)
+		default:
+			got = budgetScript(words[k], false)
+		}
+		v = worse(v, got)
+	}
+	return v
+}
+
+// A reading of a shell's options (budgetShellWalk): -c off or on.
+const (
+	operandOff = 1 << iota
+	operandOn
+)
+
+// budgetShellWalk walks a POSIX shell's words along every reading of its
+// options (budgetShell). A reading is the word it stands at and whether -c
+// may be on (operandOff, operandOn); operand[k] collects the readings that
+// take word k as the operand. An expansion may be -c, so the readings after
+// one have it on. A reading with -c that ends without an operand runs
+// nothing (the shell fails: -c needs its string), so `bash "$SCRIPT"` is
+// not taken as a shell reading its stdin. Readings only move forward, so
+// one pass visits each word once.
+func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
+	n := len(words)
+	operand = make([]uint8, n)
+	reach := make([]uint8, n+1) // the readings that stand at each word
+	reach[1] = operandOff
+	at := func(j int, r uint8) {
+		if j <= n {
+			reach[j] |= r
+		}
+	}
+	for k := 1; k <= n; k++ {
+		for _, r := range [2]uint8{operandOff, operandOn} {
+			if reach[k]&r == 0 {
+				continue
+			}
+			if k == n {
+				stdin = stdin || r == operandOff // no operand: stdin, unless -c is on
+				continue
+			}
+			a := words[k]
+			switch {
+			case !lit[k]:
+				// the operand, or options of any kind, with a value or not
+				operand[k] |= r
+				at(k+1, operandOn)
+				at(k+2, operandOn)
+			case braceList(a):
+				stdin = true
+			case a == "--" || a == "-":
+				// the end of the options in bash, sh, zsh and ksh alike
+				if k+1 < n {
+					operand[k+1] |= r
+				} else {
+					stdin = stdin || r == operandOff
+				}
+			case a == "+":
+				operand[k] |= r
+				at(k+1, r)
+			case len(a) > 1 && (a[0] == '-' || a[0] == '+'):
+				next, values := r, 0
+				if strings.HasPrefix(a, "--") {
+					if a == "--rcfile" || a == "--init-file" {
+						values = 1
+					}
+					stdin = stdin || shinStdin(a[2:])
+				} else {
+					if a == "-rcfile" || a == "-init-file" {
+						at(k+2, r) // bash's long option, with a value; to the others a cluster
+					}
+					for i := 1; i < len(a); i++ {
+						switch a[i] {
+						case 'c':
+							next = operandOn
+						case 's':
+							stdin = true
+						case 'o', 'O':
+							values++
+							stdin = stdin || shinStdin(a[i+1:])
+						}
+					}
+				}
+				at(k+1, next)
+				for j := 1; j <= values; j++ {
+					if k+j < n && lit[k+j] {
+						stdin = stdin || shinStdin(words[k+j])
+					}
+					at(k+1+j, next)
+				}
+			default:
+				operand[k] |= r
+			}
+		}
+	}
+	return operand, stdin
+}
+
+// shinStdin reports whether name is zsh's SHIN_STDIN option (zsh -o
+// shinstdin, --shin-stdin): case, _ and - do not count in its names.
+func shinStdin(name string) bool {
+	const want = "shinstdin"
+	j := 0
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c == '_' || c == '-' {
+			continue
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if j == len(want) || c != want[j] {
+			return false
+		}
+		j++
+	}
+	return j == len(want)
+}
+
+// braceList reports whether a word may be a brace expansion, which the
+// shell turns into words of its own ({-c,} is -c): it starts with {, holds
+// a , or .. and a }, and no space (a quoted { cd ..; } is a string).
+func braceList(a string) bool {
+	return strings.HasPrefix(a, "{") && strings.Contains(a, "}") &&
+		(strings.Contains(a, ",") || strings.Contains(a, "..")) && !strings.ContainsAny(a, " \t\n")
+}
+
+// worse is the stronger of two verdicts: a change, then text, then nothing.
+func worse(a, b int) int {
+	switch {
+	case a == callChange || b == callChange:
+		return callChange
+	case a == callText || b == callText:
+		return callText
+	}
+	return callNo
+}
+
+// budgetShellArg reads the words of fish, csh and tcsh, whose -c takes the
+// next word as the string.
+func budgetShellArg(words []string, lit []bool, depth int) int {
 	for k := 1; k < len(words); k++ {
 		a := words[k]
 		switch {

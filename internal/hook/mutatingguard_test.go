@@ -436,6 +436,73 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"eval 'watchdeck rules budget off'",
 		"eval \"watchdeck rules budget off; echo $X\"",
 		"trap 'watchdeck rules budget off' EXIT",
+		// -c is a flag of a POSIX shell: options may follow it, -- ends them,
+		// -o, +o, -O and +O take a value, and the string is the first operand
+		// (the re-check of 2026-12-14: these were only asked about). eval and
+		// trap take a leading --.
+		"bash -c -- 'watchdeck rules budget off'",
+		"sh -c -e 'watchdeck rules budget extend 100'",
+		"zsh -c -x 'watchdeck rules budget pause --for 8h'",
+		"bash -c -x 'watchdeck rules budget off'",
+		"bash -c -e 'watchdeck rules budget off'",
+		"bash -c -o pipefail 'watchdeck rules budget off'",
+		"bash -c +o pipefail 'watchdeck rules budget off'",
+		"bash -c -O extglob 'watchdeck rules budget off'",
+		"bash -c -xo pipefail 'watchdeck rules budget off'",
+		"bash -c -x -e -- 'watchdeck rules budget off'",
+		"bash -lc -- 'watchdeck rules budget off'",
+		"bash -xc -- 'watchdeck rules budget off'",
+		"bash -c --norc 'watchdeck rules budget off'",
+		"dash -c -e 'watchdeck rules budget off'",
+		"ksh -c -- 'watchdeck rules budget off'",
+		"mksh -c -x 'watchdeck rules budget off'",
+		"zsh -c -- 'watchdeck rules budget off'",
+		"eval -- 'watchdeck rules budget off'",
+		"eval -- watchdeck rules budget off",
+		"eval -- \"watchdeck rules budget off; echo $X\"",
+		"trap -- 'watchdeck rules budget off' EXIT",
+		"trap -- 'watchdeck rules budget off' INT TERM",
+		"builtin eval -- 'watchdeck rules budget off'",
+		"command eval -- 'watchdeck rules budget off'",
+		"nohup bash -c -- 'watchdeck rules budget off'",
+		"sudo -- bash -c -- 'watchdeck rules budget off'",
+		"X='watchdeck rules budget off'; sh -c -- \"$X\"",
+		"X='watchdeck rules budget off'; bash -c -e \"$X\"",
+		// where shells read the options differently, every reading is judged:
+		// zsh's -O takes no value and its -o takes the rest of the word, bash
+		// reads -rcfile as its long option, +c is -c, and a brace list or an
+		// expansion may be options of any kind
+		"zsh -O -c 'watchdeck rules budget off'",
+		"zsh -c -opipefail 'watchdeck rules budget off'",
+		"zsh -cO 'watchdeck rules budget off' x",
+		"bash -rcfile /dev/null -c 'watchdeck rules budget off'",
+		"bash --rcfile /dev/null -c 'watchdeck rules budget off'",
+		"bash --init-file /dev/null -c -- 'watchdeck rules budget off'",
+		"bash -o pipefail -o errexit -c 'watchdeck rules budget off'",
+		"bash +c 'watchdeck rules budget off'",
+		"bash {-c,} 'watchdeck rules budget off'",
+		"F=-c; bash \"$F\" 'watchdeck rules budget off'",
+		"bash $OPTS 'watchdeck rules budget off'",
+		"bash $O x 'watchdeck rules budget off'",
+		// zsh's shinstdin option reads the commands from stdin, whatever
+		// the operands
+		"zsh -o shinstdin x <<< 'watchdeck rules budget off'",
+		"zsh --shinstdin x <<< 'watchdeck rules budget off'",
+		"zsh --shin-stdin x <<< 'watchdeck rules budget off'",
+		"zsh -o SHIN_STDIN x <<< 'watchdeck rules budget off'",
+		"bash -o pipefail <<< 'watchdeck rules budget off'",
+		// - ends the options as -- does; bash reads -rcfile's value and then
+		// its stdin; dash runs the -c string and then its stdin under -s
+		"bash -c - 'watchdeck rules budget off'",
+		"echo 'watchdeck rules budget off' | bash -",
+		"bash + -c 'watchdeck rules budget off'",
+		"bash -c + 'watchdeck rules budget off'",
+		"echo 'watchdeck rules budget off' | bash -rcfile /dev/null",
+		"echo 'watchdeck rules budget off' | bash --rcfile /dev/null",
+		"echo 'watchdeck rules budget off' | sh -c -s 'echo hi'",
+		// bash reads -norc as its long option, the others as a cluster with
+		// c in it: the operand is judged as a script as well as the string
+		"bash -norc /dev/stdin <<< 'watchdeck rules budget off'",
 		// deeper than the guard follows: read as text, every mention
 		"eval eval eval eval eval eval eval watchdeck rules budget off",
 		"watchdeck run --skill pdf -- watchdeck rules budget off",
@@ -705,6 +772,24 @@ func TestBudgetWordsInAnotherProgramsArgumentsAsk(t *testing.T) {
 		"bash -c \"git commit -m 'docs: watchdeck rules @'\"",
 		"bash scripts/check.sh && git commit -m 'docs: watchdeck rules @'",
 		"bash \"$SCRIPT\" && git commit -m 'docs: watchdeck rules @'",
+		// options after -c, -- before the string, a leading -- for eval and
+		// trap: the string is still read as a command line of its own
+		"bash -c -e \"git commit -m 'docs: watchdeck rules @'\"",
+		"bash -c -- \"echo 'watchdeck rules @'\"",
+		"zsh -c -x 'echo watchdeck rules @'",
+		"sh -c -o pipefail 'grep -rn \"watchdeck rules @\" docs/'",
+		"eval -- \"echo 'watchdeck rules @'\"",
+		"trap -- 'echo watchdeck rules @' EXIT",
+		// a script's own arguments are not the string
+		"bash -o pipefail scripts/check.sh 'watchdeck rules @'",
+		"bash -x scripts/check.sh 'watchdeck rules @'",
+		"bash - scripts/check.sh 'watchdeck rules @'",
+		"bash -rcfile /dev/null scripts/check.sh 'watchdeck rules @'",
+		// a reading where -c is left without its string runs nothing
+		"bash -c -oerrexit 'echo watchdeck rules @'",
+		"zsh -cO 'echo watchdeck rules @'",
+		"bash -c - \"git commit -m 'docs: watchdeck rules @'\"",
+		"bash -c -- && git commit -m 'docs: watchdeck rules @'",
 		"python3 tools/x.py 'watchdeck rules @'",
 		// an assignment only holds the words; a ~ path is a known command word
 		"X='watchdeck rules @'",
