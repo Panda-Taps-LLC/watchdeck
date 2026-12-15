@@ -81,9 +81,9 @@ const rulesUsage = `usage: ` + paths.BinaryName + ` rules <list | explain | add 
       percent (1 to 99; 80 when never set). At least one flag; a flag not
       given keeps its value. USD is digits with at most 4 decimals, such
       as 5 or 2.50; off removes that cap. The last cap is removed by
-      budget off. At a cap the session's tool call is refused and its
-      turn ends, and its next prompts are refused, until you raise the
-      cap, extend or pause.
+      budget off. At a cap (not in shadow mode) the session's tool call
+      is refused and its turn ends, and its next prompts are refused,
+      until you raise the cap, extend or pause.
   budget off [--yes]
       remove the budget, with every extra and pause.
   budget extend USD [--session ID] [--yes]

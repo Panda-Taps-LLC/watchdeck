@@ -270,13 +270,17 @@ func budgetShow(asJSON bool, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// budgetNote prints, as a warning only, where the budget is not checked
-// (R17): no hook at all, a hook not registered for every tool, the
-// plugin's hooks, or no hook on UserPromptSubmit, in the words of doctor's
-// budget check (budgetWhereNote). It reports whether it printed one. Its
-// callers have a budget: a show with one, and a set, extend, pause or
-// resume that wrote one.
+// budgetNote prints, as a warning only, that shadow mode is on (a stop is
+// then only recorded; whole-branch review D3) and where the budget is not
+// checked (R17): no hook at all, a hook not registered for every tool, the
+// plugin's hooks, or no hook on UserPromptSubmit, both in the words of
+// doctor's budget check (budgetShadowClause, budgetWhereNote). It reports
+// whether it printed the second. Its callers have a budget: a show with
+// one, and a set, extend, pause or resume that wrote one.
 func budgetNote(stdout io.Writer, in rulebook.Input) bool {
+	if on, err := policy.ShadowOn(in.Paths.OverridesFile()); err == nil && on {
+		fmt.Fprintln(stdout, "Note:", budgetShadowClause())
+	}
 	w := budgetWhereNote(in.Paths)
 	if w != "" {
 		fmt.Fprintln(stdout, "Note:", w)

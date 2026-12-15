@@ -1068,6 +1068,54 @@ func TestRulesBudgetOffNamesTheStrayAnyToolHook(t *testing.T) {
 	doctorSays("project settings", doctorText(" --project"))
 }
 
+// TestRulesBudgetSaysShadowMode (whole-branch review D3): under shadow mode
+// a stop is only recorded, so `rules budget` and the note after set,
+// extend, pause and resume say so in doctor's words, beside where the
+// budget is checked; without shadow mode they do not. The usage says a cap
+// refuses calls only when shadow mode is off.
+func TestRulesBudgetSaysShadowMode(t *testing.T) {
+	e := rulesEnv(t)
+	budgetClockAt(t, time.Now().UTC().Truncate(time.Second))
+	shadow := "Note: shadow mode is on, so a stop is only recorded (watchdeck rules shadow off)\n"
+	ov := overridesPath(e)
+	writeFile(t, ov, "version: 2\nmode: shadow\nbudget:\n  session: 5.00\n")
+	if c := checkNamed(t, runDoctor(false), "budget"); !strings.Contains(c.Message, strings.TrimSuffix(strings.TrimPrefix(shadow, "Note: "), "\n")) {
+		t.Fatalf("doctor's clause moved: %q", c.Message)
+	}
+	_, out, _ := call(t, rulesCmd, "budget")
+	if !strings.HasSuffix(out, "no extra or pause in force\n"+shadow+budgetNoHookNote) {
+		t.Errorf("show under shadow mode:\n%s", out)
+	}
+	for _, args := range [][]string{
+		{"budget", "set", "--day", "20", "--yes"},
+		{"budget", "extend", "1", "--session", budSessA, "--yes"},
+		{"budget", "pause", "--yes"},
+		{"budget", "resume", "--yes"},
+	} {
+		if code, out, errs := call(t, rulesCmd, args...); code != 0 || !strings.HasSuffix(out, shadow+budgetNoHookNote) {
+			t.Errorf("%q under shadow mode: exit %d\n%s%s", args, code, out, errs)
+		}
+	}
+	// with the hook on every tool the show says so after the clause
+	if code := cmdEnforce([]string{"install"}); code != 0 {
+		t.Fatalf("enforce install exit %d", code)
+	}
+	if _, out, _ := call(t, rulesCmd, "budget"); !strings.HasSuffix(out, shadow+"every tool call is checked\n") {
+		t.Errorf("show under shadow mode, every tool hooked:\n%s", out)
+	}
+	// shadow mode off: no clause
+	writeFile(t, ov, "version: 2\nbudget:\n  session: 5.00\n")
+	if _, out, _ := call(t, rulesCmd, "budget"); strings.Contains(out, "shadow") {
+		t.Errorf("show without shadow mode:\n%s", out)
+	}
+	if code, out, _ := call(t, rulesCmd, "budget", "set", "--day", "30", "--yes"); code != 0 || strings.Contains(out, "shadow") {
+		t.Errorf("set without shadow mode: exit %d\n%s", code, out)
+	}
+	if !strings.Contains(strings.Join(strings.Fields(rulesUsage), " "), "At a cap (not in shadow mode) the session's tool call is refused and its turn ends") {
+		t.Errorf("the usage does not say a cap refuses only outside shadow mode")
+	}
+}
+
 // TestRulesBudgetNoteSaysWhatIsTrue (R17, R27): the note `rules budget`
 // prints is doctor's own account of where the budget is checked, in every
 // state: no hook at all (nothing checks it), an install without the

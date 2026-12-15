@@ -165,13 +165,19 @@ func doctorBudget(add func(name, status, format string, a ...any), hp paths.Path
 	}
 	if shadow {
 		status = statusWarn
-		parts = append(parts, fmt.Sprintf("shadow mode is on, so a stop is only recorded (%s rules shadow off)", bin))
+		parts = append(parts, budgetShadowClause())
 	}
 	warn, where := budgetWhere(h)
 	if warn {
 		status = statusWarn
 	}
 	add(name, status, "%s", strings.Join(append(parts, where...), "; "))
+}
+
+// budgetShadowClause is what doctor's budget check and the note of `rules
+// budget` say under shadow mode.
+func budgetShadowClause() string {
+	return fmt.Sprintf("shadow mode is on, so a stop is only recorded (%s rules shadow off)", paths.BinaryName)
 }
 
 // budgetWhereNote is the note `rules budget` prints, for a user file with a
