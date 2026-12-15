@@ -26,7 +26,17 @@
 #                      appended to the transcript (appended by the harness
 #                      before each spawn, outside the timed part);
 #       budget-prompt  a UserPromptSubmit for that session (the day sweep
-#                      runs on every prompt).
+#                      runs on every prompt);
+#       budget-wait    a PreToolUse in another session already past its
+#                      warning point, whose issuing row (an assistant row
+#                      holding the call's tool use id, a new id each spawn)
+#                      is appended 90 ms after the spawn starts, as Claude
+#                      Code writes it while the hook runs (R48, capture
+#                      B2): the hook waits for that row, so this row is
+#                      about 90 ms plus what the wait adds; NW spawns
+#                      (default 50).
+#     budget-idle and budget-warm are neither a session's first tool call
+#     nor past a warning point, so the hook does not wait in them.
 #     A BEFORE binary may not know the budget: block (it would refuse the
 #     whole file), so it is not run here. An untimed check first shows the
 #     stage is live: a cap below the spend stops the call.
@@ -51,6 +61,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 before_rev="${BEFORE:-HEAD~1}"
 after_rev="${AFTER:-HEAD}"
 n="${N:-200}"
+nw="${NW:-50}"
 
 work="$(mktemp -d /var/tmp/watchdeck-measure-XXXXXX)"
 cleanup() {
@@ -240,12 +251,67 @@ if ! ls "$XDG_STATE_HOME"/watchdeck/spend/*.json >/dev/null 2>&1; then echo "FAI
 XDG_CONFIG_HOME="$budgetcfg" python3 -I "$harness" "$work/after" "$work/budget-tool.json" "$n" "$proj" > "$work/res-after-budget-idle"
 XDG_CONFIG_HOME="$budgetcfg" python3 -I "$harness" "$work/after" "$work/budget-tool.json" "$n" "$proj" "$transcript" "$rows" > "$work/res-after-budget-warm"
 XDG_CONFIG_HOME="$budgetcfg" python3 -I "$harness" "$work/after" "$work/budget-prompt.json" "$n" "$proj" > "$work/res-after-budget-prompt"
+# budget-wait: a session of its own at about $0.0088 of a $0.01 cap (past
+# the 80% warning point; each spawn's row adds about a micro-dollar, so it
+# stays under the cap), a new tool use id per spawn, its row 90 ms after
+# the spawn starts.
+waitharness="$work/waitharness.py"
+cat > "$waitharness" <<'PY'
+# waitharness.py BINARY PAYLOAD N CWD TRANSCRIPT DELAY_MS: N spawns of a
+# PreToolUse whose issuing row is appended DELAY_MS after the spawn starts
+# (from a timer thread, which can land it a few ms late). Prints the hook's
+# own time, spawn to exit (median p95 min max), then when the row landed
+# and how long after it the hook exited (medians).
+import json, statistics, subprocess, sys, threading, time
+binary, payload, n, cwd, transcript, delay = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], int(sys.argv[6]) / 1000
+base = json.load(open(payload))
+walls, lands, afters = [], [], []
+for i in range(n):
+    use = "toolu_wait%06d" % i
+    data = json.dumps(dict(base, tool_use_id=use)).encode()
+    row = json.dumps({"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "sessionId": "measure",
+                      "message": {"id": "msg_wait%06d" % i, "role": "assistant", "model": "claude-haiku-5-5",
+                                  "usage": {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+                                  "content": [{"type": "tool_use", "id": use, "name": "Bash", "input": {"command": "git status"}}]}}) + "\n"
+    landed = []
+    def land(row=row, landed=landed):
+        with open(transcript, "a") as f:
+            f.write(row)
+        landed.append(time.perf_counter_ns())
+    t0 = time.perf_counter_ns()
+    p = subprocess.Popen([binary, "hook"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=cwd)
+    timer = threading.Timer(max(0.0, delay - (time.perf_counter_ns() - t0) / 1e9), land)
+    timer.start()
+    p.stdin.write(data)
+    p.stdin.close()
+    rc = p.wait()
+    t1 = time.perf_counter_ns()
+    timer.join()
+    if rc != 0:
+        sys.exit("waitharness: the hook failed")
+    walls.append((t1 - t0) / 1e6)
+    lands.append((landed[0] - t0) / 1e6)
+    afters.append((t1 - landed[0]) / 1e6)
+walls.sort()
+p95 = walls[min(len(walls) - 1, int(round(0.95 * len(walls))) - 1)]
+print(f"{statistics.median(walls):.2f} {p95:.2f} {walls[0]:.2f} {walls[-1]:.2f}; "
+      f"the row landed a median {statistics.median(lands):.2f} ms after the spawn, the hook exited a median {statistics.median(afters):.2f} ms after it")
+PY
+wsid="44444444-4444-4444-8444-444444444444"
+wtranscript="$tdir/$wsid.jsonl"
+python3 -I "$rows" "$wtranscript" 20 wseed
+waitcfg="$work/xdg-config-budget-wait"
+mkdir -p "$waitcfg/watchdeck"
+printf 'version: 2\nbudget: {session: 0.01}\n' > "$waitcfg/watchdeck/overrides.yaml"
+printf '{"session_id":"%s","tool_use_id":"toolu_w","transcript_path":"%s","cwd":"%s","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' "$wsid" "$wtranscript" "$proj" > "$work/budget-wait.json"
+XDG_CONFIG_HOME="$waitcfg" python3 -I "$waitharness" "$work/after" "$work/budget-wait.json" "$nw" "$proj" "$wtranscript" 90 > "$work/res-after-budget-wait"
 printf '%-14s %-7s %s\n' "noop" after "$(cat "$work/res-after-noop")"
 printf '%-14s %-7s %s\n' "noop-off" after "$(cat "$work/res-after-noop-off")"
 printf '%-14s %-7s %s\n' "budget-idle" after "$(cat "$work/res-after-budget-idle")"
 printf '%-14s %-7s %s\n' "budget-warm" after "$(cat "$work/res-after-budget-warm")"
 printf '%-14s %-7s %s\n' "prompt" after "$(cat "$work/res-after-prompt")"
 printf '%-14s %-7s %s\n' "budget-prompt" after "$(cat "$work/res-after-budget-prompt")"
+printf '%-14s %-7s %s (%s spawns)\n' "budget-wait" after "$(cat "$work/res-after-budget-wait")" "$nw"
 
 echo
 echo "== acceptance (no-opinion)"

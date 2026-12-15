@@ -40,9 +40,10 @@ func TestMeasureHookScriptHasCheckMode(t *testing.T) {
 	if acc < 0 || exit < 0 || exit < acc {
 		t.Errorf("exit 2 (at %d) must come after the acceptance block (at %d)", exit, acc)
 	}
-	// Plan 11: the three spend budget rows are reported before the
+	// Plan 11: the four spend budget rows are reported before the
 	// acceptance and never read by it, so CHECK=1 cannot fail on them.
-	for _, row := range []string{"budget-idle", "budget-warm", "budget-prompt"} {
+	// budget-wait (R48) times a call that waits for its issuing row.
+	for _, row := range []string{"budget-idle", "budget-warm", "budget-prompt", "budget-wait"} {
 		at := strings.Index(s, `"`+row+`" after`)
 		if at < 0 || at > acc {
 			t.Errorf("%s: the %s row (at %d) must be printed before the acceptance block (at %d)", path, row, at, acc)
