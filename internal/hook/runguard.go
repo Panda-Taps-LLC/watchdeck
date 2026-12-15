@@ -313,9 +313,11 @@ func readOnlySub(sub string, rest []string) bool {
 // which run itself refuses (modelTypedRun).
 
 // budgetGuardReason is the deny reason for a model-typed budget command: a
-// fixed sentence that carries nothing of the command.
-const budgetGuardReason = "watchdeck: only the person can change the spend budget. A `watchdeck rules budget` command typed by the model is always refused; " +
-	"the person can run it in a terminal of their own or use watchdeck's Home page."
+// fixed sentence that carries nothing of the command. It speaks of this
+// command only: the budget is not a boundary (a spelling the guard cannot
+// read gets an ask or nothing, and a shell can edit the policy file).
+const budgetGuardReason = "watchdeck: this `watchdeck rules budget` command was refused here because the model typed it. " +
+	"Changing the spend budget is for the person, in a terminal of their own or on watchdeck's Home page."
 
 const budgetGuardContext = "watchdeck refused this command: the spend budget is the person's to set, raise, pause or remove. " +
 	"Do not try another spelling and do not edit watchdeck's files; tell the person, who can run the command themselves."

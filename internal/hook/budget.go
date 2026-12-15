@@ -219,7 +219,7 @@ func budgetStop(v spend.Verdict, prompt bool) *Output {
 	return &Output{
 		Continue: &no,
 		StopReason: "watchdeck: " + budgetReached(v) + ". " +
-			"Only the person can raise it: on watchdeck's Home page, or with `watchdeck rules budget extend <dollars>` in a terminal.",
+			"To go on, the person raises it on watchdeck's Home page, or with `watchdeck rules budget extend <dollars>` in a terminal.",
 		HookSpecificOutput: Specific{
 			HookEventName: "PreToolUse", PermissionDecision: Deny,
 			PermissionDecisionReason: budgetDenyReason,

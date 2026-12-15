@@ -225,7 +225,7 @@ func inboxResolve(args []string, stdout, stderr io.Writer) int {
 		if budget {
 			fmt.Fprintln(stdout, "this item has no rule to add; use ack")
 			if ways := budgetWays(*item); ways != "" {
-				fmt.Fprintf(stdout, "(only you can raise the budget: %s)\n", ways)
+				fmt.Fprintf(stdout, "(raise the budget with: %s)\n", ways)
 			}
 			return 1
 		}

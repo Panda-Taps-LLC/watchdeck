@@ -209,7 +209,7 @@ func TestBudgetStopShape(t *testing.T) {
 		t.Errorf("deny reason %q, want %q", s.PermissionDecisionReason, want)
 	}
 	want := "watchdeck: this session reached its $0.005 spend budget (about $0.0086 so far, at API list prices). " +
-		"Only the person can raise it: on watchdeck's Home page, or with `watchdeck rules budget extend <dollars>` in a terminal."
+		"To go on, the person raises it on watchdeck's Home page, or with `watchdeck rules budget extend <dollars>` in a terminal."
 	if o.StopReason != want {
 		t.Errorf("stopReason\n got %q\nwant %q", o.StopReason, want)
 	}
@@ -617,7 +617,7 @@ func TestBudgetDayCapStopsSmallSession(t *testing.T) {
 	got := b.run(t, b.bash(b1Parent, "git status"))
 	o := decodeOutput(t, got)
 	want := "watchdeck: today's $0.008 spend budget is used up (about $0.0086 across every session today, at API list prices). " +
-		"Only the person can raise it: on watchdeck's Home page, or with `watchdeck rules budget extend <dollars>` in a terminal."
+		"To go on, the person raises it on watchdeck's Home page, or with `watchdeck rules budget extend <dollars>` in a terminal."
 	if o.Continue == nil || *o.Continue || o.StopReason != want {
 		t.Fatalf("day stop\n got %s\nwant %s", got, want)
 	}

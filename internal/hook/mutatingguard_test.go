@@ -277,8 +277,8 @@ func TestRulesShadowStatusIsReadOnly(t *testing.T) {
 	}
 }
 
-// TestModelTypedBudgetCommandDenied (Plan 11, R12 and R32): only the person
-// raises, pauses or changes the spend budget. A `watchdeck rules budget
+// TestModelTypedBudgetCommandDenied (Plan 11, R12 and R32): the model does
+// not raise, pause or change the spend budget. A `watchdeck rules budget
 // <word>` the model types is denied wherever the binary is the command word
 // of a command the shell runs and the word after budget can be read:
 // through wrappers, absolute paths, quotes, case, compounds, substitutions
@@ -670,6 +670,14 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 	// of the command
 	if strings.ContainsAny(budgetGuardReason, "$<>/") || !strings.HasPrefix(budgetGuardReason, "watchdeck: ") {
 		t.Errorf("reason %q", budgetGuardReason)
+	}
+	// It says the command was refused here, not that every such command is
+	// always refused or that only the person can change the budget (R43,
+	// whole-branch review): the budget is not a boundary (a hidden spelling
+	// gets no answer; a shell can edit the policy file).
+	if want := "watchdeck: this `watchdeck rules budget` command was refused here because the model typed it. " +
+		"Changing the spend budget is for the person, in a terminal of their own or on watchdeck's Home page."; budgetGuardReason != want {
+		t.Errorf("reason\n got %q\nwant %q", budgetGuardReason, want)
 	}
 	// it holds in shadow mode and whatever the permission mode
 	f.writeUser(t, "version: 2\nmode: shadow\n")

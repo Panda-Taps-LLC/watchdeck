@@ -241,7 +241,7 @@ func nativeAsk(out, no *Output, mode string) (merged *Output, dropped bool) {
 func sandboxRewrite(in Input, env Env, cwd string, lp loadedPolicy) (*Output, meta) {
 	command, _ := in.ToolInput["command"].(string)
 
-	// The spend budget is the person's alone (Plan 11, R12): a readable
+	// The spend budget is the person's to change (Plan 11, R12): a readable
 	// `watchdeck rules budget <word>` that the shell would run, anywhere in
 	// the command, is denied before the guards below can turn it into an
 	// ask. Text that only spells one goes on to them (runguard.go).

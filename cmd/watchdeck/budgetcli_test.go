@@ -535,8 +535,13 @@ func TestInboxBudgetItem(t *testing.T) {
 
 	// add: nothing to add, nothing raised
 	code, out, _ := call(t, inboxCmd, "resolve", id, "add", "--yes")
-	if code != 1 || !strings.Contains(out, "this item has no rule to add") || !strings.Contains(out, "watchdeck rules budget extend <dollars> --session "+budSessA) {
+	if code != 1 || !strings.Contains(out, "this item has no rule to add") || !strings.Contains(out, "(raise the budget with: watchdeck rules budget extend <dollars> --session "+budSessA) {
 		t.Fatalf("resolve add: exit %d\n%s", code, out)
+	}
+	// no claim that only the person can (whole-branch review D2): anything
+	// that can write the policy file can raise it
+	if strings.Contains(strings.ToLower(out), "only you") {
+		t.Fatalf("resolve add claims exclusivity:\n%s", out)
 	}
 	if b, temps := userBudget(t, e); b.SessionMicro != 5_000_000 || b.DayMicro != 20_000_000 || len(temps) != 0 {
 		t.Fatalf("inbox resolve changed the budget: %+v %+v", b, temps)
