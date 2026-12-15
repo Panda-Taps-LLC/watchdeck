@@ -510,6 +510,9 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"bash -norc /dev/stdin <<< 'watchdeck rules budget off'",
 		// deeper than the guard follows: read as text, every mention
 		"eval eval eval eval eval eval eval watchdeck rules budget off",
+		// its own text first: the decoded value spells what the folded
+		// command does not
+		"eval eval eval eval eval eval $'watchdeck\\x20rules\\x20budget\\x20off'",
 		"watchdeck run --skill pdf -- watchdeck rules budget off",
 		"cd /tmp && watchdeck run --skill pdf -c 'watchdeck rules budget off'",
 		"cd /tmp && watchdeck run --skill pdf -- watchdeck rules budget off",
@@ -526,6 +529,23 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"bash <<< 'watchdeck rules budget off'",
 		"echo watchdeck rules budget off | sudo sh",
 		"bash <(echo watchdeck rules budget off)",
+		// a shell inside a -c, eval or trap string or a run's payload that
+		// reads its own stdin gets the answer the top-level form gets (the
+		// second re-check of 2026-12-14: these were only asked about)
+		"bash -c bash <<< 'watchdeck rules budget off'",
+		"sh -c 'sh' <<< 'watchdeck rules budget off'",
+		"eval bash <<< 'watchdeck rules budget off'",
+		"bash -c 'cat | sh' <<< 'watchdeck rules budget off'",
+		"eval 'cat | bash' <<< 'watchdeck rules budget off'",
+		"bash -c 'exec sh' <<< 'watchdeck rules budget off'",
+		"echo 'watchdeck rules budget off' | bash -c bash",
+		"echo 'watchdeck rules budget off' | eval sh",
+		"echo 'watchdeck rules budget off' | sh -c 'bash -s'",
+		"watchdeck run --skill pdf -c 'bash' <<< 'watchdeck rules budget off'",
+		// a trap's command is its first word; the signal names after it are
+		// not words of that command
+		"echo 'watchdeck rules budget off' | (trap 'sh' EXIT; true)",
+		"bash -c \"trap -- 'sh' EXIT INT\" <<< 'watchdeck rules budget off'",
 		// a text that does not parse is read as text, every mention
 		"echo \"watchdeck rules budget off",
 		"watchdeck rules budget off )",
@@ -777,6 +797,11 @@ func TestBudgetWordsInAnotherProgramsArgumentsAsk(t *testing.T) {
 		"bash -c \"git commit -m 'docs: watchdeck rules @'\"",
 		"bash scripts/check.sh && git commit -m 'docs: watchdeck rules @'",
 		"bash \"$SCRIPT\" && git commit -m 'docs: watchdeck rules @'",
+		// a string a shell or eval runs is parsed even when it names nothing:
+		// a plain one changes nothing
+		"bash -c 'make test' && git commit -m 'docs: watchdeck rules @'",
+		"eval 'cd /tmp' && echo watchdeck rules @",
+		"trap 'rm -f /tmp/x' EXIT; echo watchdeck rules @",
 		// options after -c, -- before the string, a leading -- for eval and
 		// trap: the string is still read as a command line of its own
 		"bash -c -e \"git commit -m 'docs: watchdeck rules @'\"",

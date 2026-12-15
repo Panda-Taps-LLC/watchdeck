@@ -290,13 +290,15 @@ func readOnlySub(sub string, rest []string) bool {
 // name, rules, budget, a plain word, wherever they stand). That is so for
 // a command that does not parse; for the whole command when a shell in it
 // takes its commands from stdin (a pipe, a here-doc, a here-string, its
-// script named /dev/stdin); and wherever what runs is a value the words do
-// not hold (budgetUnknown): an expansion or a substitution where the
-// command word goes, the string a shell, eval, trap, su, flock, env -S or a
-// run is handed, a process substitution a shell or source reads its script
-// from. Such a value's own text is read first (a substitution's text is
-// the command that prints the line); when it says nothing, the whole
-// command is read, so `X='watchdeck rules budget off'; $X` is denied.
+// script named /dev/stdin), also a shell inside the string of sh -c, eval
+// or trap or a run's payload (bash -c bash <<< …); and wherever what runs
+// is a value the words do not hold (budgetUnknown): an expansion or a
+// substitution where the command word goes, the string a shell, eval,
+// trap, su, flock, env -S or a run is handed, a process substitution a
+// shell or source reads its script from. Such a value's own text is read
+// first (a substitution's text is the command that prints the line); when
+// it says nothing, the whole command is read, so `X='watchdeck rules
+// budget off'; $X` is denied.
 //
 // Everywhere else the words are another program's arguments (a commit
 // message, a pattern, a line to print, a here-doc for a file, an
@@ -331,32 +333,41 @@ const (
 const budgetNest = 4
 
 // typedBudgetChange reports whether command runs a readable
-// `watchdeck rules budget <word>`.
+// `watchdeck rules budget <word>`. Where one of its commands, at any depth,
+// is a shell reading its stdin (callText), the whole command is read as
+// text.
 func typedBudgetChange(command string) bool {
 	plain, found := foldedMention(command)
-	return found && budgetChangeIn(command, plain, 0)
+	if !found {
+		return false
+	}
+	switch budgetLine(command, 0) {
+	case callChange:
+		return true
+	case callText:
+		return budgetChangeText(plain)
+	}
+	return false
 }
 
-// budgetChangeIn parses command and looks at each of its simple commands.
-// plain is its folded text (foldedMention).
-func budgetChangeIn(command, plain string, depth int) bool {
+// budgetLine parses a command line and judges each of its simple commands
+// (budgetCall): the strongest answer of them (worse). A line that does not
+// parse, or one deeper than budgetNest, is read as text (callText).
+func budgetLine(command string, depth int) int {
 	if depth > budgetNest {
-		return budgetChangeText(plain)
+		return callText
 	}
 	cmds, err := shellparse.Commands(command)
 	if err != nil {
-		return budgetChangeText(plain) // not a command line the parser reads: every mention counts
+		return callText // not a command line the parser reads: every mention counts
 	}
-	asText := false
+	v := callNo
 	for _, c := range cmds {
-		switch budgetCall(c.Words, c.Literal, depth) {
-		case callChange:
-			return true
-		case callText:
-			asText = true
+		if v = worse(v, budgetCall(c.Words, c.Literal, depth)); v == callChange {
+			break
 		}
 	}
-	return asText && budgetChangeText(plain)
+	return v
 }
 
 // What one simple command means for the budget (budgetCall).
@@ -395,6 +406,13 @@ func budgetCall(words []string, lit []bool, depth int) int {
 			k := 1
 			if len(words) > 1 && lit[1] && words[1] == "--" {
 				k = 2
+			}
+			if base == "trap" {
+				// the command is the first word, the signal names follow it
+				if k >= len(words) {
+					return callNo
+				}
+				return budgetNested(words[k], lit[k], depth)
 			}
 			return budgetNested(strings.Join(words[k:], " "), allLiteral(lit[k:]), depth)
 		case shellName(base):
@@ -526,14 +544,23 @@ func budgetArgs(rest []string, lit []bool) int {
 
 // budgetNested judges text that a shell will run as a command line (the
 // string of sh -c, eval or trap, a run's payload). A literal string is
-// parsed like the command itself. One that holds an expansion is not what
-// the shell will be handed (budgetUnknown).
+// parsed like the command itself, also when it does not name the binary:
+// a shell inside it that reads its own stdin (bash -c bash <<< …) makes
+// the whole command text (callText), as it does at the top level. Its own
+// text is read first, so a change it spells is one wherever it stands. One
+// that holds an expansion is not what the shell will be handed
+// (budgetUnknown).
 func budgetNested(text string, literal bool, depth int) int {
 	if !literal {
 		return budgetUnknown(text)
 	}
-	plain, found := foldedMention(text)
-	return callIf(found && budgetChangeIn(text, plain, depth+1))
+	v := budgetLine(text, depth+1)
+	if v == callText {
+		if plain, found := foldedMention(text); found && budgetChangeText(plain) {
+			return callChange
+		}
+	}
+	return v
 }
 
 // budgetUnknown judges a word whose value is the command line that runs
