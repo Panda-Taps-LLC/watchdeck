@@ -453,13 +453,17 @@ func precheck(b []byte) (int, error) {
 // ParsePolicyFile parses an overrides file of version 1 or 2 strictly
 // (unknown fields and duplicate keys are errors). A v1 file goes through
 // ParseOverrides unchanged and converts (PolicyFromOverrides).
-func ParsePolicyFile(b []byte) (PolicyFile, error) {
+func ParsePolicyFile(b []byte) (PolicyFile, error) { return parsePolicyFile(b, false) }
+
+// parsePolicyFile is ParsePolicyFile; project is the project file's
+// budget rule (convertBudget).
+func parsePolicyFile(b []byte, project bool) (PolicyFile, error) {
 	v, err := precheck(b)
 	if err != nil {
 		return PolicyFile{}, err
 	}
 	if v == 2 {
-		return parsePolicyV2(b)
+		return parsePolicyV2(b, project)
 	}
 	o, err := parseOverridesV1(b)
 	if err != nil {
@@ -468,7 +472,7 @@ func ParsePolicyFile(b []byte) (PolicyFile, error) {
 	return PolicyFromOverrides(o), nil
 }
 
-func parsePolicyV2(b []byte) (PolicyFile, error) {
+func parsePolicyV2(b []byte, project bool) (PolicyFile, error) {
 	var raw rawPolicyV2
 	if err := safeUnmarshal(b, &raw, yaml.Strict()); err != nil {
 		return PolicyFile{}, fmt.Errorf("invalid overrides: %s", valueFreeYAMLErr(err))
@@ -488,7 +492,7 @@ func parsePolicyV2(b []byte) (PolicyFile, error) {
 		return PolicyFile{}, errors.New("mode: must be enforce or shadow")
 	}
 	var err error
-	if f.Budget, err = convertBudget(raw.Budget); err != nil {
+	if f.Budget, err = convertBudget(raw.Budget, project); err != nil {
 		return PolicyFile{}, err
 	}
 

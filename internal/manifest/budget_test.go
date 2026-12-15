@@ -174,6 +174,61 @@ func TestBudgetProjectFileParses(t *testing.T) {
 	if _, err := ParseProjectPolicyFile([]byte(src)); err == nil || !strings.Contains(err.Error(), "temporary: not allowed in a project file") {
 		t.Fatalf("project budget pause: %v", err)
 	}
+
+	// The needs-a-cap rule is the user file's alone (whole-branch review
+	// B1): a project block holding only keys internal/policy ignores (warn,
+	// day) or nothing parses, so the project's other entries stay in force,
+	// for the hook's rules and for the sandbox's skill view alike. The user
+	// file still refuses such a block (TestBudgetParse "warn alone").
+	rule := "rules:\n  - {id: no-curl, tool: Bash, match: {argv0: [curl]}, action: deny}\n" +
+		"subjects:\n  - {kind: skill, name: pdf, grant: {network: localhost}}\n"
+	for name, c := range map[string]struct {
+		body string
+		want Budget
+	}{
+		"warn alone":    {"budget: {warn: 50}\n", Budget{WarnPercent: 50}},
+		"day alone":     {"budget: {day: 9}\n", Budget{DayMicro: 9_000_000}},
+		"day and warn":  {"budget: {day: 9, warn: 50}\n", Budget{DayMicro: 9_000_000, WarnPercent: 50}},
+		"empty mapping": {"budget: {}\n", Budget{}},
+		"null caps":     {"budget:\n  session:\n  day: ~\n", Budget{}},
+	} {
+		src := []byte("version: 2\n" + c.body + rule)
+		f, err := ParseProjectPolicyFile(src)
+		if err != nil || f.Budget == nil || *f.Budget != c.want {
+			t.Errorf("%s: project Budget %+v, err %v; want %+v", name, f.Budget, err, c.want)
+			continue
+		}
+		if len(f.Rules) != 1 || f.Rules[0].ID != "no-curl" {
+			t.Errorf("%s: the project's rules were not kept: %+v", name, f.Rules)
+		}
+		o, err := parseOverrides(src, true)
+		if err != nil || o.Skills["pdf"].Network == nil || *o.Skills["pdf"].Network != NetLocalhost {
+			t.Errorf("%s: the project's skill view: %+v, err %v", name, o.Skills, err)
+		}
+		_, uerr := ParsePolicyFile(src)
+		if _, oerr := ParseOverrides(src); (uerr == nil) != (oerr == nil) {
+			t.Errorf("%s: user parsers disagree: %v / %v", name, uerr, oerr)
+		}
+		if needsCap := c.want.SessionMicro == 0 && c.want.DayMicro == 0; needsCap != (uerr != nil && strings.Contains(uerr.Error(), "budget: needs session or day")) {
+			t.Errorf("%s: user file err %v", name, uerr)
+		}
+	}
+	// A value the parser refuses is still refused in a project file, with
+	// the field and no value.
+	for name, c := range map[string]struct{ body, want string }{
+		"warn 100":    {"budget: {warn: 100}\n", "budget.warn: must be a whole percent from 1 to 99"},
+		"warn quoted": {"budget: {warn: \"EVIL|\"}\n", "budget.warn: must be a whole percent from 1 to 99"},
+		"day zero":    {"budget: {day: 0}\n", "budget.day: must be a dollar amount"},
+		"session exp": {"budget: {session: 1e3}\n", "budget.session: must be a dollar amount"},
+		"unknown key": {"budget: {weekly: 5}\n", "unknown field"},
+	} {
+		src := []byte("version: 2\n" + c.body)
+		_, err := ParseProjectPolicyFile(src)
+		_, oerr := parseOverrides(src, true)
+		if err == nil || oerr == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "EVIL") {
+			t.Errorf("%s: project err %v / %v, want %q", name, err, oerr, c.want)
+		}
+	}
 }
 
 // TestBudgetCloneIsDeep pins the Clone trap: policy.Apply works on a clone,

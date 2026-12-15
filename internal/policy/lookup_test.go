@@ -8,6 +8,11 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 )
 
+func mustNew(user, project Layer) *Policy {
+	p, _ := New(user, project)
+	return p
+}
+
 func loadPair(t *testing.T, user, project string) *Policy {
 	t.Helper()
 	dir := t.TempDir()
@@ -358,11 +363,24 @@ func FuzzParsePolicyFile(f *testing.F) {
 	f.Add([]byte("version: 2\nbudget: {session: 5.00, day: 20, warn: 80}\ntemporary:\n  - {id: t-0a1b2c3d, kind: budget_extra, session: s1, extra: 2.5, until: \"2026-12-13T18:00:00Z\", added: \"2026-12-13T10:00:00Z\"}\n  - {id: t-4e5f6071, kind: budget_pause, until: \"2026-12-13T11:00:00Z\", added: \"2026-12-13T10:00:00Z\"}\n"))
 	f.Add([]byte("version: 2\nbudget:\n  session: 0.0001\n  day: 100000\n"))
 	f.Add([]byte("version: 2\nbudget: {session: 1e3, day: 0x10}\n"))
+	f.Add([]byte("version: 2\nbudget: {warn: 50}\nrules:\n  - {id: no-curl, tool: Bash, match: {argv0: [curl]}, action: deny}\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		pf, err := manifest.ParsePolicyFile(b)
 		_, oerr := manifest.ParseOverrides(b)
 		if (err == nil) != (oerr == nil) {
 			t.Fatalf("ParsePolicyFile err %v, ParseOverrides err %v", err, oerr)
+		}
+		// The project parser takes what the user parser takes, temporaries
+		// aside, with the same budget; a budget block without a cap is its
+		// only extra (whole-branch review B1). Alone it never makes a budget.
+		projF, perr := manifest.ParseProjectPolicyFile(b)
+		if err == nil && len(pf.Temporary) == 0 && (perr != nil || (projF.Budget == nil) != (pf.Budget == nil) || (pf.Budget != nil && *projF.Budget != *pf.Budget)) {
+			t.Fatalf("project parser: %v, budget %+v, user budget %+v", perr, projF.Budget, pf.Budget)
+		}
+		if perr == nil {
+			if v, ok := mustNew(Layer{}, Layer{File: projF, Exists: true}).Budget("s1"); ok {
+				t.Fatalf("a project file alone made a budget: %+v", v)
+			}
 		}
 		if err != nil {
 			return

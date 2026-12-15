@@ -128,6 +128,17 @@ func TestPolicyCheckBudget(t *testing.T) {
 	if budgetLine(out) != "" || !strings.Contains(out, "warning: project policy ignored: budget.session (applies only when your own file sets a budget)\n") {
 		t.Fatalf("project-only budget:\n%s", out)
 	}
+	// a project block with no cap is valid: its keys are named as ignored
+	// (whole-branch review B1: the whole project file was "invalid")
+	write(user, "version: 2\nbudget: {session: 5}\n")
+	write(project, "version: 2\nbudget: {warn: 50}\nrules:\n  - {id: no-curl, tool: Bash, match: {argv0: [curl]}, action: deny}\n")
+	out = check(0)
+	if got, want := budgetLine(out), "budget:       session $5.00, warning at 80%"; got != want {
+		t.Fatalf("warn-only project block: %q\n%s", got, out)
+	}
+	if !strings.Contains(out, "warning: project policy ignored: budget.warn (only the user file can set the warning threshold)\n") {
+		t.Fatalf("warn-only project block is not reported:\n%s", out)
+	}
 	if err := os.Remove(project); err != nil {
 		t.Fatal(err)
 	}

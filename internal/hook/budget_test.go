@@ -587,6 +587,27 @@ func TestBudgetProjectLowersSessionCap(t *testing.T) {
 	}
 }
 
+// TestBudgetProjectWarnKeepsProjectRules (whole-branch review B1): a
+// project budget block that holds only a warning threshold or a day cap
+// (both ignored in a project file) does not make the project file invalid,
+// so the project's own deny rule still answers. Before, the hook had no
+// opinion on the call.
+func TestBudgetProjectWarnKeepsProjectRules(t *testing.T) {
+	for _, block := range []string{"budget: {warn: 50}\n", "budget: {day: 0.0001}\n", "budget: {}\n"} {
+		b := newBudgetFx(t)
+		b.writeUser(t, "version: 2\nbudget: {session: 5}\n")
+		b.writeProject(t, "version: 2\n"+block+"rules:\n  - {id: no-curl, tool: Bash, match: {argv0: [curl]}, action: deny}\n")
+		o := decodeOutput(t, b.run(t, b.bash(b1Fork, "curl x")))
+		if s := o.HookSpecificOutput; s.PermissionDecision != Deny || !strings.Contains(s.PermissionDecisionReason, "rule no-curl") || o.Continue != nil {
+			t.Errorf("%q: %+v", block, o)
+		}
+		// the ignored day cap stops nothing
+		if got := b.run(t, b.bash(b1Fork, "git status")); got != "" {
+			t.Errorf("%q: git status: %s", block, got)
+		}
+	}
+}
+
 // TestBudgetDayCapStopsSmallSession: the day cap counts every session, so
 // it stops a session whose own figure is small, on a tool call and at a
 // prompt, with the day's sentences and scope.

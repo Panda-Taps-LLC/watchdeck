@@ -423,6 +423,57 @@ func TestBudgetProjectFile(t *testing.T) {
 	}
 }
 
+// TestBudgetProjectBlockWithoutCapKeepsTheFile (whole-branch review B1): a
+// project file whose budget block holds only keys a project cannot set
+// (warn, day) or nothing loads, its keys are reported as ignored, and the
+// rest of the file (here a deny rule) stays in force. Before, the block
+// made the whole project file invalid and the hook dropped every rule in it.
+func TestBudgetProjectBlockWithoutCapKeepsTheFile(t *testing.T) {
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "state", CacheFile)
+	up := filepath.Join(dir, "cfg", "overrides.yaml")
+	pp := filepath.Join(dir, "proj", manifest.ProjectOverridesFile)
+	writeFile(t, up, "version: 2\nbudget: {session: 5}\n")
+	rule := "rules:\n  - {id: no-curl, tool: Bash, match: {argv0: [curl]}, action: deny}\n"
+	for block, ignored := range map[string][]string{
+		"budget: {warn: 50}\n":         {"budget.warn"},
+		"budget: {day: 9}\n":           {"budget.day"},
+		"budget: {day: 9, warn: 50}\n": {"budget.day", "budget.warn"},
+		"budget: {}\n":                 nil,
+	} {
+		writeFile(t, pp, "version: 2\n"+block+rule)
+		p, ws, err := Load(up, pp)
+		if err != nil {
+			t.Fatalf("%q: %v", block, err)
+		}
+		var got []string
+		for _, w := range ws {
+			if w.Source != manifest.SourceProject || !strings.HasPrefix(w.String(), "project policy ignored: budget.") {
+				t.Errorf("%q: warning %q", block, w.String())
+			}
+			got = append(got, w.Field)
+		}
+		if !reflect.DeepEqual(got, ignored) {
+			t.Errorf("%q: ignored %v, want %v", block, got, ignored)
+		}
+		kept := false
+		for _, r := range p.Rules() {
+			kept = kept || (r.ID == "no-curl" && r.Source == manifest.SourceProject)
+		}
+		if !kept {
+			t.Errorf("%q: the project's rule was dropped: %+v", block, p.Rules())
+		}
+		if v, ok := p.Budget("s1"); !ok || v.SessionMicro != 5_000_000 || v.DayMicro != 0 || v.WarnPerMille != 800 {
+			t.Errorf("%q: budget %+v %v", block, v, ok)
+		}
+		for i := 0; i < 2; i++ { // parsed, then from the cache
+			if l := LoadCached(cache, up, pp); l.ProjectErr != nil || l.UserErr != nil {
+				t.Errorf("%q (load %d): %v / %v", block, i, l.UserErr, l.ProjectErr)
+			}
+		}
+	}
+}
+
 // TestBudgetInvalidUserFileGivesNoBudget: a user file that does not parse
 // contributes nothing, so there is no budget, whatever the project file
 // says (the hook answers ask while the file is broken; it never stops a

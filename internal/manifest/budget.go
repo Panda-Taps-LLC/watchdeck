@@ -21,12 +21,15 @@ import (
 // decimals, from 0.0001 to 100000 (money.ParseUSD). It is read as the text
 // in the file, never through a float: an exponent, a sign, a hexadecimal or
 // octal spelling, a digit separator, a quoted string and a tagged value are
-// all refused. A block with neither cap is invalid; no block means no
-// budget (there is no "off" key).
+// all refused. In the user file a block with neither cap is invalid; no
+// block means no budget (there is no "off" key).
 //
-// The parser accepts the same block in a project file. Which keys apply
-// there is internal/policy's decision: a project may only lower the
-// session cap of a person who has a budget.
+// The parser accepts the same block in a project file, and there a block
+// without a cap (only warn, or nothing) parses too: which keys apply in a
+// project is internal/policy's decision (a project may only lower the
+// session cap of a person who has a budget; its day and warn are ignored
+// and reported), so a block of ignored keys never makes the rest of the
+// project file invalid.
 
 // Budget is a parsed budget: block. A zero cap means that cap is not set.
 type Budget struct {
@@ -130,8 +133,10 @@ type rawBudget struct {
 	Warn    rawNumber `yaml:"warn"`
 }
 
-// convertBudget validates the budget: block; nil for no block.
-func convertBudget(r *rawBudget) (*Budget, error) {
+// convertBudget validates the budget: block; nil for no block. project
+// drops the needs-a-cap rule (see the file comment); every value is still
+// checked.
+func convertBudget(r *rawBudget, project bool) (*Budget, error) {
 	if r == nil {
 		return nil, nil
 	}
@@ -158,7 +163,7 @@ func convertBudget(r *rawBudget) (*Budget, error) {
 			b.WarnPercent = b.WarnPercent*10 + int(t[1]-'0')
 		}
 	}
-	if b.SessionMicro == 0 && b.DayMicro == 0 {
+	if !project && b.SessionMicro == 0 && b.DayMicro == 0 {
 		return nil, errors.New(budgetNeedsCap)
 	}
 	return &b, nil
