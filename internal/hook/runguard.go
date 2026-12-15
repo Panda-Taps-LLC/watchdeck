@@ -746,9 +746,19 @@ func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
 					// word for each o and O (all values). zsh and ksh read the
 					// rest of the word after the first o as that option's
 					// name, so its letters are no options there, and zsh's -O
-					// is a flag: no value, or one when that o ends the word.
-					// No shell takes a count in between (zsh -onoclobber
-					// script 'x' runs the script).
+					// is a flag: no value, or one when that o ends the word
+					// (zsh -onoclobber script 'x' runs the script). A count
+					// in between is taken only when the words run out: bash
+					// and dash take the words that are there as names, list
+					// the options for an o (or bash's O) left without a word,
+					// do not exit, and read their stdin unless -c is on (bash
+					// -oo errexit, dash -ooo errexit nounset; checked with
+					// echo on 2026-12-14). A word that is no option name ends
+					// them (bash -onoclobber script 'x' fails), so that
+					// reading stands at the words' end only when every word
+					// left could be a name. zsh and ksh refuse such clusters
+					// (no option is named o or O), so a deny there is false
+					// and harmless.
 					named := false
 					for i := 1; i < len(a); i++ {
 						switch a[i] {
@@ -777,13 +787,35 @@ func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
 				if one {
 					at(k+2, next)
 				}
-				at(k+1+values, next)
+				if k+1+values <= n {
+					at(k+1+values, next)
+				} else if optionNames(words[k+1:], lit[k+1:]) {
+					at(n, next) // fewer words than values: all are names
+				}
 			default:
 				operand[k] |= r
 			}
 		}
 	}
 	return operand, stdin
+}
+
+// optionNames reports whether every word is literal and shaped like an
+// option name ([A-Za-z0-9_-]+), which bash and dash would take as the
+// values of -o and -O rather than fail on.
+func optionNames(words []string, lit []bool) bool {
+	for k, a := range words {
+		if !lit[k] || a == "" {
+			return false
+		}
+		for i := 0; i < len(a); i++ {
+			c := a[i]
+			if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // shinStdin reports whether name is zsh's SHIN_STDIN option (zsh -o

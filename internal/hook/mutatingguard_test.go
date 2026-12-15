@@ -485,6 +485,23 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"zsh -cOo pipefail 'watchdeck rules budget off'",
 		"bash -cOo extglob pipefail 'watchdeck rules budget off'",
 		"bash -ooc pipefail errexit 'watchdeck rules budget off'",
+		// a cluster with more o and O than words after it: bash and dash take
+		// the words that are there as option names, list the options for the
+		// o or O left without one (no exit), and then read their stdin (the
+		// third re-check of 2026-12-14; denied at the round's base, then only
+		// asked about; each run with an echo payload on this Mac)
+		"bash -oo pipefail <<< 'watchdeck rules budget off'",
+		"bash -oo errexit <<< 'watchdeck rules budget off'",
+		"bash -oO pipefail <<< 'watchdeck rules budget off'",
+		"bash -ooo errexit <<< 'watchdeck rules budget off'",
+		"bash -ooo errexit nounset <<< 'watchdeck rules budget off'",
+		"bash -xoo errexit <<< 'watchdeck rules budget off'",
+		"sh -oo errexit <<< 'watchdeck rules budget off'",
+		"dash -oo errexit <<< 'watchdeck rules budget off'",
+		"echo 'watchdeck rules budget off' | bash -oo errexit",
+		"echo 'watchdeck rules budget off' | dash -ooo errexit nounset",
+		"bash -oo <<< 'watchdeck rules budget off'",
+		"bash -o errexit -o <<< 'watchdeck rules budget off'",
 		// an attached name is no flags: zsh reads its stdin (the second
 		// re-check of 2026-12-14)
 		"zsh -onoclobber <<< 'watchdeck rules budget off'",
@@ -573,6 +590,12 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		// -s, which bash and dash would take as reading stdin; zsh reads it
 		// as part of the name and runs the -c string, which only prints.
 		"zsh -oksharrays -c 'echo watchdeck rules budget off'",
+		// Accepted false positive: zsh and ksh refuse a cluster with o after
+		// o (zsh: no such option: o; ksh: bad option(s)), so nothing runs;
+		// the walk does not tell the shells apart and reads it as bash and
+		// dash do, which take the names and then read their stdin.
+		"zsh -oo errexit <<< 'watchdeck rules budget off'",
+		"ksh -oo errexit <<< 'watchdeck rules budget off'",
 		// What runs is not in the words: an expansion where the command word
 		// goes, or as the string a shell, eval or run is handed, that says
 		// nothing itself. The guard cannot tell the command word, so the deny
@@ -841,6 +864,11 @@ func TestBudgetWordsInAnotherProgramsArgumentsAsk(t *testing.T) {
 		"zsh -onoclobber scripts/check.sh 'watchdeck rules @'",
 		"bash -onoclobber scripts/check.sh 'watchdeck rules @'",
 		"ksh -onoclobber scripts/check.sh 'watchdeck rules @'",
+		// more o than words: bash and dash fail on a word that is no option
+		// name (zsh and ksh on the cluster), so they read no stdin (the third
+		// re-check of 2026-12-14)
+		"bash -ooo scripts/check.sh 'watchdeck rules @'",
+		"dash -ooo scripts/check.sh 'watchdeck rules @'",
 		// zsh's --emulate mode is its value, never the operand
 		"zsh --emulate sh -c 'echo watchdeck rules @'",
 		"zsh --emulate sh scripts/check.sh 'watchdeck rules @'",
