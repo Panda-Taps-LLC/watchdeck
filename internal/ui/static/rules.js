@@ -887,7 +887,7 @@ function rulesPage() {
         "session",
         budget.session_micro > 0 ? B.sessionCap(budget.session_usd) : B.sessionNone,
         null,
-        null,
+        set ? (budget.session_micro > 0 ? B.sessionProject : B.sessionProjectNone) : null,
         budget.session_micro > 0 ? budgetBtn(B.change, () => setCap("session"), B.changeLabel(B.sessionCap(budget.session_usd))) : budgetBtn(B.set, () => setCap("session"), B.setLabel(B.sessionTitle)),
       ),
       budgetRow(

@@ -766,6 +766,11 @@ export const COPY = {
       // The rows and their controls.
       sessionCap: (usd) => `Each session is stopped at $${usd}.`,
       sessionNone: "No cap for one session.",
+      // The session row's hint while a budget is set: the cap shown is the
+      // user file's; a project's own file may lower it for its sessions, or
+      // set one beside a day-only budget (policy.Budget).
+      sessionProject: "This is the cap in your overrides file; a project's own policy file can set a lower one for its sessions.",
+      sessionProjectNone: "A project's own policy file can still set one for its sessions.",
       dayCap: (usd) => `All sessions together are stopped at $${usd} a day.`,
       dayNone: "No cap for the day.",
       warn: (pct) => `A notice comes at ${pct}% of a cap.`,

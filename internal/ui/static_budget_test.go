@@ -279,3 +279,24 @@ func TestBudgetCopyNamesTheSubscription(t *testing.T) {
 		}
 	}
 }
+
+// TestBudgetSessionCapSaysAProjectMayLowerIt (Plan 11 review C2): the
+// Rules page shows the user file's session cap, while a project's own
+// policy file may lower it for its sessions (or, beside a day-only budget,
+// set one). The session row says so whenever a budget is set.
+func TestBudgetSessionCapSaysAProjectMayLowerIt(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	b := jsBlock(cp, "    budget: {\n      title: \"Spend budget\"")
+	for key, want := range map[string]string{
+		"sessionProject":     `"This is the cap in your overrides file; a project's own policy file can set a lower one for its sessions."`,
+		"sessionProjectNone": `"A project's own policy file can still set one for its sessions."`,
+	} {
+		if got := copyEntry(b, key); got != want {
+			t.Errorf("COPY.rules.budget.%s = %s, want %s", key, got, want)
+		}
+	}
+	rules := staticSrc(t, "static/rules.js")
+	if !strings.Contains(rules, `set ? (budget.session_micro > 0 ? B.sessionProject : B.sessionProjectNone) : null,`) {
+		t.Error("rules.js does not give the session row the project hint while a budget is set")
+	}
+}
