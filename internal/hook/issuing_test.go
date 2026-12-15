@@ -341,3 +341,38 @@ func TestBudgetSiblingCallDoesNotWait(t *testing.T) {
 		t.Fatalf("the second call: %q after %s", out, took)
 	}
 }
+
+// TestBudgetWaitFaultKeepsTheFigure: a fold that fails during the wait
+// (here the transcript is taken away) ends the wait, and the stage judges
+// the figure the fold before gave: the session is over its cap by its
+// counted messages, so the call is stopped as it was before the wait
+// existed. A fault in the stage's first fold is no opinion, with no wait.
+func TestBudgetWaitFaultKeepsTheFigure(t *testing.T) {
+	b := waitFx(t, "{session: 0.001}")
+	id := "44444444-4444-4444-8444-444444444448"
+	b.session(t, id, promptRow(id), usageRow(id, "msg_w8_01", "claude-haiku-5-5", 4000)) // 0.0021
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		time.Sleep(30 * time.Millisecond)
+		if err := os.Remove(b.transcript(id)); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { <-gone })
+	out, took := b.timed(t, b.never(id))
+	<-gone
+	stopped(t, out)
+	if recs := b.budgetRecords(t); len(recs) != 1 || recs[0].Event != activity.BudgetStop || recs[0].SpentMicro != 2100 || recs[0].Floor != "" {
+		t.Fatalf("records %+v", recs)
+	}
+	if took >= issuingWait {
+		t.Fatalf("the wait went on past the fault: %s", took)
+	}
+
+	// the transcript gone before the call: no opinion, no wait
+	out, took = b.timed(t, b.never(id))
+	if out != "" || took >= 30*time.Millisecond {
+		t.Fatalf("a first fold that fails: %q after %s", out, took)
+	}
+}
