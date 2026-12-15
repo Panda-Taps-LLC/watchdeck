@@ -216,6 +216,10 @@ func runDoctor(forcePlugin bool) doctorReport {
 				// M6.3: the policy has rules or gates for tools no hook sees;
 				// Plan 11 (R27): or only the spend budget wants every tool
 				add(f.label, statusWarn, "%s; but %s", msg, hooksMissingText(f.path, missing, gatesFor[project], budgetSet, project))
+			} else if strayAnyTool(f, extraFor[project]) {
+				// a removed spend budget's * group: a cost, not a wrong
+				// answer (whole-branch review B5)
+				add(f.label, statusPass, "%s; %s", msg, strayAnyToolClause(project))
 			} else {
 				add(f.label, statusPass, "%s", msg)
 			}

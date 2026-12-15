@@ -514,7 +514,8 @@ func budgetSet(args []string, stdout, stderr io.Writer) int {
 }
 
 // budgetOff is rules budget off [--yes]: the budget goes, with every extra
-// and pause.
+// and pause. A hook registration for every tool that only the budget needed
+// stays until the next install; a note says so (budgetStrayNotes).
 func budgetOff(args []string, stdout, stderr io.Writer) int {
 	a, usage := budgetArgs("off", args)
 	if usage != "" {
@@ -550,6 +551,9 @@ func budgetOff(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintln(stdout, "spend budget off")
+	for _, n := range budgetStrayNotes(in.Paths) {
+		fmt.Fprintln(stdout, "Note:", n)
+	}
 	return 0
 }
 

@@ -416,6 +416,41 @@ func ExtraStatus(path string, extra Extra) (present, missing []string, err error
 	return present, missing, nil
 }
 
+// StrayWildcard reports whether the settings file at path registers our
+// hook in a wildcard PreToolUse group (* or no matcher) while need, what
+// the policy asks for, has none: every tool call then runs the hook
+// although nothing asks for it, until InstallWith with need moves our entry
+// back to the specific groups (dropOverlaps). A spend budget that was
+// removed leaves one (Plan 11, whole-branch review B5): the registration is
+// a snapshot of the policy at install time. A missing file has none. It
+// only reads.
+func StrayWildcard(path string, need Extra) (bool, error) {
+	if need.wildcard() {
+		return false, nil
+	}
+	obj, _, err := Load(path)
+	if err != nil {
+		return false, err
+	}
+	groups, _, err := eventGroups(obj, EventPre, false)
+	if err != nil {
+		return false, err
+	}
+	for _, g := range groups {
+		go_, ok := g.(*Object)
+		if !ok || !isWildcard(groupMatcher(go_)) {
+			continue
+		}
+		hs, _ := go_.Array("hooks")
+		for _, h := range hs {
+			if _, ours := isOurHook(h); ours {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // InstalledExtra lists every registration of our hook beyond the base six
 // (PreToolUse groups for other tools, PostToolUse groups), in file order.
 func InstalledExtra(path string) ([]string, error) {

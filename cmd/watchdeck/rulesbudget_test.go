@@ -998,6 +998,76 @@ func TestRulesBudgetWarnsWithoutTheAnyToolHook(t *testing.T) {
 	}
 }
 
+// TestRulesBudgetOffNamesTheStrayAnyToolHook (whole-branch review B5): after
+// `rules budget off`, a settings file that still registers the hook for
+// every tool (the budget's PreToolUse * group) while the policy no longer
+// needs it gets a note naming the install that narrows it, for the user's
+// file and a project's; doctor's line for the file says the same. Once the
+// install has narrowed it, or while the policy still needs every tool, no
+// note.
+func TestRulesBudgetOffNamesTheStrayAnyToolHook(t *testing.T) {
+	e := rulesEnv(t)
+	passSelfTest(t)
+	user := filepath.Join(e.claude, "settings.json")
+	if err := os.MkdirAll(filepath.Join(e.proj, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	proj := filepath.Join(e.proj, ".claude", "settings.json")
+	note := func(file, flag string) string {
+		return "Note: every tool call still runs the hook: " + file + " registers it for every tool (PreToolUse *), which the policy no longer needs; watchdeck enforce install" + flag + " narrows it\n"
+	}
+	userNote := note(displayHome(user, e.home), "")
+	doctorSays := func(label, want string) {
+		t.Helper()
+		c := checkNamed(t, runDoctor(false), label)
+		if want == "" && strings.Contains(c.Message, "PreToolUse *") || want != "" && !strings.HasSuffix(c.Message, "; "+want) {
+			t.Errorf("doctor %s: %s %q, want suffix %q", label, c.Status, c.Message, want)
+		}
+	}
+	doctorText := func(flag string) string {
+		return "it registers the hook for every tool (PreToolUse *), which the policy no longer needs, so every tool call runs it: watchdeck enforce install" + flag + " narrows it"
+	}
+
+	// user scope: the install with a budget registers every tool
+	writeFile(t, overridesPath(e), budgetS5)
+	if code := cmdEnforce([]string{"install"}); code != 0 {
+		t.Fatalf("enforce install exit %d", code)
+	}
+	doctorSays("user settings", "")
+	code, out, errs := call(t, rulesCmd, "budget", "off", "--yes")
+	if code != 0 || !strings.HasSuffix(out, "spend budget off\n"+userNote) {
+		t.Fatalf("off: exit %d\n%s%s", code, out, errs)
+	}
+	doctorSays("user settings", doctorText(""))
+	// the install narrows it: no note, and doctor is quiet about it
+	if code := cmdEnforce([]string{"install"}); code != 0 {
+		t.Fatalf("enforce install exit %d", code)
+	}
+	doctorSays("user settings", "")
+	writeFile(t, overridesPath(e), budgetS5)
+	if code := cmdEnforce([]string{"install"}); code != 0 {
+		t.Fatalf("enforce install exit %d", code)
+	}
+	// a rule that names every tool still needs the group: no note
+	writeFile(t, overridesPath(e), budgetS5+"rules:\n  - {id: every-tool, tool: '*', match: {argv0: [curl]}, action: log}\n")
+	if code, out, _ := call(t, rulesCmd, "budget", "off", "--yes"); code != 0 || strings.Contains(out, "Note:") {
+		t.Errorf("off with a rule on every tool: exit %d\n%s", code, out)
+	}
+	doctorSays("user settings", "")
+
+	// project scope: the note names --project
+	writeFile(t, user, "{}\n")
+	writeFile(t, overridesPath(e), budgetS5)
+	if code := cmdEnforce([]string{"install", "--project"}); code != 0 {
+		t.Fatalf("enforce install --project exit %d", code)
+	}
+	code, out, errs = call(t, rulesCmd, "budget", "off", "--yes")
+	if want := note(displayHome(proj, e.home), " --project"); code != 0 || !strings.HasSuffix(out, "spend budget off\n"+want) || strings.Contains(out, userNote) {
+		t.Fatalf("off, project install: exit %d\n%s%s\nwant suffix %q", code, out, errs, want)
+	}
+	doctorSays("project settings", doctorText(" --project"))
+}
+
 // TestRulesBudgetNoteSaysWhatIsTrue (R17, R27): the note `rules budget`
 // prints is doctor's own account of where the budget is checked, in every
 // state: no hook at all (nothing checks it), an install without the

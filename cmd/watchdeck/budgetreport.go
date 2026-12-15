@@ -185,6 +185,46 @@ func budgetWhereNote(hp paths.Paths) string {
 	return strings.Join(parts, "; ")
 }
 
+// strayAnyTool reports whether the settings file f registers our hook for
+// every tool (PreToolUse *) while the policy, for f's scope, needs no such
+// group (settings.StrayWildcard; whole-branch review B5): what a removed
+// spend budget leaves until `enforce install` narrows it. A settings.local
+// file is not looked at: no install command writes one.
+func strayAnyTool(f settingsFile, need settings.Extra) bool {
+	if f.local {
+		return false
+	}
+	stray, err := settings.StrayWildcard(f.path, need)
+	return err == nil && stray
+}
+
+// strayAnyToolClause is doctor's clause for such a file.
+func strayAnyToolClause(project bool) string {
+	return fmt.Sprintf("it registers the hook for every tool (PreToolUse %s), which the policy no longer needs, so every tool call runs it: %s enforce install%s narrows it",
+		settings.MatcherAnyTool, paths.BinaryName, projectFlag(project))
+}
+
+// budgetStrayNotes are the notes `rules budget off` prints, one per
+// settings file here (the user's, this project's) that still registers the
+// hook for every tool now that the policy no longer needs it (B5): each
+// tool call keeps running the hook, at a cost and with no opinion, until
+// the install named narrows the registration.
+func budgetStrayNotes(hp paths.Paths) []string {
+	cwd, _ := os.Getwd()
+	root := paths.ProjectRoot(cwd, hp.Home)
+	if root == "" {
+		root = cwd
+	}
+	var out []string
+	for _, f := range settingsFilesAt(hp, root) {
+		if strayAnyTool(f, policyExtra(f.project)) {
+			out = append(out, fmt.Sprintf("every tool call still runs the hook: %s registers it for every tool (PreToolUse %s), which the policy no longer needs; %s enforce install%s narrows it",
+				displayHome(f.path, hp.Home), settings.MatcherAnyTool, paths.BinaryName, projectFlag(f.project)))
+		}
+	}
+	return out
+}
+
 // hooksMissingText is the end of a settings file's doctor line when the
 // policy needs registrations the file lacks (missing, from need): which
 // tools have rules no hook sees, and, apart from those, whether only the

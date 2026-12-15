@@ -132,13 +132,26 @@ func TestBudgetInstallRoundTrip(t *testing.T) {
 		t.Fatalf("second install changed: %+v", ch)
 	}
 
-	// the budget is removed: the next install drops the * group
+	// while the budget's need is there, the * group is not a stray
+	if stray, err := StrayWildcard(p, need); err != nil || stray {
+		t.Fatalf("stray with the budget: %v %v", stray, err)
+	}
+
+	// the budget is removed: until the next install every tool still runs
+	// the hook, and StrayWildcard says so (whole-branch review B5: nothing
+	// told the person); the next install drops the * group
 	if err := os.WriteFile(up, []byte("version: 2\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if stray, err := StrayWildcard(p, NeededExtra(up, "", nil)); err != nil || !stray {
+		t.Fatalf("stray after the budget went: %v %v", stray, err)
 	}
 	ch, err = InstallWith(p, testBinary, NeededExtra(up, "", nil))
 	if err != nil || len(ch.Removed) != 1 || !strings.Contains(ch.Removed[0], "(matcher *)") {
 		t.Fatalf("budget removed: %+v %v", ch, err)
+	}
+	if stray, err := StrayWildcard(p, NeededExtra(up, "", nil)); err != nil || stray {
+		t.Fatalf("stray after the install: %v %v", stray, err)
 	}
 	if st, _ := Inspect(p); !st.Complete {
 		t.Fatalf("status after: %+v", st)
@@ -214,5 +227,42 @@ func TestNeededParts(t *testing.T) {
 	groups := Extra{Pre: []string{MatcherFiles, MatcherWeb, MatcherMCP}}
 	if need, gates, budget = NeededParts(up, "", nil); budget || !reflect.DeepEqual(need, groups) || !reflect.DeepEqual(gates, groups) {
 		t.Fatalf("a file that does not load: need %+v gates %+v budget %v", need, gates, budget)
+	}
+}
+
+// TestStrayWildcardOnlyOurs (whole-branch review B5): StrayWildcard reports
+// our hook in a wildcard PreToolUse group (* or no matcher) that need does not ask
+// for; someone else's wildcard group, a file without one and a missing file
+// are not strays, and nothing is written.
+func TestStrayWildcardOnlyOurs(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "settings.json")
+	files := Extra{Pre: []string{MatcherFiles}}
+	if stray, err := StrayWildcard(p, files); err != nil || stray {
+		t.Fatalf("missing file: %v %v", stray, err)
+	}
+	for name, c := range map[string]struct {
+		text  string
+		stray bool
+	}{
+		"theirs *":         {`{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"/opt/other/audit-hook"}]}]}}`, false},
+		"ours *":           {`{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"/opt/bin/watchdeck hook"}]}]}}`, true},
+		"ours, no matcher": {`{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/opt/bin/watchdeck hook"}]}]}}`, true},
+		"ours Bash":        {`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/opt/bin/watchdeck hook"}]}]}}`, false},
+		"no hooks":         {`{"permissions":{}}`, false},
+	} {
+		if err := os.WriteFile(p, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if stray, err := StrayWildcard(p, files); err != nil || stray != c.stray {
+			t.Errorf("%s: stray %v (%v), want %v", name, stray, err, c.stray)
+		}
+		// a need with a wildcard has no stray
+		if stray, _ := StrayWildcard(p, Extra{Pre: []string{MatcherAnyTool}}); stray {
+			t.Errorf("%s: stray beside a wildcard need", name)
+		}
+		if after, _ := os.ReadFile(p); string(after) != c.text {
+			t.Errorf("%s: the file was changed", name)
+		}
 	}
 }
