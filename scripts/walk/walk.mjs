@@ -174,6 +174,9 @@ const CHECKS = {
     { name: "the day cap", sel: 'li.budget-row[data-budget="day"]', text: "$50.00", has: "button", hasText: "Change…" },
     { name: "the warning point", sel: 'li.budget-row[data-budget="warn"]', text: "80%" },
     { name: "an extra for one session", sel: "li.budget-row", text: "$2.50 more", has: "a.budget-session" },
+    // when it ends, and a link whose name begins with its text (WCAG 2.5.3)
+    { name: "an extra ends with its session or by a time", sel: "li.budget-row", text: "ends with its session, or by ", has: 'a.budget-session[aria-label^="Open the session "]', hasText: "Open the session" },
+    { name: "the session cap says a project may lower it", sel: 'li.budget-row[data-budget="session"]', text: "a project's own policy file can set a lower one" },
   ],
 };
 
