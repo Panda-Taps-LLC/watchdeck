@@ -77,7 +77,7 @@ What the models actually did when told no, in 18 headless sessions on 2026-10-20
 
 ## Privacy
 
-Everything stays on this machine. The dashboard listens on 127.0.0.1 only, behind a token, and there is no telemetry. Transcripts are read read-only: when the dashboard builds its session index over `~/.claude/projects` and when you open a session. Of them, watchdeck keeps only a local search index, and `watchdeck ui --no-transcripts` turns both off. Once you set a spend budget, the hook reads the token counts in transcripts too and keeps model names, message ids and token counts, never text; removing the budget stops that. The index, the spend counts and watchdeck's own activity log are files in your state directory, mode 0600.
+Everything stays on this machine. The dashboard listens on 127.0.0.1 only, behind a token, and there is no telemetry. Transcripts are read read-only: when the dashboard builds its session index over `~/.claude/projects` and when you open a session. Of them, watchdeck keeps only a local search index, and `watchdeck ui --no-transcripts` turns both off. Once you set a spend budget, the hook reads the token counts in transcripts too and keeps model names, message and tool call ids, and token counts, never text; removing the budget stops that. The index, the spend counts and watchdeck's own activity log are files in your state directory, mode 0600.
 
 ## Verify a release
 
