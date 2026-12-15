@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
@@ -193,6 +195,92 @@ func TestBudgetGetSaysWhereItIsChecked(t *testing.T) {
 	}
 	if v, raw = getBudgetAt(t, ts, ""); v.Checked != rulebook.BudgetCheckedEvery || !v.PromptChecked {
 		t.Errorf("every tool: %s", raw)
+	}
+}
+
+// TestBudgetWriteWarnsWhatGetSays (R37): the warning a budget write answers
+// with and the state line GET /api/budget feeds are worked out for the same
+// project (the dashboard's own, or the ?project= of the request), so the
+// toast after a change never contradicts the page. In every state the
+// write's warning is the coverage's own sentence for that project, it is
+// empty exactly when GET says every tool call and each prompt are checked,
+// and any_tool_hook is the same on both.
+func TestBudgetWriteWarnsWhatGetSays(t *testing.T) {
+	o := fixtureOptions(t)
+	ts := startServer(t, o)
+	setBudgetFile(t, o)
+	root := paths.ProjectRoot(o.Cwd, o.Paths.Home)
+	if root == "" {
+		t.Fatal("the fixture's cwd has no git root")
+	}
+	user, project := o.Paths.ClaudeSettings(), paths.ProjectSettings(root)
+	bin := filepath.Join(o.Paths.Home, "bin", "watchdeck")
+	everyTool := func(path string) {
+		t.Helper()
+		if _, err := settings.InstallWith(path, bin, settings.NeededExtra(o.Paths.OverridesFile(), "", nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plugin := filepath.Join(o.Paths.ClaudeDir, "plugins", "installed_plugins.json")
+	states := []struct {
+		name    string
+		setup   func()
+		checked string
+	}{
+		{"nothing registered", func() {}, rulebook.BudgetCheckedNone},
+		{"base install", func() {
+			if _, err := settings.Install(user, bin); err != nil {
+				t.Fatal(err)
+			}
+		}, rulebook.BudgetCheckedPartial},
+		{"every tool", func() { everyTool(user) }, rulebook.BudgetCheckedEvery},
+		{"this project only", func() { empty(user); everyTool(project) }, rulebook.BudgetCheckedProject},
+		{"plugin only", func() {
+			empty(project)
+			if err := os.WriteFile(plugin, []byte(`{"version":2,"plugins":{"watchdeck@watchdeck":[{"scope":"user","installPath":"/fake/plugin","version":"0.1.0"}]}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, rulebook.BudgetCheckedPlugin},
+	}
+	for i, st := range states {
+		st.setup()
+		g, raw := getBudget(t, ts)
+		if g.Checked != st.checked {
+			t.Fatalf("%s: GET says checked %q, want %q: %s", st.name, g.Checked, st.checked, raw)
+		}
+		code, w, b := postBudget(t, ts, "/api/budget", `{"nonce":"`+g.Nonce+`","warn":`+strconv.Itoa(60+i)+`}`)
+		if code != 200 || !w.Changed {
+			t.Fatalf("%s: set = %d %s", st.name, code, b)
+		}
+		want := rulebook.BudgetCoverageAt(o.Paths, root).Warning()
+		if w.Warning != want {
+			t.Errorf("%s: the write warns\n %q\nwhere the page's project is\n %q", st.name, w.Warning, want)
+		}
+		if (w.Warning == "") != (g.Checked == rulebook.BudgetCheckedEvery && g.PromptChecked) {
+			t.Errorf("%s: warning %q beside GET's checked %q, prompt_checked %v", st.name, w.Warning, g.Checked, g.PromptChecked)
+		}
+		if w.AnyToolHook != g.AnyToolHook {
+			t.Errorf("%s: any_tool_hook %v on the write, %v on GET", st.name, w.AnyToolHook, g.AnyToolHook)
+		}
+	}
+	// a ?project= the dashboard does not know is refused before the
+	// confirmation is spent, on a write as on GET
+	g, _ := getBudget(t, ts)
+	resp, b := ts.do(t, req{Method: "POST", Path: "/api/budget?project=/nowhere", Body: `{"nonce":"` + g.Nonce + `","warn":50}`, Origin: "auto", Token: ts.s.Token(), Header: jsonCT()})
+	if resp.StatusCode != 400 {
+		t.Errorf("unknown project = %d %s", resp.StatusCode, b)
+	}
+	if code, _, b := postBudget(t, ts, "/api/budget", `{"nonce":"`+g.Nonce+`","warn":50}`); code != 200 {
+		t.Errorf("the confirmation was spent by a refused project: %d %s", code, b)
 	}
 }
 

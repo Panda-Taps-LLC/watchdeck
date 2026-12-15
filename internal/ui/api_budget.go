@@ -32,7 +32,9 @@ import (
 // functions, so it also resolves the inbox items it answers (R14), under
 // the settings lock and then the policy file's lock (R26). The budget is
 // the user file's: no route reads or writes a project's file, and nothing
-// here writes a budget record.
+// here writes a budget record. A project (?project=, else the dashboard's
+// own) is read only for where the budget is checked, the same one on GET
+// and on each write (budgetWatchOf).
 
 // budgetJSON is GET /api/budget. The embedded BudgetStatus is the user
 // file's budget (caps as micro-dollars and as decimal dollars, the warning
@@ -147,6 +149,30 @@ func (s *Server) budgetInput() rulebook.Input {
 	return rulebook.Input{Paths: s.opts.Paths, Now: s.opts.Now(), Loc: s.opts.Local}
 }
 
+// budgetWatch is where the budget is checked for a session in one project:
+// GET /api/budget's any_tool_hook, checked and prompt_checked, and the
+// warning a budget write answers with.
+type budgetWatch struct {
+	AnyToolHook   bool
+	Checked       string
+	PromptChecked bool
+	Warning       string
+}
+
+// budgetWatchOf works out budgetWatch for in.ProjectRoot. The GET and every
+// budget write call it with the request's own project (s.rulebookInput: the
+// ?project= it names, else the dashboard's), so the Rules page's state line
+// and the toast after a change never say different things (R37).
+func budgetWatchOf(in rulebook.Input) budgetWatch {
+	cover := rulebook.BudgetCoverageAt(in.Paths, in.ProjectRoot)
+	return budgetWatch{
+		AnyToolHook:   rulebook.BudgetAnyToolHook(in),
+		Checked:       cover.Checked(),
+		PromptChecked: cover.PromptChecked(),
+		Warning:       rulebook.BudgetWatchWarning(in),
+	}
+}
+
 // budgetNonceParam is the query flag that asks GET /api/budget for a nonce.
 const budgetNonceParam = "nonce"
 
@@ -163,13 +189,14 @@ func (s *Server) handleBudgetGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	watch := budgetWatchOf(in)
 	out := budgetJSON{
-		BudgetStatus: rulebook.BudgetNow(in, s.opts.Now()),
-		AnyToolHook:  rulebook.BudgetAnyToolHook(in),
-		File:         projectscope.Display(s.opts.Paths.OverridesFile(), s.opts.Paths.Home),
+		BudgetStatus:  rulebook.BudgetNow(in, s.opts.Now()),
+		AnyToolHook:   watch.AnyToolHook,
+		Checked:       watch.Checked,
+		PromptChecked: watch.PromptChecked,
+		File:          projectscope.Display(s.opts.Paths.OverridesFile(), s.opts.Paths.Home),
 	}
-	cover := rulebook.BudgetCoverageAt(in.Paths, in.ProjectRoot)
-	out.Checked, out.PromptChecked = cover.Checked(), cover.PromptChecked()
 	out.Today, out.TodayReason = s.todayFigure(out.Set)
 	if out.Error != "" && out.TodayReason == todayNoBudget { // the file does not parse: whether there is a budget is not known
 		out.TodayReason = todayUnavailable
@@ -277,7 +304,7 @@ func (s *Server) handleBudgetSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "one of session, day, warn, or off true")
 		return
 	}
-	s.budgetWrite(w, body.Nonce, func(in rulebook.Input) (rulebook.BudgetResult, error) {
+	s.budgetWrite(w, r, body.Nonce, func(in rulebook.Input) (rulebook.BudgetResult, error) {
 		if off {
 			return rulebook.BudgetOff(in)
 		}
@@ -306,7 +333,7 @@ func (s *Server) handleBudgetExtend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "amount: "+err.Error())
 		return
 	}
-	s.budgetWrite(w, body.Nonce, func(in rulebook.Input) (rulebook.BudgetResult, error) {
+	s.budgetWrite(w, r, body.Nonce, func(in rulebook.Input) (rulebook.BudgetResult, error) {
 		return rulebook.BudgetExtend(in, body.Session, micro)
 	})
 }
@@ -340,7 +367,7 @@ func (s *Server) handleBudgetPause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "action must be pause or resume")
 		return
 	}
-	s.budgetWrite(w, body.Nonce, func(in rulebook.Input) (rulebook.BudgetResult, error) {
+	s.budgetWrite(w, r, body.Nonce, func(in rulebook.Input) (rulebook.BudgetResult, error) {
 		if body.Action == "resume" {
 			return rulebook.BudgetResume(in)
 		}
@@ -349,8 +376,17 @@ func (s *Server) handleBudgetPause(w http.ResponseWriter, r *http.Request) {
 }
 
 // budgetWrite spends the nonce, runs act under the server's edit mutex and
-// answers with a budgetResult or the error's status (budgetFail).
-func (s *Server) budgetWrite(w http.ResponseWriter, nonce string, act func(rulebook.Input) (rulebook.BudgetResult, error)) {
+// answers with a budgetResult or the error's status (budgetFail). A
+// ?project= the dashboard does not know is a 400 before the nonce is spent.
+// The project is read only for where the budget is checked (budgetWatchOf,
+// as GET /api/budget reads it): act always gets budgetInput, the user
+// file's scope.
+func (s *Server) budgetWrite(w http.ResponseWriter, r *http.Request, nonce string, act func(rulebook.Input) (rulebook.BudgetResult, error)) {
+	at, err := s.rulebookInput(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	fresh, ok := s.spendAndRenew(w, nonce, purposeBudget)
 	if !ok {
 		return
@@ -364,21 +400,22 @@ func (s *Server) budgetWrite(w http.ResponseWriter, nonce string, act func(ruleb
 		return
 	}
 	out := s.budgetResultOf(in, res)
+	watch := budgetWatchOf(at)
+	out.AnyToolHook, out.Warning = watch.AnyToolHook, watch.Warning
 	out.Nonce = fresh
 	writeJSON(w, http.StatusOK, out)
 }
 
 // budgetResultOf is res for the page: the policy file and its backup in
-// display form, never-null lists, the budget as it is now and the warning
-// about the hook for every tool.
+// display form, never-null lists and the budget as it is now. Where the
+// budget is checked (AnyToolHook, Warning) is the caller's to fill, for the
+// request's project (budgetWatchOf).
 func (s *Server) budgetResultOf(in rulebook.Input, res rulebook.BudgetResult) budgetResult {
 	home := s.opts.Paths.Home
 	out := budgetResult{
 		Changed: res.Write.Changed, Written: []string{}, Backups: []string{},
 		TemporaryIDs: res.TemporaryIDs, Resolved: res.Resolved,
-		Budget:      rulebook.BudgetNow(in, s.opts.Now()),
-		AnyToolHook: rulebook.BudgetAnyToolHook(in),
-		Warning:     rulebook.BudgetWatchWarning(in),
+		Budget: rulebook.BudgetNow(in, s.opts.Now()),
 	}
 	if res.Write.Changed {
 		out.Written = append(out.Written, projectscope.Display(in.Paths.OverridesFile(), home))
