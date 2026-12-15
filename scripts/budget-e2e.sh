@@ -61,13 +61,16 @@
 # the run name it by its path. What the hook counts (a state file per
 # session it read, with the transcript's path, the newest message ids and
 # model names, and the day ledger) goes to T/xdg/state/watchdeck/spend and
-# is removed at exit, with --keep too. So is the hook's cache, T/xdg/cache:
-# once a call gets past the budget the hook writes its skills index there,
-# which lists your skills dirs. A kept T holds the streams and claude's
-# stderr, the activity log (this session's records only), the settings, the
-# wrapper and the binary, the policy and its cache, the run's own session
-# marker and lifecycle lines, and the preflight (its synthetic home, answers
-# and records).
+# is removed at exit, with --keep too; so is the hook's cache, T/xdg/cache
+# (once a call gets past the budget the hook writes its skills index there,
+# which lists your skills dirs). Both go, and T without --keep, only once
+# claude and any hook it started have stopped: on an interrupt (Ctrl-C,
+# TERM) the script stops claude first and waits out a running hook, so no
+# later hook writes into T or finds its command gone. A kept T holds the
+# streams and claude's stderr, the activity log (this session's records
+# only), the settings, the wrapper and the binary, the policy and its cache,
+# the run's own session marker and lifecycle lines, and the preflight (its
+# synthetic home, answers and records).
 #
 # Exit 0 PASS; 1 a check failed; 2 refused, or a tool or the build is
 # missing; 3 usage.
@@ -137,6 +140,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/watchdeck-budget-e2e-XXXXXX")"
 T="$(cd "$T" && pwd)"
 cleaned=0
+claude_pid=""
 # The hook's spend state from the real run holds a state file for every
 # session the sweep read (its transcript's path, its newest message ids and
 # model names) and the day ledger. Only the run's own session is evidence,
@@ -157,9 +161,40 @@ scrub_kept() {
 		[ "$n" = 0 ] || echo "removed the hook's cache from the kept dir: $n files (the skills index, which lists your skills dirs)"
 	fi
 }
+# Processes whose command line names T/bin (the hook's wrapper, env, the
+# binary); awk reads the path from its environment, so it never lists itself.
+t_procs() { ps -A -o pid= -o args= 2>/dev/null | TBIN="$T/bin/" awk 'index($0, ENVIRON["TBIN"]) { print $1 }'; }
+# Before T is scrubbed or removed: claude still runs when the script is
+# interrupted (bash starts it in the background with SIGINT ignored), and
+# its next hook would write into T again, or find no hook and run the
+# session's tool calls unchecked. Stop it, then wait out any hook it had
+# already started (the hook's own watchdog answers within 3 s), up to 10 s,
+# and kill what is left.
+stop_claude() {
+	local i left
+	if [ -n "$claude_pid" ] && kill -0 "$claude_pid" 2>/dev/null; then
+		echo "stopping claude (pid $claude_pid) before the temp dir is cleaned" >&2
+		kill "$claude_pid" 2>/dev/null || true
+		for i in 1 2 3 4 5; do
+			kill -0 "$claude_pid" 2>/dev/null || break
+			sleep 1
+		done
+		kill -9 "$claude_pid" 2>/dev/null || true
+		wait "$claude_pid" 2>/dev/null || true
+	fi
+	claude_pid=""
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		[ -n "$(t_procs)" ] || return 0
+		sleep 1
+	done
+	left="$(t_procs)"
+	# shellcheck disable=SC2086 # one pid per word
+	[ -z "$left" ] || { echo "killing what still runs from $T/bin: $left" >&2; kill -9 $left 2>/dev/null || true; sleep 1; }
+}
 cleanup() {
 	[ "$cleaned" = 1 ] && return 0
 	cleaned=1
+	stop_claude
 	if [ "$keep" = 1 ]; then
 		scrub_kept
 		echo "kept: $T"
@@ -327,25 +362,26 @@ except OSError:
 stamp_before="$(stamp)"
 
 run_claude() { # run_claude <n> <prompt> [extra flags...]
-	local n="$1" p="$2" pid waited=0 rc
+	local n="$1" p="$2" waited=0 rc
 	shift 2
 	(cd "$T/proj" && exec claude -p "$p" "$@" "${claude_flags[@]}") </dev/null >"$T/stream-$n.jsonl" 2>"$T/stderr-$n.txt" &
-	pid=$!
-	while kill -0 "$pid" 2>/dev/null; do
+	claude_pid=$!
+	while kill -0 "$claude_pid" 2>/dev/null; do
 		sleep 1
 		waited=$((waited + 1))
 		if [ "$waited" -ge "$deadline" ]; then
 			echo "   deadline ${deadline}s reached; stopping run $n" >&2
-			kill "$pid" 2>/dev/null || true
+			kill "$claude_pid" 2>/dev/null || true
 			sleep 1
-			kill -9 "$pid" 2>/dev/null || true
+			kill -9 "$claude_pid" 2>/dev/null || true
 			break
 		fi
 	done
 	set +e
-	wait "$pid"
+	wait "$claude_pid"
 	rc=$?
 	set -e
+	claude_pid=""
 	echo "== run $n: claude exit $rc after ${waited}s"
 }
 

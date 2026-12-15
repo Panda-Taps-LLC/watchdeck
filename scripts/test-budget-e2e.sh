@@ -3,13 +3,14 @@
 # its flag checks, and --check (build, the cap written by the binary, the
 # settings file and the wrapper, the synthetic stop and block); in cases 1
 # to 6 `claude` is an sh stub first on PATH that records any call, and no
-# case may reach it. Cases 7 to 9 run the real mode against a stand-in for
+# case may reach it. Cases 7 to 11 run the real mode against a stand-in for
 # Claude Code (it is not claude and makes no API call) that drives the
 # wrapper and prints stream-json in the captured shapes, so the script's
-# post-run checks, and what --keep keeps, are tested before the one paid
-# run. HOME, the XDG dirs, CLAUDE_CONFIG_DIR, WATCHDECK_ACTIVITY and TMPDIR
-# point into a temp dir; the Go caches are kept so the build needs no
-# network. Runs in the CI install job (macOS and ubuntu-24.04), about 20 s.
+# post-run checks, what --keep keeps, and what an interrupt (TERM) leaves
+# are tested before the one paid run. HOME, the XDG dirs, CLAUDE_CONFIG_DIR,
+# WATCHDECK_ACTIVITY and TMPDIR point into a temp dir; the Go caches are
+# kept so the build needs no network. Runs in the CI install job (macOS and
+# ubuntu-24.04), about 45 s.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$root/scripts/budget-e2e.sh"
@@ -168,7 +169,7 @@ row = {"type": "assistant", "timestamp": ts, "sessionId": sid, "uuid": "other-1"
 open(path, "w").write(json.dumps(row) + "\n")
 PY
 cat >"$tmp/stubs-real/claude.py" <<'PY'
-import datetime, json, os, subprocess, sys
+import datetime, json, os, subprocess, sys, time
 args = sys.argv[1:]
 with open(os.environ["STUB_LOG"], "a") as f:
     f.write("claude " + " ".join(args) + "\n")
@@ -194,8 +195,11 @@ os.makedirs(pdir, exist_ok=True)
 sid = opt.get("--resume") or "5e55e2e0-0000-4000-8000-000000000001"
 tp = os.path.join(pdir, sid + ".jsonl")
 base = {"session_id": sid, "transcript_path": tp, "cwd": cwd, "permission_mode": "default"}
-def hook(cmd, extra):
-    p = subprocess.run([cmd], input=json.dumps(dict(base, **extra)), capture_output=True, text=True, cwd=cwd)
+def hook(cmd, extra, delay=""):
+    # STUB_HOOK_DELAY: the hook command starts that many seconds late, as a
+    # child of this process, so it is still running when the stand-in dies.
+    argv = [cmd] if not delay else ["sh", "-c", 'sleep "$1"; exec "$0"', cmd, delay]
+    p = subprocess.run(argv, input=json.dumps(dict(base, **extra)), capture_output=True, text=True, cwd=cwd)
     t = p.stdout.strip()
     return json.loads(t) if t else {}
 def emit(e):
@@ -217,7 +221,10 @@ ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.00
 with open(tp, "a") as f:
     f.write(json.dumps({"type": "assistant", "timestamp": ts, "sessionId": sid, "uuid": "u%d" % n, "message": msg}) + "\n")
 emit({"type": "assistant", "message": msg})
-pre = hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": use["input"], "tool_use_id": use["id"]})
+# STUB_SLEEP: the model's turn is shown, then the tool call waits.
+time.sleep(float(os.environ.get("STUB_SLEEP") or 0))
+pre = hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": use["input"], "tool_use_id": use["id"]},
+           os.environ.get("STUB_HOOK_DELAY", ""))
 hso = pre.get("hookSpecificOutput") or {}
 if pre.get("continue") is False and hso.get("permissionDecision") == "deny":
     emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use["id"], "is_error": True,
@@ -278,6 +285,54 @@ real 1 "real run, prompt not blocked" ignore-block --
 grep -q "the resumed prompt made 1 turns, want 0" "$tmp/out" || { cat "$tmp/out"; fail "prompt not blocked: not failed on run 2"; }
 tmpdir_clean "real run, prompt not blocked"
 echo "ok: a resumed prompt that was not blocked fails"
+
+# 10 and 11. TERM to the script while claude runs, with --keep: the cleanup
+# stops claude, waits out a hook claude had started, and only then scrubs,
+# so nothing of the other session reaches the kept dir afterwards and
+# nothing runs on from it. In 10 the stand-in is between its turn and its
+# tool call; in 11 its hook is already running, three seconds late.
+procs_in() { # pids whose command line names a path in dir; awk reads dir from its environment, so it never matches itself
+	ps -A -o pid= -o args= | IN="$1/" awk 'index($0, ENVIRON["IN"]) { print $1 }'
+}
+term_run() { # term_run <name> <VAR=value>...: the stand-in's settings for this run
+	name="$1"
+	shift
+	rm -f "$STUB_LOG"
+	env "$@" WATCHDECK_BUDGET_E2E=1 CLAUDE_CONFIG_DIR="$real_cfg" PATH="$tmp/stubs-real:$PATH" \
+		bash "$script" --keep >"$tmp/out" 2>&1 &
+	spid=$!
+	i=0
+	until grep -qs '"type": "assistant"' "$TMPDIR"/watchdeck-budget-e2e-*/stream-1.jsonl; do
+		i=$((i + 1))
+		[ "$i" -le 900 ] || { kill "$spid"; cat "$tmp/out"; fail "$name: run 1 never showed the model's turn"; }
+		sleep 0.1
+	done
+	kill -TERM "$spid"
+	set +e
+	wait "$spid"
+	rc=$?
+	set -e
+	kept="$(sed -n 's/^kept: //p' "$tmp/out")"
+	[ "$rc" = 130 ] && [ -n "$kept" ] && [ -d "$kept" ] || { cat "$tmp/out"; fail "$name: exit $rc, want 130 and a kept dir"; }
+	# Longer than the stand-in's sleep or the hook's delay plus the hook:
+	# whatever the cleanup left running has written by now.
+	sleep 6
+	left="$(procs_in "$kept")"
+	if [ -n "$left" ]; then
+		# shellcheck disable=SC2086 # one pid per word
+		kill -9 $left 2>/dev/null || true
+		cat "$tmp/out"
+		fail "$name: still running from the kept dir after the script exited: $left"
+	fi
+	[ ! -e "$kept/xdg/state/watchdeck/spend" ] || { ls -laR "$kept/xdg/state/watchdeck/spend"; fail "$name: spend state appeared in the kept dir after the script exited"; }
+	! grep -rqF -e "other-proj" -e "$other_id" -e "msg_otherproj" "$kept" || { grep -rlF -e "other-proj" -e "$other_id" -e "msg_otherproj" "$kept"; fail "$name: the kept dir names another session"; }
+	rm -rf "$kept"
+	tmpdir_clean "$name"
+}
+term_run "TERM before the tool call" STUB_SLEEP=4
+echo "ok: TERM to the script stops claude before the kept dir is scrubbed"
+term_run "TERM while a hook runs" STUB_HOOK_DELAY=3
+echo "ok: TERM to the script waits out a running hook before the kept dir is scrubbed"
 
 home_clean "end"
 echo "PASS ($(($(date +%s) - started)) s)"
