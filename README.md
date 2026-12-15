@@ -37,7 +37,7 @@ Besides the map and the one-click rule:
 - **Rule counts and a try box.** Each rule shows how often it fired and when, and you can try a command, a path or a URL against your saved rules before a session does.
 - **Tokens and cost.** Each session shows its tokens and an estimated cost at Anthropic's API list prices as read on 2026-11-26, subagents included; a model the price table does not list shows tokens only. [Guide](docs/GUIDE.md#tokens-and-cost).
 - **Notifications.** A desktop notification when Needs you gains an item, off until you say yes in `setup` or Settings; one fixed sentence and the project's name, never a command, a path or a secret, and at most one a minute. macOS is checked by hand; Linux is untested. [Guide](docs/GUIDE.md#notifications).
-- **Spend budgets.** A cap per session and per day, in dollars at API list prices. A session that reaches one is warned on the way and then stopped: its tool call is refused, its turn ends, and its next prompts are refused until you raise the cap from Home or `watchdeck rules budget`. The hook refuses a budget change the model types in a form it can read; other spellings get an ask or no answer, and a model with unsandboxed shell access can edit the policy file. An estimate that stops runaway spend, not a lock. On `main`, not yet in a release. [Guide](docs/GUIDE.md#budgets).
+- **Spend budgets.** A cap per session and per day, in dollars at API list prices; a subscription is billed differently, and the caps are in those list-price dollars. A session that reaches one is warned on the way and then stopped: its tool call is refused, its turn ends, and its next prompts are refused until you raise the cap from Home or `watchdeck rules budget`. The hook refuses a budget change the model types in a form it can read; other spellings get an ask or no answer, and a model with unsandboxed shell access can edit the policy file. An estimate that stops runaway spend, not a lock. On `main`, not yet in a release. [Guide](docs/GUIDE.md#budgets).
 
 ## What you see
 
@@ -69,6 +69,7 @@ Auto mode decides one call at a time, inside one session, and its Recently denie
 - **A person turning it off.** Anyone who can edit your Claude Code settings can remove watchdeck's hooks; `watchdeck doctor` says when it is not installed.
 - **Commands built at run time.** Words another program produces when the command runs, such as `tr`, `sed` or `base64` output piped into a shell, are not seen.
 - **Anything outside Claude Code.** A program running as you that Claude Code did not start is out of reach.
+- **A model set on spending past its budget.** The budget is an estimate that stops runaway sessions. A session ends up over its cap by about one model call per running agent, and a model with shell access can edit the policy file or type a budget command in a form the hook does not read.
 
 The full list, with the tests behind each line: [docs/GUIDE.md](docs/GUIDE.md#what-this-does-not-do).
 
