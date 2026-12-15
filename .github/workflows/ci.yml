@@ -87,8 +87,9 @@ jobs:
     # release from throwaway archives and stubs gh and cosign first on PATH;
     # thirteen cases over verify-release.sh and tap-formula.sh, about 5 s.
     # scripts/test-budget-e2e.sh: budget-e2e.sh's refusal, flags and
-    # --check, with a claude stub first on PATH that no case may reach and
-    # a temp HOME; six cases, about 10 s. The real run is by hand only.
+    # --check, with a claude stub first on PATH that no case may reach, then
+    # its real mode against a stand-in for claude that makes no API call;
+    # a temp HOME; nine cases, about 20 s. The real run is by hand only.
     strategy:
       fail-fast: false
       matrix:

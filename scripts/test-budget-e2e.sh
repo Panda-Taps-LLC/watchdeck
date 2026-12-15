@@ -1,12 +1,15 @@
 #!/bin/sh
-# Tests scripts/budget-e2e.sh up to the point where it would start Claude
-# Code: its refusal without WATCHDECK_BUDGET_E2E=1, its flag checks, and
-# --check (build, the cap written by the binary, the settings file and the
-# wrapper, the synthetic stop and block). No API call: `claude` is an sh
-# stub first on PATH that records any call, and no case may reach it. HOME,
-# the XDG dirs, CLAUDE_CONFIG_DIR, WATCHDECK_ACTIVITY and TMPDIR point into
-# a temp dir; the Go caches are kept so the build needs no network. Runs in
-# the CI install job (macOS and ubuntu-24.04), about 10 s.
+# Tests scripts/budget-e2e.sh: its refusal without WATCHDECK_BUDGET_E2E=1,
+# its flag checks, and --check (build, the cap written by the binary, the
+# settings file and the wrapper, the synthetic stop and block); in cases 1
+# to 6 `claude` is an sh stub first on PATH that records any call, and no
+# case may reach it. Cases 7 to 9 run the real mode against a stand-in for
+# Claude Code (it is not claude and makes no API call) that drives the
+# wrapper and prints stream-json in the captured shapes, so the script's
+# post-run checks, and what --keep keeps, are tested before the one paid
+# run. HOME, the XDG dirs, CLAUDE_CONFIG_DIR, WATCHDECK_ACTIVITY and TMPDIR
+# point into a temp dir; the Go caches are kept so the build needs no
+# network. Runs in the CI install job (macOS and ubuntu-24.04), about 20 s.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$root/scripts/budget-e2e.sh"
@@ -140,6 +143,134 @@ grep -q "claude-unknown-9 has no list price" "$tmp/out" || { cat "$tmp/out"; fai
 no_claude "unpriced model"
 tmpdir_clean "unpriced model"
 echo "ok: a model without a list price fails the preflight"
+
+# 7 to 9. The real run's own checks, against a stand-in for Claude Code. The
+# stand-in is not claude: it reads the hook command from --settings, writes
+# a transcript row priced over the cap under CLAUDE_CONFIG_DIR/projects (the
+# row of the message that issued the call is on disk when PreToolUse fires,
+# B0), feeds the hook a UserPromptSubmit and a PreToolUse through the
+# wrapper, and prints stream-json lines in the captured shapes from the
+# hook's real answers. A second session of "yours", changed today, sits in
+# the same projects dir: the hook's sweep counts it, and nothing of it may be
+# left in a kept dir.
+real_cfg="$tmp/claude-config-real"
+other_dir="$real_cfg/projects/-Users-you-other-proj"
+other_id="0bed0bed-0000-4000-8000-000000000001"
+mkdir -p "$tmp/stubs-real" "$other_dir"
+python3 -I - "$other_dir/$other_id.jsonl" "$other_id" <<'PY'
+import datetime, json, sys
+path, sid = sys.argv[1:3]
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+row = {"type": "assistant", "timestamp": ts, "sessionId": sid, "uuid": "other-1",
+       "message": {"id": "msg_otherproj0001", "role": "assistant", "model": "claude-haiku-5-5",
+                   "usage": {"input_tokens": 10, "output_tokens": 20,
+                             "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}}
+open(path, "w").write(json.dumps(row) + "\n")
+PY
+cat >"$tmp/stubs-real/claude.py" <<'PY'
+import datetime, json, os, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a") as f:
+    f.write("claude " + " ".join(args) + "\n")
+mode = os.environ.get("STUB_MODE", "")
+assert args[0] == "-p", args
+prompt, rest = args[1], args[2:]
+opt = {}
+i = 0
+while i < len(rest):
+    if rest[i] in ("--settings", "--resume", "--model", "--setting-sources", "--allowedTools",
+                   "--max-turns", "--max-budget-usd", "--output-format"):
+        opt[rest[i]] = rest[i + 1]
+        i += 2
+    else:
+        i += 1
+hooks = json.load(open(opt["--settings"]))["hooks"]
+pre_cmd = hooks["PreToolUse"][0]["hooks"][0]["command"]
+ups_cmd = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
+cwd = os.getcwd()
+cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.environ["HOME"], ".claude")
+pdir = os.path.join(cfg, "projects", "".join(c if c.isascii() and c.isalnum() else "-" for c in cwd))
+os.makedirs(pdir, exist_ok=True)
+sid = opt.get("--resume") or "5e55e2e0-0000-4000-8000-000000000001"
+tp = os.path.join(pdir, sid + ".jsonl")
+base = {"session_id": sid, "transcript_path": tp, "cwd": cwd, "permission_mode": "default"}
+def hook(cmd, extra):
+    p = subprocess.run([cmd], input=json.dumps(dict(base, **extra)), capture_output=True, text=True, cwd=cwd)
+    t = p.stdout.strip()
+    return json.loads(t) if t else {}
+def emit(e):
+    e["session_id"] = sid
+    print(json.dumps(e), flush=True)
+emit({"type": "system", "subtype": "init", "model": opt.get("--model")})
+up = hook(ups_cmd, {"hook_event_name": "UserPromptSubmit", "prompt": prompt})
+if up.get("decision") == "block" and mode != "ignore-block":
+    text = "UserPromptSubmit operation blocked by hook:\n%s\n\nOriginal prompt: %s" % (up.get("reason", ""), prompt)
+    emit({"type": "system", "subtype": "informational", "level": "warning", "content": text})
+    emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0, "result": text, "total_cost_usd": 0.05})
+    sys.exit(0)
+n = sum(1 for _ in open(tp)) + 1 if os.path.exists(tp) else 1
+use = {"type": "tool_use", "id": "toolu_stub%04d" % n, "name": "Bash", "input": {"command": "echo one"}}
+msg = {"id": "msg_stub%04d" % n, "role": "assistant", "model": opt.get("--model"), "content": [use],
+       "usage": {"input_tokens": 1000, "output_tokens": int(os.environ.get("STUB_OUTPUT", "100000")),
+                 "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}
+ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+with open(tp, "a") as f:
+    f.write(json.dumps({"type": "assistant", "timestamp": ts, "sessionId": sid, "uuid": "u%d" % n, "message": msg}) + "\n")
+emit({"type": "assistant", "message": msg})
+pre = hook(pre_cmd, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": use["input"], "tool_use_id": use["id"]})
+hso = pre.get("hookSpecificOutput") or {}
+if pre.get("continue") is False and hso.get("permissionDecision") == "deny":
+    emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use["id"], "is_error": True,
+          "content": "PreToolUse:Bash hook error: " + hso.get("permissionDecisionReason", "")}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "", "stop_reason": "tool_use",
+          "terminal_reason": "hook_stopped", "total_cost_usd": 0.05})
+else:
+    emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use["id"], "content": "one"}]}})
+    emit({"type": "assistant", "message": {"id": "msg_stubdone", "role": "assistant", "content": [{"type": "text", "text": "done"}]}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2, "result": "done", "stop_reason": "end_turn",
+          "terminal_reason": "completed", "total_cost_usd": 0.05})
+PY
+cat >"$tmp/stubs-real/claude" <<'STUB'
+#!/bin/sh
+exec python3 -I "$(dirname "$0")/claude.py" "$@"
+STUB
+chmod 0755 "$tmp/stubs-real/claude"
+real() { # real <want rc> <name> <stub mode, or ""> -- <script args...>: the stand-in first on PATH
+	want="$1" name="$2" smode="$3"
+	shift 4
+	rm -f "$STUB_LOG"
+	expect_rc "$want" "$name" env WATCHDECK_BUDGET_E2E=1 CLAUDE_CONFIG_DIR="$real_cfg" STUB_MODE="$smode" \
+		PATH="$tmp/stubs-real:$PATH" bash "$script" "$@"
+}
+
+real 0 "real run" "" -- --keep
+grep -q "^PASS$" "$tmp/out" || { cat "$tmp/out"; fail "real run: no PASS"; }
+grep -q "run 1 PASS" "$tmp/out" && grep -q "run 2 PASS" "$tmp/out" || { cat "$tmp/out"; fail "real run: a run did not pass"; }
+grep -qF "lists $real_cfg/projects" "$tmp/out" || { cat "$tmp/out"; fail "real run: the notice does not name the projects dir"; }
+[ "$(wc -l <"$STUB_LOG" | tr -d ' ')" = 2 ] && sed -n 2p "$STUB_LOG" | grep -q -- "--resume 5e55e2e0-0000-4000-8000-000000000001" ||
+	{ cat "$STUB_LOG"; fail "real run: want run 1, then one resume of its session"; }
+kept="$(sed -n 's/^kept: //p' "$tmp/out")"
+[ -n "$kept" ] && [ -d "$kept" ] || { cat "$tmp/out"; fail "real run: no kept dir"; }
+[ -s "$kept/activity.jsonl" ] && [ -s "$kept/stream-1.jsonl" ] && [ -s "$kept/stream-2.jsonl" ] && [ -s "$kept/settings.json" ] ||
+	{ ls -laR "$kept"; fail "real run: the kept dir lacks the streams, the activity log or the settings"; }
+! grep -rqF -e "other-proj" -e "$other_id" -e "msg_otherproj" "$kept" || { grep -rlF -e "other-proj" -e "$other_id" -e "msg_otherproj" "$kept"; fail "real run: the kept dir names another session"; }
+[ ! -e "$kept/xdg/state/watchdeck/spend" ] || fail "real run: the spend state was kept"
+# two state files: the run's own session, and the other one the sweep read
+swept="$(sed -n "s/^removed the hook's spend state from the kept dir: \([0-9][0-9]*\) session.*/\1/p" "$tmp/out")"
+[ "${swept:-0}" -ge 2 ] || { cat "$tmp/out"; fail "real run: the sweep's state was not reported removed (got '${swept}')"; }
+rm -rf "$kept"
+tmpdir_clean "real run"
+echo "ok: a real run's checks pass on the captured shapes, and --keep keeps no other session"
+
+real 1 "real run under its cap" "" -- --cap 1
+grep -q "run 1 ended on 'completed', not hook_stopped" "$tmp/out" || { cat "$tmp/out"; fail "real run under its cap: not failed on run 1"; }
+tmpdir_clean "real run under its cap"
+echo "ok: a run that was not stopped fails"
+
+real 1 "real run, prompt not blocked" ignore-block --
+grep -q "the resumed prompt made 1 turns, want 0" "$tmp/out" || { cat "$tmp/out"; fail "prompt not blocked: not failed on run 2"; }
+tmpdir_clean "real run, prompt not blocked"
+echo "ok: a resumed prompt that was not blocked fails"
 
 home_clean "end"
 echo "PASS ($(($(date +%s) - started)) s)"

@@ -2666,7 +2666,9 @@ Tests: `TestRulesBudgetShow`, `TestRulesBudgetShowJSON`, `TestRulesBudgetTodayIs
 4. It checks that the run ended on the hook's stop: `terminal_reason` is `hook_stopped`, a tool result carries the deny text, no model turn follows it, and a budget stop record with the tool's name is in the temp activity log.
 5. It resumes the session once and checks the block: zero turns, the block reason in the stream, no model turn, and a stop record without a tool name.
 
-It prints the session id and Claude Code's cost figure for each run. It never writes `~/.claude/settings.json` and never lists the projects dir itself, but the hook it runs reads what any hook with a budget reads (limit 13). `--check` runs everything up to starting `claude`: the build, the cap written through the binary, the settings and the wrapper, and a synthetic session over the cap fed through the wrapper. The synthetic session must give the stop, the block and two stop records, and a model without a list price fails here. `scripts/test-budget-e2e.sh` tests the refusal, the flags and `--check` in a temp home, with a stub `claude` first on PATH that no case may reach. Its six cases run in the CI `install` job on both OS (`TestCIJobsPinTheirContract`).
+It prints the session id and Claude Code's cost figure for each run. It never writes `~/.claude/settings.json` and never lists the projects dir itself. The hook it runs reads what any hook with a budget reads (limit 13): it lists the person's real projects dir, `${CLAUDE_CONFIG_DIR:-~/.claude}/projects`, and reads the usage rows of every session there that changed since local midnight. The refusal and the notice before the run name that dir by its path. The hook's spend state from the run holds a state file for every session it read, so it is removed at exit, also under `--keep`. A kept dir holds the streams, the activity log (this session's records), the settings, the wrapper and the preflight.
+
+`--check` runs everything up to starting `claude`: the build, the cap written through the binary, the settings and the wrapper, and a synthetic session over the cap fed through the wrapper. The synthetic session must give the stop, the block and two stop records, and a model without a list price fails here. `scripts/test-budget-e2e.sh` tests the refusal, the flags and `--check` in a temp home, with a stub `claude` first on PATH that those cases may not reach. Three more cases run the real mode against a stand-in for Claude Code that makes no API call. It drives the wrapper as Claude Code would and prints stream-json in the captured shapes, built from the hook's real answers. The run's checks pass. A run that was not stopped fails, and so does a prompt that was not blocked. A kept dir names no other session, although the sweep read one. The nine cases run in the CI `install` job on both OS (`TestCIJobsPinTheirContract`).
 
 ### Prices read again (2026-12-14)
 
@@ -2698,7 +2700,7 @@ Over every run in the hook task and its reviews, the medians were 5.7 to 7.3 ms 
 - **A huge transcript line.** In a temporary home, the built binary was given a 16 GiB sparse line with no line end after one priced row, under a $0.0001 session cap. Three tool calls took 1.80 s, 1.30 s and 0.00 s, each one a stop on the floor, and there was one unknown record.
 - **Writers in parallel.** A reviewer ran four processes, each adding 25 extras for one session; all 100 were kept.
 - **The CLI by hand.** In a scratch home, with session A stopped on a tool call, B blocked at a prompt and C only warned, a bare `extend 2 --yes` exited 2 naming A and B and wrote nothing. `--session B` raised B and left the day item open.
-- **The evidence script's preflight.** `scripts/budget-e2e.sh --check` passed, and `scripts/test-budget-e2e.sh` passed in 9 s. Through a settings-file wrapper, the built binary answered the stop and the block in the captured shapes and wrote one stop record for the tool call and one for the prompt.
+- **The evidence script's preflight.** `scripts/budget-e2e.sh --check` passed, and `scripts/test-budget-e2e.sh` passed its nine cases in about 20 s. Through a settings-file wrapper, the built binary answered the stop and the block in the captured shapes and wrote one stop record for the tool call and one for the prompt. Against the stand-in for Claude Code, the real mode's checks passed and failed where they should.
 - **Not yet recorded:** the whole-branch gates at the close and the real run of the evidence script. The integrator records them here.
 
 ### Known limits
@@ -2756,7 +2758,7 @@ Over every run in the hook task and its reviews, the medians were 5.7 to 7.3 ms 
 
 - What an interactive session shows for the stop, the warning and the block; every capture is headless.
 - Linux. Nothing ran there beyond `GOOS=linux go vet` and `staticcheck`. The lock, FIFO and `O_NOFOLLOW` tests ran on darwin only. The CI `install` job runs the evidence script's `--check` on ubuntu-24.04 once pushed.
-- `scripts/budget-e2e.sh` on a real account. It was written and run in `--check` only; the integrator records the real run here.
+- `scripts/budget-e2e.sh` on a real account. It was run in `--check` and against a stand-in for Claude Code only; the integrator records the real run here.
 - An automatic compaction, other `source` values in the model-calls record, and whether `cost-state` and the record exist before Claude Code 2.1.346.
 - How the plugin's in-session mod treats an answer with `continue: false`, or with only `systemMessage`.
 - `doctor --prove` with a budget in a real policy file.

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Spend budgets: a cap per session, per local day, or both, in dollars at API list prices, set in a `budget:` block of `~/.config/watchdeck/overrides.yaml` (a project's `.watchdeck.yaml` may only lower the session cap). A session gets one warning at a share of a cap (80% by default). When it reaches the cap, the tool call that found it over is refused and the turn ends. Its next prompts are refused before any model call until the person raises the cap, pauses the budget or turns it off. The hook refuses the budget commands when the model types them. Nothing is set by default. Details: `docs/GUIDE.md`, "Budgets"; `docs/DESIGN.md`, section 21.
 - `watchdeck rules budget [set|off|extend|pause|resume]`. The Budget line in `watchdeck status` and the `budget` check in `watchdeck doctor`. Budget records in the activity log (`watchdeck activity --kinds budget`). Budget items in Needs you, with allow more, pause for an hour, and not now. Four notification sentences. The routes `GET`/`POST /api/budget`, `POST /api/budget/extend` and `POST /api/budget/pause`.
-- `scripts/budget-e2e.sh`: one real headless session into a tiny session cap and one resume, run by hand only (`WATCHDECK_BUDGET_E2E=1`). Its `--check` mode and the refusal are tested in CI by `scripts/test-budget-e2e.sh`.
+- `scripts/budget-e2e.sh`: one real headless session into a tiny session cap and one resume, run by hand only (`WATCHDECK_BUDGET_E2E=1`). Its refusal, its `--check` mode and its checks of a real run (against a stand-in for Claude Code that makes no API call) are tested in CI by `scripts/test-budget-e2e.sh`.
 
 ### Changed
 

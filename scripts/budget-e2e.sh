@@ -52,12 +52,18 @@
 #
 # What the hook reads during the real run (as built, reads only): the
 # session's transcript; on the first tool call and on each prompt, every
-# session file under the projects dir whose main file changed since local
-# midnight (a directory listing, a stat each, and the usage rows of those
-# that changed), because the hook keeps the day's figure even when only a
-# session cap is set; your Claude Code settings and skills dirs, as every
-# hook call does. What it counts (model names, message ids, token counts)
-# goes to T/xdg/state, removed at exit unless --keep.
+# session file under ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects whose
+# main file changed since local midnight (a listing of that dir and of each
+# project dir in it, a stat each, and the usage rows of those that changed),
+# because the hook keeps the day's figure even when only a session cap is
+# set; your Claude Code settings and skills dirs, as every hook call does.
+# So the run lists your real projects dir: the refusal and the notice before
+# the run name it by its path. What the hook counts (a state file per
+# session it read, with the transcript's path, the newest message ids and
+# model names, and the day ledger) goes to T/xdg/state/watchdeck/spend and
+# is removed at exit, with --keep too: a kept T holds the streams, the
+# activity log (this session's records only), the settings, the wrapper and
+# the preflight.
 #
 # Exit 0 PASS; 1 a check failed; 2 refused, or a tool or the build is
 # missing; 3 usage.
@@ -102,9 +108,15 @@ case "$deadline" in "" | *[!0-9]* | 0) echo "budget-e2e: --deadline: a whole num
 [ "${#deadline}" -le 5 ] || { echo "budget-e2e: --deadline: at most 99999" >&2; usage; }
 # The amount itself is checked by the binary (step 1), as the CLI checks it.
 
+# Where the hook will look: Claude Code hands it the transcript's path, and
+# it resolves that under ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects.
+projects_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+
 if [ "$check_only" != 1 ] && [ "${WATCHDECK_BUDGET_E2E:-}" != "1" ]; then
 	echo "budget-e2e: refusing to run: set WATCHDECK_BUDGET_E2E=1 to run one real Claude Code session." >&2
 	echo "  It costs about a cent on your account and adds one session to your session list." >&2
+	echo "  The hook it runs lists $projects_dir and reads the token counts of every session there" >&2
+	echo "  that changed since local midnight (the day's figure)." >&2
 	echo "  --check runs everything up to the point of starting claude, without the variable." >&2
 	exit 2
 fi
@@ -121,10 +133,23 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/watchdeck-budget-e2e-XXXXXX")"
 T="$(cd "$T" && pwd)"
 cleaned=0
+# The hook's spend state from the real run holds a state file for every
+# session the sweep read (its transcript's path, its newest message ids and
+# model names) and the day ledger. Only the run's own session is evidence,
+# and its figures are in the budget records, so --keep keeps the streams,
+# the activity log, the settings and the preflight, and never this dir.
+scrub_spend() {
+	local sd="$T/xdg/state/watchdeck/spend" n
+	[ -d "$sd" ] || return 0
+	n="$(find "$sd" -maxdepth 1 -type f -name '*.json' | wc -l | tr -d ' ')"
+	rm -rf "$sd"
+	echo "removed the hook's spend state from the kept dir: $n session state files (the run's own and any the sweep read), the day ledger and the marks"
+}
 cleanup() {
 	[ "$cleaned" = 1 ] && return 0
 	cleaned=1
 	if [ "$keep" = 1 ]; then
+		scrub_spend
 		echo "kept: $T"
 	else
 		rm -rf "$T"
@@ -276,8 +301,10 @@ fi
 echo
 echo "== About to run one real Claude Code session on your account ($model, a few tenths of a cent to a cent),"
 echo "   then resume it once. Session persistence is on, so it is added to your session list."
-echo "   The hook reads its transcript, and the usage rows of every session that changed today"
-echo "   (the day's figure); what it counts stays in $T."
+echo "   The hook reads its transcript. It also lists $projects_dir"
+echo "   and reads the usage rows of every session there that changed since local midnight (the day's"
+echo "   figure, kept even with only a session cap). What it counts goes to $T/xdg/state"
+echo "   and is removed at exit, with --keep too."
 
 real_act="${WATCHDECK_ACTIVITY:-${XDG_STATE_HOME:-$HOME/.local/state}/watchdeck/activity.jsonl}"
 stamp() { python3 -I -c 'import os,sys
