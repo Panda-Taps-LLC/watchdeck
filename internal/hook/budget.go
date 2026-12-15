@@ -41,6 +41,13 @@ import (
 // session and cap as decision shadow, would deny, and a warning is only
 // recorded.
 //
+// On a tool call the figure should hold the message that issued the call,
+// whose transcript row Claude Code may write only after the hook starts.
+// So on a session's first tool call, and on a call whose session or day
+// figure is at or past the warning point of a cap in force, the stage
+// waits up to 250 ms for that row before it judges (waitIssuing). Every
+// other call, a prompt, and a call in shadow mode judge at once.
+//
 // Without a budget in the policy the stage is one check: it reads nothing
 // and writes nothing (TestNoBudgetTouchesNoSpendFile). It also has no
 // opinion while a budget pause is in force, without a transcript path
@@ -54,6 +61,22 @@ import (
 // watchdog (DecideTimeout). What was read by then is kept and the next
 // call goes on from there. A variable so tests can make it pass.
 var budgetDeadline = 1500 * time.Millisecond
+
+// issuingWait bounds the wait for the issuing row (waitIssuing), and
+// issuingPoll is the pause between two folds of that wait.
+const (
+	issuingWait = 250 * time.Millisecond
+	issuingPoll = 5 * time.Millisecond
+)
+
+// issuingWaitFor is the longest wait for the issuing row: issuingWait, or
+// the test's own value.
+func (e Env) issuingWaitFor() time.Duration {
+	if e.budgetWait != 0 {
+		return e.budgetWait
+	}
+	return issuingWait
+}
 
 // testBudgetWork, when set (tests only), runs each time the stage goes
 // past its checks and is about to touch the filesystem.
@@ -122,6 +145,13 @@ func budgetStage(in Input, env Env, lp loadedPolicy, prompt bool) (b budgetResul
 		WantDay: true,
 		Sweep:   prompt,
 	}
+	// A tool call looks for the row of the message that issued it, which
+	// may land after the hook starts (see waitIssuing). Shadow mode stops
+	// nothing, so it neither looks nor waits.
+	look := !prompt && !shadow && in.ToolUseID != ""
+	if look {
+		o.ToolUseID = in.ToolUseID
+	}
 	note := func(n budgetNote) {
 		n.Temporary, n.Shadow = temps, shadow
 		b.notes = append(b.notes, n)
@@ -146,6 +176,9 @@ func budgetStage(in Input, env Env, lp loadedPolicy, prompt bool) (b budgetResul
 	default:
 		unknown(spend.CauseOf(err), 0)
 		return b
+	}
+	if look && !fig.ToolUseRead && (!counted(fig) || spend.Near(fig, caps)) {
+		fig = waitIssuing(o, in.TranscriptPath, fig, env.issuingWaitFor())
 	}
 	// A floor belongs to the figure it is about. The session's own (its
 	// files could not be counted whole) is recorded once per session, as an
@@ -196,6 +229,52 @@ func budgetStage(in Input, env Env, lp loadedPolicy, prompt bool) (b budgetResul
 		b.message += budgetWarnText(w)
 	}
 	return b
+}
+
+// counted reports whether the figure holds any message of the session.
+func counted(fig spend.Figure) bool {
+	for _, r := range fig.Rows {
+		if r.Messages > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// waitIssuing is the wait for the issuing row (R48). Claude Code writes
+// the transcript row of the message that issued a tool call while the
+// PreToolUse hook runs: about 90 to 95 ms after a fast hook starts
+// (capture B2, Claude Code 2.1.347). A call judged before it lands is
+// judged on every message but the one that issued it, so a stop comes one
+// model call late, and a session's first message, often its costliest, is
+// not seen by its first call. The stage waits only where that message can
+// matter: on the session's first tool call (no message counted yet) and
+// on a call whose session or day figure is at or past the warning point
+// of a cap in force (spend.Near). Every other call judges at once.
+//
+// It folds the session again, issuingPoll apart, until the fold says the
+// row is read, for at most wait and never past o.Deadline, and returns the
+// latest figure. A row that does not come by then is late, not missing:
+// the figure is judged as it stands, with no floor. A fold that fails ends
+// the wait with the figure the fold before gave.
+func waitIssuing(o spend.Options, transcriptPath string, fig spend.Figure, wait time.Duration) spend.Figure {
+	end := time.Now().Add(wait)
+	if !o.Deadline.IsZero() && o.Deadline.Before(end) {
+		end = o.Deadline
+	}
+	for !fig.ToolUseRead {
+		left := time.Until(end)
+		if left <= 0 {
+			break
+		}
+		time.Sleep(min(issuingPoll, left))
+		next, err := spend.Fold(o, transcriptPath)
+		if err != nil {
+			break
+		}
+		fig = next
+	}
+	return fig
 }
 
 // budgetKey is the once-mark of an event for one session and cap: the

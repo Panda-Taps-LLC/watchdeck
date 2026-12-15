@@ -105,6 +105,9 @@ type Env struct {
 	// instead of time.Now and time.Local.
 	now time.Time
 	loc *time.Location
+	// budgetWait, when set (tests), is the longest wait for the issuing row
+	// instead of issuingWait (budget.go).
+	budgetWait time.Duration
 }
 
 // meta is what a decision record needs beyond the Output.

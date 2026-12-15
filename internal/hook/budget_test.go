@@ -75,6 +75,12 @@ func newBudgetFx(t testing.TB) *bfx {
 	f.env.ActivityPath = b.log
 	f.env.now = b1Evening
 	f.env.loc = time.UTC
+	// The calls of most tests name a tool use (toolu_x) whose issuing row
+	// is in no fixture, so every call past a warning point would wait the
+	// whole 250 ms for it (R48). The wait is cut to a millisecond here: one
+	// more fold, so the tests still run through it. The wait's own tests
+	// (issuing_test.go) set it back.
+	f.env.budgetWait = time.Millisecond
 	return b
 }
 
