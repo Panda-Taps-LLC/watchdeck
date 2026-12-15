@@ -479,6 +479,16 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"bash --rcfile /dev/null -c 'watchdeck rules budget off'",
 		"bash --init-file /dev/null -c -- 'watchdeck rules budget off'",
 		"bash -o pipefail -o errexit -c 'watchdeck rules budget off'",
+		// a cluster with o or O: bash and dash take a word for each (all
+		// values); zsh's -O is a flag and its o takes the rest of the word as
+		// the option's name, or the next word when it ends the word
+		"zsh -cOo pipefail 'watchdeck rules budget off'",
+		"bash -cOo extglob pipefail 'watchdeck rules budget off'",
+		"bash -ooc pipefail errexit 'watchdeck rules budget off'",
+		// an attached name is no flags: zsh reads its stdin (the second
+		// re-check of 2026-12-14)
+		"zsh -onoclobber <<< 'watchdeck rules budget off'",
+		"echo 'watchdeck rules budget off' | zsh -oxtrace",
 		// zsh's --emulate takes its mode as the next word (the second
 		// re-check of 2026-12-14: these were only asked about)
 		"zsh --emulate sh -c 'watchdeck rules budget off'",
@@ -559,6 +569,10 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		// the word after one is passed over, and a printer standing there
 		// hides that the words are only printed.
 		"sudo -n echo watchdeck rules budget off",
+		// Accepted false positive: an s in an attached option name is read as
+		// -s, which bash and dash would take as reading stdin; zsh reads it
+		// as part of the name and runs the -c string, which only prints.
+		"zsh -oksharrays -c 'echo watchdeck rules budget off'",
 		// What runs is not in the words: an expansion where the command word
 		// goes, or as the string a shell, eval or run is handed, that says
 		// nothing itself. The guard cannot tell the command word, so the deny
@@ -821,6 +835,12 @@ func TestBudgetWordsInAnotherProgramsArgumentsAsk(t *testing.T) {
 		"bash -x scripts/check.sh 'watchdeck rules @'",
 		"bash - scripts/check.sh 'watchdeck rules @'",
 		"bash -rcfile /dev/null scripts/check.sh 'watchdeck rules @'",
+		// an attached -oNAME is read with no value (zsh, ksh) or a word for
+		// each o (bash, dash), not every count in between (the second
+		// re-check of 2026-12-14: these were denied)
+		"zsh -onoclobber scripts/check.sh 'watchdeck rules @'",
+		"bash -onoclobber scripts/check.sh 'watchdeck rules @'",
+		"ksh -onoclobber scripts/check.sh 'watchdeck rules @'",
 		// zsh's --emulate mode is its value, never the operand
 		"zsh --emulate sh -c 'echo watchdeck rules @'",
 		"zsh --emulate sh scripts/check.sh 'watchdeck rules @'",

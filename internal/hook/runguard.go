@@ -722,7 +722,11 @@ func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
 				operand[k] |= r
 				at(k+1, r)
 			case len(a) > 1 && (a[0] == '-' || a[0] == '+'):
+				// next is -c after the word on the reading that takes every
+				// value, none on the reading that takes no value; one asks
+				// for a reading that takes one value as well
 				next, values := r, 0
+				none, one := r, false
 				if strings.HasPrefix(a, "--") {
 					if a == "--rcfile" || a == "--init-file" {
 						values = 1
@@ -738,25 +742,42 @@ func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
 					if a == "-rcfile" || a == "-init-file" {
 						at(k+2, r) // bash's long option, with a value; to the others a cluster
 					}
+					// bash and dash read every letter as an option and take a
+					// word for each o and O (all values). zsh and ksh read the
+					// rest of the word after the first o as that option's
+					// name, so its letters are no options there, and zsh's -O
+					// is a flag: no value, or one when that o ends the word.
+					// No shell takes a count in between (zsh -onoclobber
+					// script 'x' runs the script).
+					named := false
 					for i := 1; i < len(a); i++ {
 						switch a[i] {
 						case 'c':
 							next = operandOn
+							if !named {
+								none = operandOn
+							}
 						case 's':
 							stdin = true
 						case 'o', 'O':
 							values++
 							stdin = stdin || shinStdin(a[i+1:])
+							if a[i] == 'o' && !named {
+								named, one = true, i == len(a)-1
+							}
 						}
 					}
 				}
-				at(k+1, next)
 				for j := 1; j <= values; j++ {
 					if k+j < n && lit[k+j] {
 						stdin = stdin || shinStdin(words[k+j])
 					}
-					at(k+1+j, next)
 				}
+				at(k+1, none)
+				if one {
+					at(k+2, next)
+				}
+				at(k+1+values, next)
 			default:
 				operand[k] |= r
 			}
