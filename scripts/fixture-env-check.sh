@@ -11,10 +11,11 @@
 # FIXTUREDIR. Otherwise it names the first that is not and exits 2, so a
 # fixture build that failed (an env file that is empty, missing or partial
 # leaves your own values in place) never starts a dashboard against your
-# real home, config or state dirs. walk.sh and demo-gif.sh run it; by hand:
+# real home, config or state dirs. walk.sh and demo-gif.sh run it; by hand,
+# from the checkout (the env file ends with a cd into the fixture):
 #
-#   scripts/fixture-home.sh /var/tmp/fx --env /var/tmp/fx.env &&
-#     . /var/tmp/fx.env && scripts/fixture-env-check.sh /var/tmp/fx &&
+#   r=$PWD; scripts/fixture-home.sh /var/tmp/fx --env /var/tmp/fx.env &&
+#     . /var/tmp/fx.env && "$r/scripts/fixture-env-check.sh" /var/tmp/fx &&
 #     watchdeck ui --no-open
 set -euo pipefail
 

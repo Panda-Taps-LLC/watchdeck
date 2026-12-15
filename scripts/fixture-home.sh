@@ -100,9 +100,10 @@
 # `cd` line, then a `# sessions: ...` comment (to stdout, or to --env's
 # FILE). Use it through --env and scripts/fixture-env-check.sh, which
 # refuses unless every location the binary reads points inside the
-# fixture, so a failed build never starts the binary against your own dirs:
-#   scripts/fixture-home.sh /var/tmp/fx --env /var/tmp/fx.env &&
-#     . /var/tmp/fx.env && scripts/fixture-env-check.sh /var/tmp/fx &&
+# fixture, so a failed build never starts the binary against your own dirs
+# (from the checkout; the env file ends with a cd into the fixture):
+#   r=$PWD; scripts/fixture-home.sh /var/tmp/fx --env /var/tmp/fx.env &&
+#     . /var/tmp/fx.env && "$r/scripts/fixture-env-check.sh" /var/tmp/fx &&
 #     watchdeck ui --no-open
 set -euo pipefail
 
