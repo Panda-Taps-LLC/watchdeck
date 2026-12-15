@@ -39,9 +39,9 @@ func mentionsRun(command string) bool { return mentionsSub(command, "run") }
 
 // mutatingSub reports the first watchdeck subcommand in command that may
 // change watchdeck's or Claude Code's settings (Plan 04 Task 16,
-// 2026-10-19). A model-typed one always asks, as `watchdeck allow` has
-// since 2026-10-14: a --yes must never weaken watchdeck's own rules
-// without the person seeing it. The spelling tolerance is mentionsSub's
+// 2026-10-19). A model-typed one asks, as `watchdeck allow` has since
+// 2026-10-14, so a --yes does not weaken watchdeck's own rules before
+// watchdeck has asked. The spelling tolerance is mentionsSub's
 // (quotes, $' and $" openers and backslashes stripped, ASCII case folded
 // since macOS finds the binary under any case, any word ending in
 // watchdeck, any spacing, inside a compound), and every mention is

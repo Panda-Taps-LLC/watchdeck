@@ -272,7 +272,7 @@ func sandboxRewrite(in Input, env Env, cwd string, lp loadedPolicy) (*Output, me
 		if sub == "" {
 			what = "a watchdeck command"
 		}
-		return ask("watchdeck: "+what+" changes watchdeck or Claude Code settings; it always asks, so a change is never made without the person seeing it", nil, ""), meta{}
+		return ask("watchdeck: "+what+" changes watchdeck or Claude Code settings, so watchdeck asks before it runs", nil, ""), meta{}
 	}
 
 	roots := skills.Roots{Home: env.Home, Cwd: cwd, Env: map[string]string{}}

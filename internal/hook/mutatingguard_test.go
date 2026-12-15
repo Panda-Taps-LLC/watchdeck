@@ -158,6 +158,18 @@ func TestModelTypedMutatingCommandsAsk(t *testing.T) {
 			t.Errorf("%s: rewrote a model-typed watchdeck command", tc.cmd)
 		}
 	}
+	// The whole reason (Plan 11 close, R49): it says why watchdeck asks,
+	// not that the person sees every change. What an ask does under
+	// bypassPermissions or dontAsk is not checked, and some spellings get
+	// no answer (DESIGN 10's known limits).
+	for _, tc := range []struct{ cmd, want string }{
+		{"watchdeck rules reconcile", "watchdeck: `watchdeck rules` changes watchdeck or Claude Code settings, so watchdeck asks before it runs"},
+		{"watchdeck>/dev/null rules remove x --yes", "watchdeck: a watchdeck command changes watchdeck or Claude Code settings, so watchdeck asks before it runs"},
+	} {
+		if r := Decide(f.in(tc.cmd), f.env).HookSpecificOutput.PermissionDecisionReason; r != tc.want {
+			t.Errorf("%s: reason\n got %q\nwant %q", tc.cmd, r, tc.want)
+		}
+	}
 }
 
 // TestModelTypedReadOnlyCommandsPass: watchdeck's read-only commands keep
