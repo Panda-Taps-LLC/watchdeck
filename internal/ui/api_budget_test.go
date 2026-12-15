@@ -36,6 +36,8 @@ type budgetView struct {
 	} `json:"today"`
 	TodayReason     string `json:"today_reason"`
 	AnyToolHook     bool   `json:"any_tool_hook"`
+	Checked         string `json:"checked"`
+	PromptChecked   bool   `json:"prompt_checked"`
 	File            string `json:"file"`
 	Nonce           string `json:"nonce"`
 	NonceTTLSeconds int    `json:"nonce_ttl_seconds"`
@@ -169,6 +171,31 @@ func TestBudgetGetShape(t *testing.T) {
 	}
 }
 
+// TestBudgetGetSaysWhereItIsChecked (R37): the Rules page's state line
+// reads where the budget is checked from the same facts doctor reads.
+func TestBudgetGetSaysWhereItIsChecked(t *testing.T) {
+	o := fixtureOptions(t)
+	ts := startServer(t, o)
+	setBudgetFile(t, o)
+	v, raw := getBudgetAt(t, ts, "")
+	if v.Checked != rulebook.BudgetCheckedNone || v.PromptChecked {
+		t.Errorf("no settings file: %s", raw)
+	}
+	bin := filepath.Join(o.Paths.Home, "bin", "watchdeck")
+	if _, err := settings.Install(o.Paths.ClaudeSettings(), bin); err != nil {
+		t.Fatal(err)
+	}
+	if v, raw = getBudgetAt(t, ts, ""); v.Checked != rulebook.BudgetCheckedPartial || !v.PromptChecked {
+		t.Errorf("base install: %s", raw)
+	}
+	if _, err := settings.InstallWith(o.Paths.ClaudeSettings(), bin, settings.NeededExtra(o.Paths.OverridesFile(), "", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if v, raw = getBudgetAt(t, ts, ""); v.Checked != rulebook.BudgetCheckedEvery || !v.PromptChecked {
+		t.Errorf("every tool: %s", raw)
+	}
+}
+
 func TestBudgetSet(t *testing.T) {
 	o := fixtureOptions(t)
 	ts := startServer(t, o)
@@ -186,8 +213,9 @@ func TestBudgetSet(t *testing.T) {
 	if len(v.Written) != 1 || strings.Contains(string(b), o.Paths.Home) {
 		t.Errorf("written = %v; no home directory in the answer: %s", v.Written, b)
 	}
-	// R17: no hook for every tool yet, and the answer says so
-	if v.AnyToolHook || !strings.Contains(v.Warning, "enforce install") {
+	// R17, R37: nothing registered yet, and the answer says the budget is
+	// not checked at all
+	if v.AnyToolHook || !strings.Contains(v.Warning, "not checked") {
 		t.Errorf("warning = %q, any_tool_hook %v", v.Warning, v.AnyToolHook)
 	}
 	for _, list := range [][]string{v.Backups, v.TemporaryIDs, v.Resolved} {

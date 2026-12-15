@@ -164,9 +164,9 @@ func runDoctor(forcePlugin bool) doctorReport {
 	projNeed, projGates, _ := policyExtraParts(true)
 	extraFor := map[bool]settings.Extra{false: userNeed, true: projNeed}
 	gatesFor := map[bool]settings.Extra{false: userGates, true: projGates}
-	hooks := budgetHooks{pluginOn: pluginOn} // where the hook is, for the spend budget
-	firstHook, firstProject := "", false     // the first file with our hooks: the file-tools check reads it
-	hookCmds := map[string]string{}          // hook command -> first file that names it
+	hooks := rulebook.BudgetCoverage{PluginOn: pluginOn} // where the hook is, for the spend budget
+	firstHook, firstProject := "", false                 // the first file with our hooks: the file-tools check reads it
+	hookCmds := map[string]string{}                      // hook command -> first file that names it
 	var cmdOrder []string
 	var changed time.Time // newest mtime of the files that decide registration
 	if fi, err := os.Stat(filepath.Join(hp.ClaudeDir, "plugins", "installed_plugins.json")); err == nil {
@@ -188,7 +188,7 @@ func runDoctor(forcePlugin bool) doctorReport {
 		}
 		sandboxOn = sandboxOn || st.SandboxEnabled
 		excluded = excluded || st.Excluded
-		hooks.add(f, st)
+		hooks.Add(f.path, f.project, st)
 		n := st.Count()
 		if n > 0 {
 			if !anyHooks {
@@ -253,7 +253,7 @@ func runDoctor(forcePlugin bool) doctorReport {
 		switch {
 		case len(miss) > 0:
 			add("plugin gates", statusFail, "the policy gates %s, which the plugin's hooks do not register, so those gates never fire; run watchdeck enforce install instead of the plugin's hooks", strings.Join(miss, ", "))
-		case budgetSet && hooks.anyToolUser:
+		case budgetSet && hooks.AnyToolUser:
 			add("plugin gates", statusPass, "the plugin registers every tool the policy gates; your settings file registers every tool, so the spend budget is checked on each call")
 		case budgetSet:
 			add("plugin gates", statusWarn, "the plugin registers every tool the policy gates; your spend budget is checked at every prompt and on the tools the plugin's hooks register (Bash, Skill, the file, search and web tools, MCP tools), not on any other tool %s", pluginBudgetLimit())

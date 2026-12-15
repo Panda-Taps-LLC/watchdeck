@@ -758,7 +758,8 @@ func TestBudgetAnyToolHook(t *testing.T) {
 	if BudgetAnyToolHook(in) {
 		t.Fatalf("no settings file, yet the any-tool hook is reported")
 	}
-	if w := BudgetWatchWarning(in); w == "" || !strings.Contains(w, "enforce install") {
+	// nothing registered: nothing checks the budget (R37)
+	if w := BudgetWatchWarning(in); !strings.Contains(w, "not checked") || !strings.Contains(w, paths.BinaryName+" setup") {
 		t.Errorf("warning = %q", w)
 	}
 	settingsFile := in.Paths.ClaudeSettings()

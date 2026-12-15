@@ -50,6 +50,12 @@ type budgetJSON struct {
 	// AnyToolHook: a settings file Claude Code reads here registers the
 	// hook for every tool, so the budget is checked on each call (R17).
 	AnyToolHook bool `json:"any_tool_hook"`
+	// Checked is where the budget is checked, one of rulebook's
+	// BudgetChecked words (every_call, plugin, project_only, partial,
+	// none), and PromptChecked whether a prompt is: the facts doctor's
+	// budget line and the write warning read (R37).
+	Checked       string `json:"checked"`
+	PromptChecked bool   `json:"prompt_checked"`
 	// File is the policy file a write changes, in display form (~/…).
 	File string `json:"file"`
 	// Nonce is a nonce for the budget writes and NonceTTLSeconds how long
@@ -105,8 +111,9 @@ type budgetPauseBody struct {
 // budgetResult answers a budget write. Written and Backups are in display
 // form; TemporaryIDs are the temporaries the write added and Resolved the
 // inbox items it answered (none of the lists is ever null). Budget is the
-// budget after the write. Warning is set when a budget is set while no
-// hook is registered for every tool.
+// budget after the write. Warning is set when a budget is set and is not
+// checked on every tool call and at each prompt: doctor's budget line in
+// the dashboard's words (rulebook.BudgetWatchWarning, R37).
 type budgetResult struct {
 	Changed      bool                  `json:"changed"`
 	Written      []string              `json:"written"`
@@ -161,6 +168,8 @@ func (s *Server) handleBudgetGet(w http.ResponseWriter, r *http.Request) {
 		AnyToolHook:  rulebook.BudgetAnyToolHook(in),
 		File:         projectscope.Display(s.opts.Paths.OverridesFile(), s.opts.Paths.Home),
 	}
+	cover := rulebook.BudgetCoverageAt(in.Paths, in.ProjectRoot)
+	out.Checked, out.PromptChecked = cover.Checked(), cover.PromptChecked()
 	out.Today, out.TodayReason = s.todayFigure(out.Set)
 	if out.Error != "" && out.TodayReason == todayNoBudget { // the file does not parse: whether there is a budget is not known
 		out.TodayReason = todayUnavailable

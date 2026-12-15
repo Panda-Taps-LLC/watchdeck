@@ -683,17 +683,3 @@ func BudgetAnyToolHook(in Input) bool {
 	}
 	return false
 }
-
-// BudgetWatchWarning is one sentence for a user file that has a budget
-// while no settings file registers the hook for every tool, "" otherwise.
-// It is a warning only (the search-hook precedent): the budget is still
-// checked at each prompt and on every tool that is registered.
-func BudgetWatchWarning(in Input) string {
-	if f, _, err := policy.LoadFile(in.Paths.OverridesFile()); err != nil || f.Budget == nil {
-		return ""
-	}
-	if BudgetAnyToolHook(in) {
-		return ""
-	}
-	return "The budget is checked at each prompt and on the tools already watched, not on every tool yet; run " + paths.BinaryName + " enforce install again so it covers every tool."
-}

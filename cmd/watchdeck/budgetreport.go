@@ -14,7 +14,6 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
 
 // The spend budget outside `rules budget` (Plan 11): the status screen's
@@ -77,52 +76,18 @@ func settingsFilesAt(hp paths.Paths, root string) []settingsFile {
 	return files
 }
 
-// budgetHooks is where watchdeck's hook is registered, for the budget:
-// doctor's budget check and the note of `rules budget` read the same
-// facts (budgetHooksHere), so the two never say different things.
-type budgetHooks struct {
-	pluginOn    bool // the plugin's hooks are active
-	anyHooks    bool // some settings file registers the hook
-	anyToolUser bool // a user-scope settings file registers it for every tool
-	anyToolHere bool // a project-scope settings file here does
-	prompt      bool // some settings file registers it on UserPromptSubmit
-}
-
-// add takes what one settings file registers.
-func (h *budgetHooks) add(f settingsFile, st settings.Status) {
-	if st.Count() == 0 {
-		return
-	}
-	h.anyHooks = true
-	h.prompt = h.prompt || st.PromptHook
-	if _, missing, err := settings.ExtraStatus(f.path, settings.Extra{Pre: []string{settings.MatcherAnyTool}}); err == nil && len(missing) == 0 {
-		if f.project {
-			h.anyToolHere = true
-		} else {
-			h.anyToolUser = true
-		}
-	}
-}
-
 // budgetHooksHere reads, as doctor does for a session in the working
 // directory, whether the plugin is on and what each settings file
-// registers. A file that cannot be read registers nothing.
-func budgetHooksHere(hp paths.Paths) budgetHooks {
+// registers (rulebook.BudgetCoverageAt: doctor, the note of `rules budget`
+// and the dashboard's warning read the same facts, R37). A file that
+// cannot be read registers nothing.
+func budgetHooksHere(hp paths.Paths) rulebook.BudgetCoverage {
 	cwd, _ := os.Getwd()
 	root := paths.ProjectRoot(cwd, hp.Home)
 	if root == "" {
 		root = cwd
 	}
-	var h budgetHooks
-	if _, on, err := skills.PluginActive(hp.ClaudeDir, root, paths.BinaryName); err == nil && on {
-		h.pluginOn = true
-	}
-	for _, f := range settingsFilesAt(hp, root) {
-		if st, err := settings.Inspect(f.path); err == nil {
-			h.add(f, st)
-		}
-	}
-	return h
+	return rulebook.BudgetCoverageAt(hp, root)
 }
 
 // pluginBudgetLimit is what the plugin's hooks cannot do for the budget,
@@ -130,41 +95,37 @@ func budgetHooksHere(hp paths.Paths) budgetHooks {
 // registers every tool, but doctor's registration check then warns that
 // each call is decided twice. So neither check sends a person round in a
 // circle (review of T4b).
-func pluginBudgetLimit() string {
-	return "(a known limit of the plugin: " + paths.BinaryName + " enforce install would add every tool, but beside the plugin each Bash call is then decided twice)"
-}
+func pluginBudgetLimit() string { return rulebook.BudgetPluginLimit() }
 
 // budgetWhere says where the hook checks the budget: warn is false only
 // when it is checked on every tool call and at each prompt. The parts are
-// doctor's words, and `rules budget` prints them as its note.
-func budgetWhere(h budgetHooks) (warn bool, parts []string) {
+// doctor's words, and `rules budget` prints them as its note; the dashboard
+// says the same in its own words (rulebook.BudgetCoverage.Warning).
+func budgetWhere(h rulebook.BudgetCoverage) (warn bool, parts []string) {
 	bin := paths.BinaryName
-	// a prompt is checked only where UserPromptSubmit is registered: the
-	// plugin registers it, a settings install from before M5.2 does not
-	prompt := h.pluginOn || h.prompt
 	atPrompt := "at each prompt and "
-	if !prompt {
+	if !h.PromptChecked() {
 		atPrompt = ""
 	}
-	switch {
-	case h.anyToolUser:
+	switch h.Checked() {
+	case rulebook.BudgetCheckedEvery:
 		parts = append(parts, "checked on every tool call")
-	case h.pluginOn:
+	case rulebook.BudgetCheckedPlugin:
 		warn = true
 		parts = append(parts, "hook partial: the plugin's hooks do not register every tool, so the budget is checked at each prompt and on the plugin's tools only "+pluginBudgetLimit())
-	case h.anyToolHere:
+	case rulebook.BudgetCheckedProject:
 		warn = true
 		// what other projects get depends on the user's own files, which
 		// may register nothing at all: say only that it is not every tool
 		parts = append(parts, fmt.Sprintf("hook partial: only this project's settings register the hook for every tool, so in other projects not every tool call is checked: %s enforce install adds it for every project", bin))
-	case h.anyHooks:
+	case rulebook.BudgetCheckedPartial:
 		warn = true
 		parts = append(parts, fmt.Sprintf("hook partial: the hook is not registered for every tool, so the budget is checked %son the tools already hooked only: %s enforce install adds it", atPrompt, bin))
 	default:
 		warn = true
 		parts = append(parts, fmt.Sprintf("not checked: no hook is registered, so nothing checks the budget (%s setup)", bin))
 	}
-	if !prompt && h.anyHooks {
+	if h.PromptUnchecked() {
 		warn = true
 		parts = append(parts, fmt.Sprintf("a prompt is not checked: the hook is not registered on UserPromptSubmit, so a stopped session's next prompt is sent (%s enforce install adds it)", bin))
 	}
@@ -175,7 +136,7 @@ func budgetWhere(h budgetHooks) (warn bool, parts []string) {
 // and the pause in force, shadow mode, and where the hook checks the
 // budget. A budget that is paused, only observed, or not checked on every
 // tool call is a warning; nothing here fails the report.
-func doctorBudget(add func(name, status, format string, a ...any), hp paths.Paths, now time.Time, shadow bool, h budgetHooks) {
+func doctorBudget(add func(name, status, format string, a ...any), hp paths.Paths, now time.Time, shadow bool, h rulebook.BudgetCoverage) {
 	const name = "budget"
 	st := rulebook.BudgetNow(rulebook.Input{Paths: hp}, now)
 	switch {
