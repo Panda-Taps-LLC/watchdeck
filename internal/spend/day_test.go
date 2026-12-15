@@ -309,6 +309,182 @@ func TestSweepFoldsUnhookedSession(t *testing.T) {
 	}
 }
 
+// sweptLines are the sweep lines of the ledger of the UTC day now falls
+// in, in file order.
+func (e env) sweptLines(t testing.TB, now time.Time) []string {
+	t.Helper()
+	b, err := os.ReadFile(e.ledgerPath(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, sweptWord+" ") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// TestSweepUnreadableSessionMarksIncomplete (A1, the review of 2026-12-14):
+// a sweep that cannot open a session's main file (another owner, mode 000)
+// records "swept <t> incomplete", and every later figure is DayIncomplete,
+// also from a fold or a Today that does not sweep, without sweeping again.
+// The next sweep that reads every session records a whole sweep, and the
+// figures are exact again. The ledger gets a sweep line only when its
+// state changes.
+func TestSweepUnreadableSessionMarksIncomplete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a file of mode 000")
+	}
+	e := newEnv(t)
+	c := newClock()
+	mine, other := e.session("-p", "s-1"), e.session("-q", "x-1")
+	u1, u2 := use{in: 10, out: 10}, use{in: 10, out: 5000}
+	c.put(t, mine, asst(noon, "msg_s1", modelA, u1))
+	c.put(t, other, asst(noon, "msg_x1", modelA, u2))
+	if err := os.Chmod(other, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(other, 0o600)
+
+	part := cost(t, modelA, u1)
+	if fig := e.fold(t, mine, withSweep); fig.Day != part || fig.Floor != DayIncomplete || fig.SessionFloor != 0 {
+		t.Fatalf("a prompt's sweep: %+v, want day %d and day_incomplete", fig, part)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 1 || !strings.HasSuffix(got[0], " incomplete") {
+		t.Errorf("sweep lines %q, want one that says incomplete", got)
+	}
+	// a tool call: no sweep, and the day says it is incomplete
+	n := countCold(func() {
+		if fig := e.fold(t, mine); fig.Day != part || fig.Floor != DayIncomplete {
+			t.Errorf("a fold without a sweep after it: %+v", fig)
+		}
+	})
+	if n != 0 {
+		t.Errorf("a fold without a sweep read %d sessions from their start; it must not sweep", n)
+	}
+	if fig, err := Today(e.opts()); err != nil || fig.Day != part || fig.Floor != DayIncomplete {
+		t.Errorf("Today without a sweep: %+v err %v", fig, err)
+	}
+	// a second sweep that still cannot read it writes no new line
+	if fig := e.fold(t, mine, withSweep); fig.Floor != DayIncomplete {
+		t.Errorf("the second sweep: %+v", fig)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 1 {
+		t.Errorf("sweep lines %q after a second incomplete sweep, want still one", got)
+	}
+
+	// readable again: the next sweep covers it, and every figure is exact
+	if err := os.Chmod(other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	whole := part + cost(t, modelA, u2)
+	if fig := e.fold(t, mine, withSweep); fig.Day != whole || fig.Floor != 0 {
+		t.Errorf("the sweep that reads it: %+v, want day %d", fig, whole)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 2 || strings.HasSuffix(got[1], " incomplete") {
+		t.Errorf("sweep lines %q, want a whole sweep last", got)
+	}
+	if fig := e.fold(t, mine); fig.Day != whole || fig.Floor != 0 {
+		t.Errorf("a fold without a sweep after a whole one: %+v", fig)
+	}
+	if fig, err := Today(e.opts()); err != nil || fig.Day != whole || fig.Floor != 0 {
+		t.Errorf("Today without a sweep after a whole one: %+v err %v", fig, err)
+	}
+	// A session read to its end has nothing new to open: mode 000 alone
+	// changes no figure. Once it has grown, a sweep that cannot read it
+	// says so again.
+	if err := os.Chmod(other, 0); err != nil {
+		t.Fatal(err)
+	}
+	if fig := e.fold(t, mine, withSweep); fig.Day != whole || fig.Floor != 0 {
+		t.Errorf("a sweep after mode 000 on a session read to its end: %+v", fig)
+	}
+	if err := os.Chmod(other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.put(t, other, asst(noon, "msg_x2", modelA, u2))
+	if err := os.Chmod(other, 0); err != nil {
+		t.Fatal(err)
+	}
+	c.put(t, mine, asst(noon, "msg_s2", modelA, u1))
+	whole += part
+	if fig := e.fold(t, mine, withSweep); fig.Day != whole || fig.Floor != DayIncomplete {
+		t.Errorf("a sweep that cannot read its new rows: %+v, want day %d and day_incomplete", fig, whole)
+	}
+	if fig := e.fold(t, mine); fig.Day != whole || fig.Floor != DayIncomplete {
+		t.Errorf("a fold without a sweep after that: %+v", fig)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 3 || !strings.HasSuffix(got[2], " incomplete") {
+		t.Errorf("sweep lines %q, want an incomplete sweep last", got)
+	}
+}
+
+// TestSweepFailedListingMarksIncomplete (A1): a sweep whose listing fails
+// (a projects dir that can be searched but not read) could not read the
+// sessions it should have, and is recorded as incomplete, so a fold that
+// does not sweep says so too.
+func TestSweepFailedListingMarksIncomplete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a dir of mode 0300")
+	}
+	e := newEnv(t)
+	c := newClock()
+	mine := e.session("-p", "s-1")
+	u := use{in: 10, out: 10}
+	c.put(t, mine, asst(noon, "msg_s1", modelA, u))
+	if fig := e.fold(t, mine, withSweep); fig.Floor != 0 {
+		t.Fatalf("a whole sweep: %+v", fig)
+	}
+	if err := os.Chmod(e.projects, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(e.projects, 0o700)
+	c.put(t, mine, asst(noon, "msg_s2", modelA, u))
+	if fig := e.fold(t, mine, withSweep); fig.Day != 2*cost(t, modelA, u) || fig.Floor != DayIncomplete || fig.SessionFloor != 0 {
+		t.Errorf("a sweep whose listing failed: %+v", fig)
+	}
+	if fig := e.fold(t, mine); fig.Floor != DayIncomplete {
+		t.Errorf("a fold without a sweep after it: %+v", fig)
+	}
+	if err := os.Chmod(e.projects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if fig := e.fold(t, mine, withSweep); fig.Floor != 0 {
+		t.Errorf("a sweep whose listing works again: %+v", fig)
+	}
+}
+
+// TestSweepVanishedSessionCountsAsRead (A1): a session whose main file is
+// gone between the listing and its read (deleted) counts as read: the
+// sweep is whole, so a deleted session does not make every later call
+// sweep or every later figure a floor.
+func TestSweepVanishedSessionCountsAsRead(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	mine, gone := e.session("-p", "s-1"), e.session("-q", "x-1")
+	u := use{in: 10, out: 10}
+	c.put(t, mine, asst(noon, "msg_s1", modelA, u))
+	c.put(t, gone, asst(noon, "msg_x1", modelA, use{in: 10, out: 5000}))
+	onListed = func() {
+		if err := os.Remove(gone); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { onListed = nil }()
+	if fig := e.fold(t, mine, withSweep); fig.Day != cost(t, modelA, u) || fig.Floor != 0 {
+		t.Errorf("a sweep whose session vanished: %+v", fig)
+	}
+	onListed = nil
+	if got := e.sweptLines(t, noon); len(got) != 1 || strings.HasSuffix(got[0], " incomplete") {
+		t.Errorf("sweep lines %q, want one whole sweep", got)
+	}
+	if fig := e.fold(t, mine); fig.Floor != 0 {
+		t.Errorf("a fold without a sweep after it: %+v", fig)
+	}
+}
+
 // TestDeletedLedgerRebuiltBySweep: a deleted ledger is made again with a
 // new nonce, every session gives its messages again, and the day figure is
 // what it was: after one fold of one session.

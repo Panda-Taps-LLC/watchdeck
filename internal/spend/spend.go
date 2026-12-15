@@ -40,7 +40,9 @@
 //	<16 hex of sha256(message id, NUL, model)> <micro-dollars>[ u]
 //
 // the message's cost so far (u: its model has no list price, counted 0),
-// or "swept <unix seconds>" after a finished sweep. A reader takes the
+// or "swept <unix seconds>" after a sweep that read every session, or
+// "swept <unix seconds> incomplete" after one that could not; the last
+// sweep line is the ledger's sweep state. A reader takes the
 // largest amount per message, so a line written twice, by two processes or
 // for a fork's copy of a message, changes nothing. A message whose cost
 // falls in a later row (tally.Add takes a larger cache-write total whatever
@@ -54,8 +56,12 @@
 // The sweep makes the day figure complete: it lists the sessions whose main
 // file changed since the day began (Stat only) and folds each one whose
 // state is behind. It runs when Options.Sweep is set and whenever the
-// ledger does not record a finished sweep, which is how a deleted ledger is
-// rebuilt.
+// ledger records no sweep, which is how a deleted ledger is rebuilt. A
+// sweep that could not read a session (its main file could not be read for
+// any reason but its absence, or the listing failed) is recorded as
+// incomplete, and every day figure is then DayIncomplete until a sweep
+// reads every session; a call without Options.Sweep does not sweep again
+// for it.
 //
 // # Floors
 //
@@ -356,7 +362,8 @@ func Fold(o Options, transcriptPath string) (Figure, error) {
 // has counted; this creates the state dir and writes to it, and a state
 // dir that cannot be used is ErrState. Without o.Sweep it only reads the
 // day's ledger and writes nothing: a missing ledger is a figure of 0, and
-// the figure is DayIncomplete unless the ledger records a finished sweep.
+// the figure is DayIncomplete unless the ledger's last sweep read every
+// session.
 func Today(o Options) (Figure, error) {
 	r := newRun(o)
 	if o.Sweep {

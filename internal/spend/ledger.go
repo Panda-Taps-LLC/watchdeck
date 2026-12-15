@@ -23,6 +23,9 @@ const (
 	ledgerSuffix  = ".log"
 	ledgerVersion = "v1"
 	sweptWord     = "swept"
+	// incompleteWord ends the sweep line of a sweep that could not read
+	// every session.
+	incompleteWord = "incomplete"
 	// maxLedger caps how much of a ledger is read (about half a million
 	// lines). What lies beyond is not counted and the day figure is a
 	// floor.
@@ -45,8 +48,11 @@ type day struct {
 	seen     map[uint64]Micro
 	total    Micro
 	unpriced bool // a message of a model without a list price
-	swept    bool // a finished sweep is recorded
-	over     bool // the file is larger than maxLedger
+	swept    bool // a sweep that got through its list is recorded
+	// incomplete: the last sweep recorded could not read every session, so
+	// the day figure is a floor until a sweep reads them all
+	incomplete bool
+	over       bool // the file is larger than maxLedger
 }
 
 // dayOf is the local day now falls in. loc nil means time.Local.
@@ -69,7 +75,7 @@ func (d *day) ref() dayRef { return dayRef{Date: d.key, Nonce: d.nonce} }
 // floor is what the ledger's own state makes of the day figure.
 func (d *day) floor() Cause {
 	var c Cause
-	if d.over {
+	if d.over || d.incomplete {
 		c |= DayIncomplete
 	}
 	if d.unpriced {
@@ -179,7 +185,7 @@ func createLedger(path, key string) error {
 // parse reads a ledger's bytes into d. errLedger means the first line is
 // not this day's header. Any other line that does not parse is skipped, and
 // so is a last line without its newline (a write in progress, or a torn
-// one).
+// one). The last sweep line that parses is the ledger's sweep state.
 func (d *day) parse(b []byte) error {
 	if len(b) > maxLedger {
 		b, d.over = b[:maxLedger], true
@@ -204,12 +210,16 @@ func (d *day) parse(b []byte) error {
 		}
 		line := b[:i]
 		b = b[i+1:]
-		if len(line) < 18 || line[16] != ' ' {
-			if rest, ok := bytes.CutPrefix(line, []byte(sweptWord+" ")); ok {
-				if _, ok := digits(rest); ok {
-					d.swept = true
-				}
+		// before the length test: "swept <ten digits> incomplete" has a
+		// space where a message line has one
+		if rest, ok := bytes.CutPrefix(line, []byte(sweptWord+" ")); ok {
+			rest, partial := bytes.CutSuffix(rest, []byte(" "+incompleteWord))
+			if _, ok := digits(rest); ok {
+				d.swept, d.incomplete = true, partial
 			}
+			continue
+		}
+		if len(line) < 18 || line[16] != ' ' {
 			continue
 		}
 		h, ok := unhex16(line[:16])
@@ -346,13 +356,19 @@ func (d *day) append(lines []byte) error {
 	return err
 }
 
-// markSwept records a finished sweep, once per ledger as this call read
-// it.
-func (d *day) markSwept(now time.Time) {
-	if d.swept {
+// markSwept records a sweep that got through its list: "swept <t>" when it
+// read every session, "swept <t> incomplete" when it could not. A line is
+// written only when it changes the ledger's sweep state as this call knows
+// it, so the ledger gains a line per change, not per sweep.
+func (d *day) markSwept(now time.Time, whole bool) {
+	if d.swept && d.incomplete == !whole {
 		return
 	}
-	if d.append([]byte("\n"+sweptWord+" "+strconv.FormatInt(now.Unix(), 10)+"\n")) == nil {
-		d.swept = true
+	line := "\n" + sweptWord + " " + strconv.FormatInt(now.Unix(), 10)
+	if !whole {
+		line += " " + incompleteWord
+	}
+	if d.append([]byte(line+"\n")) == nil {
+		d.swept, d.incomplete = true, !whole
 	}
 }

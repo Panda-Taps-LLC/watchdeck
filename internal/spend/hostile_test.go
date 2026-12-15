@@ -386,6 +386,10 @@ func TestLedgerTornLinesSkipped(t *testing.T) {
 		"0123456789abcdef\t777",                    // a tab
 		"swept",                                    // no time
 		"swept soon",                               // not a time
+		"swept incomplete",                         // a mark with no time
+		"swept 12 incomplete ",                     // a mark with a space after it
+		"swept 12 incomplete x",                    // a word after the mark
+		"swept 12 partly",                          // another word
 		"v1 2026-12-13+0000 0123456789abcdef",      // a second header
 		"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", // zeros
 		strings.Repeat("9", 5000),                  // a long line
