@@ -257,9 +257,10 @@ func TestPausedPostToolUseWarnsNothing(t *testing.T) {
 }
 
 // TestTimedGrantNeverAutoAllows (fix round 1): a skill with a permanent
-// auto_allow asks while a timed grant widens it, so the wider sandbox
-// never runs without the person seeing it; without the timed grant it is
-// allowed as before.
+// auto_allow (its own or the defaults') gets the hook's ask, not an allow,
+// while a timed grant widens it, and the ask's reason names the run's
+// network (network=all). Without the timed grant, and once it has expired,
+// the call is allowed as before.
 func TestTimedGrantNeverAutoAllows(t *testing.T) {
 	f := newFx(t)
 	cmd := "python3 " + f.skill("web", "scripts/get.py")
