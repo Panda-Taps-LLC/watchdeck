@@ -33,10 +33,11 @@ import (
 //     no change, another entry with its id an error) or remove the entry
 //     with that id (an unknown id is no change). Plan 08.
 //   - SetBudget / ClearBudget (Kind ""): replace the budget: block with a
-//     valid one (manifest.Budget.Validate; the same block again is no
-//     change), or remove the block together with every budget temporary
-//     (nothing to remove is no change). Plan 11; budget.go has the
-//     file-level writers.
+//     valid one (validateBudget: manifest.Budget.Validate for the user
+//     file, ValidateProject for a project's, which needs no cap; the same
+//     block again is no change), or remove the block together with every
+//     budget temporary (nothing to remove is no change). Plan 11; budget.go
+//     has the file-level writers.
 type Edit struct {
 	Kind Kind
 	Name string
@@ -619,8 +620,10 @@ func writeBackup(path, tag string, data []byte) (string, error) {
 // rule_overrides (sorted by id), rules (file order), defaults,
 // and subjects sorted by kind (skill, command, mcp, tool, agent) then name,
 // then temporary (file order).
-// Strings are double-quoted. Render(ParsePolicyFile(Render(f))) ==
-// Render(f). Comments and hand ordering of a file are not kept.
+// Strings are double-quoted. Render(f) parsed back with the parser for f's
+// kind of file (parseBack: manifest.ParsePolicyFile for the user file,
+// ParseProjectPolicyFile for a project's) renders to Render(f) again.
+// Comments and hand ordering of a file are not kept.
 func Render(f File) string {
 	var b strings.Builder
 	b.WriteString("# watchdeck policy file. Edited by `watchdeck allow` and the dashboard; hand edits are fine (comments are not kept).\n")

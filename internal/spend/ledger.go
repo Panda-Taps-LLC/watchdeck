@@ -48,7 +48,7 @@ type day struct {
 	seen     map[uint64]Micro
 	total    Micro
 	unpriced bool // a message of a model without a list price
-	swept    bool // a sweep that got through its list is recorded
+	swept    bool // a sweep is recorded, whole or incomplete, however it ended
 	// incomplete: the last sweep recorded could not read every session, so
 	// the day figure is a floor until a sweep reads them all
 	incomplete bool
@@ -356,10 +356,12 @@ func (d *day) append(lines []byte) error {
 	return err
 }
 
-// markSwept records a sweep that got through its list: "swept <t>" when it
-// read every session, "swept <t> incomplete" when it could not. A line is
-// written only when it changes the ledger's sweep state as this call knows
-// it, so the ledger gains a line per change, not per sweep.
+// markSwept records a sweep however it ended: "swept <t>" when it read
+// every session, "swept <t> incomplete" when it did not (a deadline cut, a
+// listing or a project dir that could not be read, a session it could not
+// read whole, lines the ledger did not take). A line is written only when
+// it changes the ledger's sweep state as this call knows it, so the ledger
+// gains a line per change, not per sweep.
 func (d *day) markSwept(now time.Time, whole bool) {
 	if d.swept && d.incomplete == !whole {
 		return
