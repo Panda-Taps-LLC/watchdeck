@@ -520,6 +520,151 @@ func TestSweepUnlistedProjectDirMarksIncomplete(t *testing.T) {
 	}
 }
 
+// TestSweepUnreadableSubagentMarksIncomplete (R47 (1), the fix wave of
+// 2026-12-14): a session the sweep folds whose subagent file cannot be
+// opened (mode 000) gives the day its main file only. The sweep did not
+// cover that file, so it is recorded as incomplete and every figure says
+// day_incomplete, also from a call that does not sweep. Once the file can
+// be read, the next prompt's sweep counts it and records a whole sweep.
+// (The sweep used to drop the floor of every session it folded, and called
+// itself whole.)
+func TestSweepUnreadableSubagentMarksIncomplete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a file of mode 000")
+	}
+	e := newEnv(t)
+	c := newClock()
+	mine, other, agent := e.session("-p", "s-1"), e.session("-q", "x-1"), e.agent("-q", "x-1", "a1")
+	u1, u2, u3 := use{in: 10, out: 10}, use{in: 10, out: 5000}, use{in: 10, out: 70000}
+	c.put(t, mine, asst(noon, "msg_s1", modelA, u1))
+	c.put(t, agent, asst(noon, "msg_a1", modelA, u3))
+	c.put(t, other, asst(noon, "msg_x1", modelA, u2))
+	if err := os.Chmod(agent, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(agent, 0o600)
+
+	part := cost(t, modelA, u1) + cost(t, modelA, u2)
+	if fig := e.fold(t, mine, withSweep); fig.Day != part || fig.Floor != DayIncomplete || fig.SessionFloor != 0 {
+		t.Errorf("a prompt's sweep that cannot open another session's subagent file: %+v, want day %d and day_incomplete", fig, part)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 1 || got[0] != fmt.Sprintf("swept %d incomplete", noon.Unix()) {
+		t.Errorf("sweep lines %q, want one incomplete sweep", got)
+	}
+	if n := countCold(func() {
+		if fig := e.fold(t, mine); fig.Day != part || fig.Floor != DayIncomplete {
+			t.Errorf("a tool call after it: %+v", fig)
+		}
+	}); n != 0 {
+		t.Errorf("a tool call after it read %d sessions from their start; it must not sweep", n)
+	}
+	if fig, err := Today(e.opts()); err != nil || fig.Day != part || fig.Floor != DayIncomplete {
+		t.Errorf("Today without a sweep: %+v err %v", fig, err)
+	}
+
+	if err := os.Chmod(agent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all := part + cost(t, modelA, u3)
+	if fig := e.fold(t, mine, withSweep); fig.Day != all || fig.Floor != 0 {
+		t.Errorf("a prompt's sweep that can open it: %+v, want day %d", fig, all)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 2 || got[1] != fmt.Sprintf("swept %d", noon.Unix()) {
+		t.Errorf("sweep lines %q, want a whole sweep last", got)
+	}
+	if fig := e.fold(t, mine); fig.Day != all || fig.Floor != 0 {
+		t.Errorf("a tool call after the whole sweep: %+v", fig)
+	}
+}
+
+// TestFoldOwnUnreadableSubagentMarksSweepIncomplete (R47 (1)): the session
+// a prompt's call folds is skipped by that call's sweep, but it is a session
+// of the day all the same. When its own subagent file cannot be opened, the
+// sweep is recorded as incomplete, and Today, which reads the ledger, says
+// day_incomplete too.
+func TestFoldOwnUnreadableSubagentMarksSweepIncomplete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a file of mode 000")
+	}
+	e := newEnv(t)
+	c := newClock()
+	mine, agent := e.session("-p", "s-1"), e.agent("-p", "s-1", "a1")
+	u1, u3 := use{in: 10, out: 10}, use{in: 10, out: 70000}
+	c.put(t, agent, asst(noon, "msg_a1", modelA, u3))
+	c.put(t, mine, asst(noon, "msg_s1", modelA, u1))
+	if err := os.Chmod(agent, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(agent, 0o600)
+
+	own := cost(t, modelA, u1)
+	if fig := e.fold(t, mine, withSweep); fig.Session != own || fig.Day != own || fig.SessionFloor != Unreadable || fig.Floor != Unreadable|DayIncomplete {
+		t.Errorf("a prompt's call that cannot open its own subagent file: %+v", fig)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 1 || got[0] != fmt.Sprintf("swept %d incomplete", noon.Unix()) {
+		t.Errorf("sweep lines %q, want one incomplete sweep", got)
+	}
+	if fig, err := Today(e.opts()); err != nil || fig.Day != own || fig.Floor != DayIncomplete {
+		t.Errorf("Today without a sweep: %+v err %v", fig, err)
+	}
+
+	if err := os.Chmod(agent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all := own + cost(t, modelA, u3)
+	if fig := e.fold(t, mine, withSweep); fig.Session != all || fig.Day != all || fig.Floor != 0 {
+		t.Errorf("a prompt's call that can open it: %+v, want %d", fig, all)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 2 || got[1] != fmt.Sprintf("swept %d", noon.Unix()) {
+		t.Errorf("sweep lines %q, want a whole sweep last", got)
+	}
+}
+
+// TestSweepFailedAppendIsIncomplete (R47 (1)): a session the sweep folds
+// whose messages the ledger could not take (the append failed: here the
+// ledger is open read-only) is not in the day figure, so the sweep did not
+// cover it. Its state names no ledger, so the next sweep gives its
+// messages again, and is whole.
+func TestSweepFailedAppendIsIncomplete(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	mine, other := e.session("-p", "s-1"), e.session("-q", "x-1")
+	u1, u2 := use{in: 10, out: 10}, use{in: 10, out: 5000}
+	c.put(t, mine, asst(noon, "msg_s1", modelA, u1))
+	c.put(t, other, asst(noon, "msg_x1", modelA, u2))
+
+	r := newRun(e.opts(withSweep))
+	if r.dirOK = ensureDir(r.dir) == nil; !r.dirOK {
+		t.Fatal("the spend dir cannot be made")
+	}
+	r.day = r.openDay(true)
+	if r.day.f == nil {
+		t.Fatal("no ledger")
+	}
+	ro, err := os.Open(e.ledgerPath(noon))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.day.f.Close()
+	r.day.f = ro
+	complete := r.sweep("", true)
+	r.day.close()
+	if complete {
+		t.Errorf("a sweep whose appends failed called itself whole")
+	}
+	if b, err := os.ReadFile(e.ledgerPath(noon)); err != nil || strings.Count(string(b), "\n") != 1 {
+		t.Errorf("the ledger took lines through a read-only handle: %q err %v", b, err)
+	}
+
+	all := cost(t, modelA, u1) + cost(t, modelA, u2)
+	if fig := e.fold(t, mine, withSweep); fig.Day != all || fig.Floor != 0 {
+		t.Errorf("the next prompt's sweep: %+v, want day %d", fig, all)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 1 || got[0] != fmt.Sprintf("swept %d", noon.Unix()) {
+		t.Errorf("sweep lines %q, want one whole sweep", got)
+	}
+}
+
 // TestSweepVanishedSessionCountsAsRead (A1): a session whose main file is
 // gone between the listing and its read (deleted) counts as read: the
 // sweep is whole, so a deleted session does not make every later call

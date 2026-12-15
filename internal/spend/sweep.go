@@ -22,14 +22,16 @@ var onListAsk func()
 // last hook call, and every session after the ledger was deleted. Finding
 // them is Stat and directory listings only (transcript.ModifiedSince).
 //
-// skip is the resolved main path of a session the caller has just folded.
-// The result is false when the sweep did not cover every session: the
+// skip is the resolved main path of a session the caller has just folded,
+// and skipGave whether that fold gave the day all of it (gaveAll). The
+// result is false when the sweep did not cover every session: the
 // deadline passed, the listing failed, a project dir could not be listed
-// (the sessions of the others are read all the same), or a session could
-// not be read. The clock is looked at before each project dir of the
-// listing and before each session (run.dueNow), and a call already out of
-// time does not list. A session whose main file is gone since the listing
-// (deleted) counts as read: there is nothing left to count.
+// (the sessions of the others are read all the same), a session's main
+// file could not be read, or a session it folded (skip included) did not
+// give the day all of it. The clock is looked at before each project dir
+// of the listing and before each session (run.dueNow), and a call already
+// out of time does not list. A session whose main file is gone since the
+// listing (deleted) counts as read: there is nothing left to count.
 //
 // However it ends, the sweep is recorded in the ledger, whole or
 // incomplete (markSwept writes a line only when that changes the ledger's
@@ -37,7 +39,7 @@ var onListAsk func()
 // because of a cut: the sweep is a prompt's work (R31), and the next one
 // goes on from the session states this one advanced. After an incomplete
 // sweep every figure is DayIncomplete until a sweep reads every session.
-func (r *run) sweep(skip string) (complete bool) {
+func (r *run) sweep(skip string, skipGave bool) (complete bool) {
 	d := r.day
 	defer func() { d.markSwept(r.now, complete) }()
 	if r.expired {
@@ -59,7 +61,7 @@ func (r *run) sweep(skip string) (complete bool) {
 	if onListed != nil {
 		onListed()
 	}
-	complete = err == nil
+	complete = err == nil && skipGave
 	for i := range refs {
 		sf := &refs[i]
 		if sf.Main.Resolved == skip {
@@ -68,10 +70,21 @@ func (r *run) sweep(skip string) (complete bool) {
 		if r.dueNow() {
 			return false
 		}
-		if _, _, err := r.foldSession(sf); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		_, floor, err := r.foldSession(sf)
+		switch {
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			complete = false // its main file could not be read
+		case err == nil && !gaveAll(floor):
 			complete = false
 		}
 	}
 	// the deadline may have cut the last session's read
 	return complete && !r.expired
 }
+
+// gaveAll reports whether a fold whose floor is floor (run.foldSession's)
+// gave the day all that the session's files hold so far: every file of it
+// could be read (no Unreadable) and the ledger took its lines (no
+// DayIncomplete). A skipped line or usage block is no gap of the day's: it
+// is not counted anywhere, and reading it again changes nothing.
+func gaveAll(floor Cause) bool { return floor&(Unreadable|DayIncomplete) == 0 }

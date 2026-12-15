@@ -148,8 +148,10 @@ func TestFoldSubagentFileFailsContributesNothing(t *testing.T) {
 	if err := os.Chmod(a1, 0); err != nil {
 		t.Fatal(err)
 	}
+	// The day's first fold sweeps (the ledger records no sweep yet), and the
+	// sweep is recorded as incomplete: the day lacks the file too (R47 (1)).
 	fig := e.fold(t, path)
-	if fig.Rows[0].Messages != 1 || fig.Rows[0].Output != 10 || fig.Floor != Unreadable {
+	if fig.Rows[0].Messages != 1 || fig.Rows[0].Output != 10 || fig.SessionFloor != Unreadable || fig.Floor != Unreadable|DayIncomplete {
 		t.Fatalf("unreadable from the start: %+v", fig)
 	}
 	if want := cost(t, modelA, use{in: 1, out: 10}); fig.Day != want {
@@ -158,7 +160,8 @@ func TestFoldSubagentFileFailsContributesNothing(t *testing.T) {
 	if err := os.Chmod(a1, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fig = e.fold(t, path)
+	// a prompt's call: its sweep is whole again
+	fig = e.fold(t, path, withSweep)
 	if fig.Rows[0].Messages != 2 || fig.Rows[0].Output != 30 || fig.Floor != 0 {
 		t.Fatalf("readable again: %+v", fig)
 	}

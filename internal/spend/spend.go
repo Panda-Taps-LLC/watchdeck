@@ -61,11 +61,14 @@
 // incomplete when it did not (the deadline cut it, in its listing or
 // between two sessions; the listing failed; a project dir could not be
 // listed, when the sessions of the others are read all the same; a
-// session's main file could not be read for any reason but its absence).
-// Every day figure is then DayIncomplete until a sweep reads every
-// session, and a call without Options.Sweep does not sweep again for it:
-// the next sweep is the next call with Options.Sweep (the hook's next
-// prompt), and it goes on from the session states the cut one advanced.
+// session's main file could not be read for any reason but its absence; a
+// session it folded, or the one the call itself folded, has a subagent
+// file or a model-calls record that could not be read, or its lines did
+// not reach the ledger). Every day figure is then DayIncomplete until a
+// sweep reads every session, and a call without Options.Sweep does not
+// sweep again for it: the next sweep is the next call with Options.Sweep
+// (the hook's next prompt), and it goes on from the session states the cut
+// one advanced.
 //
 // # Floors
 //
@@ -362,7 +365,10 @@ func Fold(o Options, transcriptPath string) (Figure, error) {
 	}
 	fig.SessionFloor = floor &^ DayIncomplete // a ledger that took no line is the day's matter
 	if d := r.day; d != nil {
-		if d.f == nil || ((o.Sweep || !d.swept) && !r.sweep(sf.Main.Resolved)) {
+		// The sweep skips this session, which was just folded; what that
+		// fold could not give the day makes the sweep incomplete all the
+		// same.
+		if d.f == nil || ((o.Sweep || !d.swept) && !r.sweep(sf.Main.Resolved, gaveAll(floor))) {
 			floor |= DayIncomplete
 		}
 		floor |= d.floor()
@@ -400,7 +406,7 @@ func Today(o Options) (Figure, error) {
 	case o.Sweep && d.f == nil:
 		return Figure{Date: d.date, Floor: DayIncomplete}, ErrState
 	case o.Sweep:
-		if !r.sweep("") {
+		if !r.sweep("", true) {
 			floor |= DayIncomplete
 		}
 	case !d.swept:
