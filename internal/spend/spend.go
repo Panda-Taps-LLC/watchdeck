@@ -42,7 +42,10 @@
 // the message's cost so far (u: its model has no list price, counted 0),
 // or "swept <unix seconds>" after a finished sweep. A reader takes the
 // largest amount per message, so a line written twice, by two processes or
-// for a fork's copy of a message, changes nothing. Lines that do not parse
+// for a fork's copy of a message, changes nothing. A message whose cost
+// falls in a later row (tally.Add takes a larger cache-write total whatever
+// its split) keeps the larger amount, so a day figure read along the way
+// can be above one counted cold, never below it. Lines that do not parse
 // and a last line without its newline are skipped. A session's state names
 // the ledger (day and nonce) it has given its messages to; when the ledger
 // is another one (deleted and made again, another day, another zone) the

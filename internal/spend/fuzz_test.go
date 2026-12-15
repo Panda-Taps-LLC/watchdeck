@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
@@ -52,13 +53,35 @@ func fuzzSeeds(f *testing.F) {
 		asst(noon, "msg_1", modelA, use{in: 5, out: 10})
 	add([]byte(rows), []byte(rows), []byte(call(noon, "1", modelA, "req_1", use{in: 9, out: 9})+call(noon, "2", unpriced, "req_1", use{in: 9, out: 19})), []byte{10, 3, 0})
 	add([]byte("\n\n\r\n{}\n"), []byte(`{"type":"assistant","timestamp":"x","message":"usage"}`), []byte(`[1,"usage"]`+"\n"), []byte{0, 0})
+	// A2 (the review of 2026-12-14): a later row of one message reports one
+	// more cache write but moves all of them to the cheaper five-minute
+	// lifetime, so the message's cost drops (tally.Add takes the larger
+	// total with its split). A fold between the rows gives the ledger the
+	// higher amount, and the ledger keeps it. The cut ends the first piece
+	// inside the second row.
+	split := func(write, m5, h1 int64) string {
+		return jsonLine(map[string]any{"type": "assistant", "timestamp": noon.Format(time.RFC3339Nano), "message": map[string]any{
+			"id": "msg_1", "model": modelA, "usage": map[string]any{
+				"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": write,
+				"cache_creation": map[string]any{"ephemeral_5m_input_tokens": m5, "ephemeral_1h_input_tokens": h1},
+			},
+		}})
+	}
+	r1, r2 := split(100000, 0, 100000), split(100001, 100001, 0)
+	c := (len(r1) + 14) / 16 // the smallest piece 1+16c that holds the first row
+	if c > 255 || 1+16*c >= len(r1)+len(r2) {
+		f.Fatalf("the A2 seed's rows are %d and %d bytes: no cut ends inside the second", len(r1), len(r2))
+	}
+	add([]byte(r1+r2), nil, nil, []byte{byte(c)})
 }
 
 // FuzzSpendIncrementalEqualsCold: whatever a session's files hold and in
 // whatever pieces they grow, a fold that resumes its state after every
 // piece ends with the figure a single fold of the finished files gives:
-// the same rows, the same session and day amounts, the same floor. The
-// three inputs are grown in turn, in pieces whose sizes come from cuts.
+// the same rows, the same session amount, the same floor, and a day amount
+// at least as large (the ledger keeps a message's largest amount, and a
+// later row can lower it). The three inputs are grown in turn, in pieces
+// whose sizes come from cuts.
 func FuzzSpendIncrementalEqualsCold(f *testing.F) {
 	fuzzSeeds(f)
 	f.Fuzz(func(t *testing.T, main, sub, rec, cuts []byte) {
@@ -131,8 +154,11 @@ func FuzzSpendIncrementalEqualsCold(f *testing.F) {
 			if w != k || abs(warm.Session-cold.Session) > 1 {
 				t.Fatalf("session warm %d cold %d (in one order %d and %d)", warm.Session, cold.Session, w, k)
 			}
-			if warm.Day != cold.Day {
-				t.Fatalf("day warm %d cold %d", warm.Day, cold.Day)
+			// The ledger keeps the largest amount a message has had, and a
+			// later row can lower a message's cost (the A2 seed), so a warm
+			// day figure is never below a cold one, and can be above it.
+			if warm.Day < cold.Day {
+				t.Fatalf("day warm %d below cold %d", warm.Day, cold.Day)
 			}
 		}
 		if strings.Contains(cold.Floor.String(), "deadline") || cold.Floor&(NoTranscript|Outside|Unreadable|DayIncomplete) != 0 {
