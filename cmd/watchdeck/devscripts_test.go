@@ -138,3 +138,363 @@ func TestScreenshotsRefusesWordsAfterOutdir(t *testing.T) {
 		t.Errorf("docs/images written: %v", entries)
 	}
 }
+
+// fixtureEnvVars are the locations the binary reads from its environment
+// (paths.Resolve), each of which a fixture's env file must point inside
+// the fixture before a script starts the binary there.
+var fixtureEnvVars = []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "WATCHDECK_ACTIVITY"}
+
+// fixtureEnvIn is a fixture env with HOME at dir/home, as fixture-home.sh
+// prints it.
+func fixtureEnvIn(dir string) map[string]string {
+	h := filepath.Join(dir, "home")
+	return map[string]string{
+		"HOME":               h,
+		"XDG_CONFIG_HOME":    filepath.Join(h, ".config"),
+		"XDG_CACHE_HOME":     filepath.Join(h, ".cache"),
+		"XDG_STATE_HOME":     filepath.Join(h, ".local", "state"),
+		"CLAUDE_CONFIG_DIR":  filepath.Join(h, ".claude"),
+		"WATCHDECK_ACTIVITY": filepath.Join(h, ".local", "state", "watchdeck", "activity.jsonl"),
+	}
+}
+
+func envList(m map[string]string) []string {
+	out := []string{"PATH=" + os.Getenv("PATH")}
+	for k, v := range m {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+// TestFixtureEnvCheck: fixture-env-check.sh FIXTUREDIR exits 0 only when
+// every location the binary reads from its environment is set, absolute
+// and, symlinks resolved, inside FIXTUREDIR; otherwise it names the
+// variable and exits 2. An env file that a failed fixture build left empty
+// leaves the person's own HOME in place, which is refused.
+func TestFixtureEnvCheck(t *testing.T) {
+	devScriptsTools(t)
+	script := filepath.Join(pkgDir, "..", "..", "scripts", "fixture-env-check.sh")
+	base := t.TempDir()
+	fx := filepath.Join(base, "fx")
+	real := filepath.Join(base, "real") // the person's own dirs
+	good := fixtureEnvIn(fx)
+	for _, d := range []string{good["XDG_CONFIG_HOME"], good["XDG_CACHE_HOME"], filepath.Dir(good["WATCHDECK_ACTIVITY"]), good["CLAUDE_CONFIG_DIR"], filepath.Join(real, ".claude")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the fixture named through a symlinked parent, as /var/tmp is /private/var/tmp on macOS
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(base, link); err != nil {
+		t.Fatal(err)
+	}
+	check := func(env map[string]string, args ...string) devRun {
+		t.Helper()
+		cmd := exec.Command("bash", append([]string{script}, args...)...)
+		cmd.Env = envList(env)
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		err := cmd.Run()
+		var ee *exec.ExitError
+		switch {
+		case err == nil:
+			return devRun{0, out.String()}
+		case errors.As(err, &ee):
+			return devRun{ee.ExitCode(), out.String()}
+		}
+		t.Fatalf("fixture-env-check.sh: %v", err)
+		return devRun{}
+	}
+	with := func(k, v string) map[string]string {
+		m := map[string]string{}
+		for kk, vv := range good {
+			m[kk] = vv
+		}
+		if v == "" {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		return m
+	}
+
+	if r := check(good, fx); r.code != 0 {
+		t.Errorf("a fixture env: exit %d, want 0\n%s", r.code, r.output)
+	}
+	if r := check(good, filepath.Join(link, "fx")); r.code != 0 {
+		t.Errorf("a fixture named through a symlink: exit %d, want 0\n%s", r.code, r.output)
+	}
+	if r := check(fixtureEnvIn(filepath.Join(link, "fx")), fx); r.code != 0 {
+		t.Errorf("an env named through a symlink: exit %d, want 0\n%s", r.code, r.output)
+	}
+	// a symlink inside the fixture that leads out of it
+	escape := filepath.Join(fx, "home", "escape")
+	if err := os.Symlink(filepath.Join(real, ".claude"), escape); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range fixtureEnvVars {
+		for name, v := range map[string]string{
+			"unset":             "",
+			"outside":           filepath.Join(real, "x"),
+			"a sibling":         fx + "2/home",
+			"dot-dot":           filepath.Join(fx, "home", "..", "..", "real"),
+			"relative":          "home/.config",
+			"a symlink outside": escape,
+		} {
+			r := check(with(k, v), fx)
+			if r.code != 2 || !strings.Contains(r.output, k) {
+				t.Errorf("%s %s (%q): exit %d, want 2 naming it\n%s", k, name, v, r.code, r.output)
+			}
+		}
+	}
+	if r := check(with("WATCHDECK_ACTIVITY", "off"), fx); r.code != 2 {
+		t.Errorf("WATCHDECK_ACTIVITY=off: exit %d, want 2", r.code)
+	}
+	// the env a failed build leaves: the person's own
+	person := map[string]string{"HOME": real}
+	if r := check(person, fx); r.code != 2 || !strings.Contains(r.output, "HOME") {
+		t.Errorf("the person's own env: exit %d, want 2\n%s", r.code, r.output)
+	}
+	for _, args := range [][]string{{}, {filepath.Join(base, "missing")}, {fx, "extra"}} {
+		if r := check(good, args...); r.code != 2 {
+			t.Errorf("args %q: exit %d, want 2\n%s", args, r.code, r.output)
+		}
+	}
+}
+
+// TestFixtureHomeEnvFile: fixture-home.sh --env FILE writes the env lines
+// to FILE (0600) only when the whole build succeeded, and nothing to
+// stdout. A build that fails, early (OUTDIR not empty) or late (the binary
+// step), leaves no FILE, so a script that sources it cannot start the
+// binary with an empty env. An existing FILE is refused and left as it is.
+func TestFixtureHomeEnvFile(t *testing.T) {
+	fixtureTools(t)
+	script := filepath.Join(pkgDir, "..", "..", "scripts", "fixture-home.sh")
+	run := func(extraEnv []string, args ...string) (devRun, string) {
+		t.Helper()
+		cmd := exec.Command("bash", append([]string{script}, args...)...)
+		cmd.Env = append(os.Environ(), extraEnv...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		var ee *exec.ExitError
+		switch {
+		case err == nil:
+			return devRun{0, stderr.String()}, stdout.String()
+		case errors.As(err, &ee):
+			return devRun{ee.ExitCode(), stderr.String()}, stdout.String()
+		}
+		t.Fatalf("fixture-home.sh: %v", err)
+		return devRun{}, ""
+	}
+
+	out := fixtureOutDir(t)
+	envf := filepath.Join(filepath.Dir(out), "fx.env")
+	r, stdout := run(nil, out, "--env", envf)
+	if r.code != 0 {
+		t.Fatalf("--env: exit %d\n%s", r.code, r.output)
+	}
+	if stdout != "" {
+		t.Errorf("--env: stdout %q, want nothing (the lines go to the file)", stdout)
+	}
+	fi, err := os.Stat(envf)
+	if err != nil {
+		t.Fatalf("--env: %v", err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("--env file mode %v, want 0600", fi.Mode().Perm())
+	}
+	b, _ := os.ReadFile(envf)
+	outReal, err := filepath.EvalSymlinks(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range fixtureEnvVars {
+		if !strings.Contains(string(b), "export "+k+"='"+outReal+"/") {
+			t.Errorf("--env file has no %s inside %s:\n%s", k, outReal, b)
+		}
+	}
+	// the same file again: refused, kept
+	r, _ = run(nil, fixtureOutDir(t), "--env", envf)
+	if b2, _ := os.ReadFile(envf); r.code != 3 || !bytes.Equal(b, b2) {
+		t.Errorf("--env over an existing file: exit %d, file changed %v\n%s", r.code, !bytes.Equal(b, b2), r.output)
+	}
+
+	// early failure: OUTDIR not empty
+	envf2 := filepath.Join(filepath.Dir(out), "early.env")
+	if r, _ := run(nil, out, "--env", envf2); r.code == 0 {
+		t.Errorf("a non-empty OUTDIR: exit 0")
+	}
+	// late failure: the binary step fails after the home is built
+	stub := filepath.Join(t.TempDir(), "fails")
+	writeExec(t, stub, "#!/bin/sh\nexit 1\n")
+	envf3 := filepath.Join(filepath.Dir(out), "late.env")
+	if r, _ := run([]string{"WATCHDECK_BIN=" + stub}, fixtureOutDir(t), "--env", envf3); r.code == 0 {
+		t.Errorf("a failing binary step: exit 0")
+	}
+	for _, f := range []string{envf2, envf3} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s written by a build that failed (%v)", filepath.Base(f), err)
+		}
+	}
+}
+
+// fixtureScriptHarness is a copy of scripts/ with stand-ins: go (writes the
+// stand-in binary), node, ffmpeg and ffprobe (record and exit 0), the
+// binary (records each call with its HOME; `ui ... --detach` publishes a
+// port), and fixture-home.sh (records its arguments and builds the env file
+// STUB_FIXTURE asks for). HOME and the XDG dirs are the person's stand-in,
+// which already holds a live session marker, as a real state dir does.
+type fixtureScriptHarness struct {
+	root, real              string
+	binLog, fixLog, nodeLog string
+	env                     []string
+}
+
+func newFixtureScriptHarness(t *testing.T, script string) fixtureScriptHarness {
+	t.Helper()
+	root := fakeRepo(t, script, "fixture-env-check.sh")
+	if err := os.MkdirAll(filepath.Join(root, "scripts", "walk", "node_modules", "playwright"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scratch := t.TempDir()
+	h := fixtureScriptHarness{
+		root: root, real: filepath.Join(scratch, "real"),
+		binLog: filepath.Join(scratch, "bin.log"), fixLog: filepath.Join(scratch, "fixture.log"), nodeLog: filepath.Join(scratch, "node.log"),
+	}
+	stubs := filepath.Join(scratch, "stubs")
+	stubBin := filepath.Join(scratch, "stub-binary")
+	writeExec(t, stubBin, `#!/bin/sh
+printf '%s HOME=%s\n' "$*" "$HOME" >>"$STUB_BIN_LOG"
+case " $* " in
+*" --detach "*) mkdir -p "$XDG_STATE_HOME/watchdeck" && printf '{"port": 4242}\n' >"$XDG_STATE_HOME/watchdeck/ui.json" && : >"$XDG_STATE_HOME/watchdeck/ui.token" ;;
+esac
+exit 0
+`)
+	writeExec(t, filepath.Join(stubs, "go"), `#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+[ -n "$out" ] && cp "$STUB_BIN" "$out" && chmod 755 "$out"
+`)
+	for _, n := range []string{"node", "ffmpeg", "ffprobe"} {
+		writeExec(t, filepath.Join(stubs, n), "#!/bin/sh\nprintf '"+n+" %s\\n' \"$*\" >>\"$STUB_NODE_LOG\"\n")
+	}
+	writeExec(t, filepath.Join(root, "scripts", "fixture-home.sh"), `#!/bin/bash
+# stand-in for fixture-home.sh: records its arguments, then builds the env STUB_FIXTURE names
+set -eu
+printf '%s\n' "$*" >>"$STUB_FIXTURE_LOG"
+envf="" out="" installed=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --env) envf=$2; shift 2 ;;
+    --many|--live|--seed|--now|--installed-at) shift 2 ;;
+    --installed) installed=1; shift ;;
+    *) out=$1; shift ;;
+  esac
+done
+case "$STUB_FIXTURE" in fail) exit 3 ;; empty) [ -z "$envf" ] || : >"$envf"; exit 0 ;; esac
+mkdir -p "$out"
+out=$(cd "$out" && pwd -P)
+if [ "$STUB_FIXTURE" = outside ]; then h=$HOME; else h="$out/home"; fi
+mkdir -p "$h/.local/state/watchdeck/live" "$h/.claude/projects" "$h/.config" "$h/.cache"
+: >"$h/.local/state/watchdeck/live/a9896c55-0b77-4f85-a0e0-9be2948b8aa6"
+if [ "$installed" = 1 ]; then mkdir -p "$out/bin" && cp "$STUB_BIN" "$out/bin/watchdeck"; fi
+text="export HOME='$h'
+export XDG_CONFIG_HOME='$h/.config'
+export XDG_CACHE_HOME='$h/.cache'
+export XDG_STATE_HOME='$h/.local/state'
+export WATCHDECK_ACTIVITY='$h/.local/state/watchdeck/activity.jsonl'"
+[ "$STUB_FIXTURE" = partial ] || text="$text
+export CLAUDE_CONFIG_DIR='$h/.claude'"
+if [ -n "$envf" ]; then printf '%s\n' "$text" >"$envf"; else printf '%s\n' "$text"; fi
+`)
+	// the person's own dirs, with a session open
+	for _, d := range []string{".config", ".cache", ".claude/projects", ".local/state/watchdeck/live"} {
+		if err := os.MkdirAll(filepath.Join(h.real, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(h.real, ".local/state/watchdeck/live/0bed0bed-0000-4000-8000-000000000001"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.env = []string{
+		"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"HOME=" + h.real, "XDG_CONFIG_HOME=" + h.real + "/.config", "XDG_CACHE_HOME=" + h.real + "/.cache",
+		"XDG_STATE_HOME=" + h.real + "/.local/state", "CLAUDE_CONFIG_DIR=" + h.real + "/.claude",
+		"WATCHDECK_ACTIVITY=" + h.real + "/.local/state/watchdeck/activity.jsonl",
+		"TMPDIR=" + scratch, "PLAYWRIGHT_BROWSERS_PATH=" + filepath.Join(scratch, "pw"),
+		"STUB_BIN=" + stubBin, "STUB_BIN_LOG=" + h.binLog, "STUB_FIXTURE_LOG=" + h.fixLog, "STUB_NODE_LOG=" + h.nodeLog,
+	}
+	return h
+}
+
+// uiCalls is every recorded call of the binary that touched a dashboard.
+func (h fixtureScriptHarness) uiCalls(t *testing.T) []string {
+	var calls []string
+	for _, l := range strings.Split(readLog(t, h.binLog), "\n") {
+		if strings.HasPrefix(l, "ui ") {
+			calls = append(calls, l)
+		}
+	}
+	return calls
+}
+
+// TestWalkRefusesEnvOutsideFixture: walk.sh starts and stops the dashboard
+// only when the fixture's env points every location inside the fixture.
+// A fixture build that printed nothing, an env that points at the
+// person's own home, and one that leaves CLAUDE_CONFIG_DIR as the person
+// had it all exit 2 with no call of the binary's ui; a failed build exits
+// non-zero the same way. A good env starts, walks and stops it.
+func TestWalkRefusesEnvOutsideFixture(t *testing.T) {
+	devScriptsTools(t)
+	for _, mode := range []string{"empty", "outside", "partial", "fail"} {
+		h := newFixtureScriptHarness(t, "walk.sh")
+		r := runDevScript(t, h.root, append(h.env, "STUB_FIXTURE="+mode), "walk.sh")
+		if r.code == 0 || (mode != "fail" && (r.code != 2 || !strings.Contains(r.output, "fixture-env-check:"))) {
+			t.Errorf("%s: exit %d, want 2 from the env check (3 for fail)\n%s", mode, r.code, r.output)
+		}
+		if calls := h.uiCalls(t); len(calls) != 0 {
+			t.Errorf("%s: the binary's ui ran: %q", mode, calls)
+		}
+	}
+	h := newFixtureScriptHarness(t, "walk.sh")
+	r := runDevScript(t, h.root, append(h.env, "STUB_FIXTURE=inside"), "walk.sh")
+	calls := h.uiCalls(t)
+	if r.code != 0 || len(calls) != 2 || !strings.HasPrefix(calls[0], "ui --no-open --idle 1 --detach") || !strings.HasPrefix(calls[1], "ui --stop") {
+		t.Errorf("inside: exit %d, ui calls %q, want the start and the stop\n%s", r.code, calls, r.output)
+	}
+	for _, c := range calls {
+		if strings.Contains(c, "HOME="+h.real) {
+			t.Errorf("inside: the binary ran with the person's HOME: %q", c)
+		}
+	}
+	if !strings.Contains(readLog(t, h.nodeLog), "walk.mjs --port 4242") {
+		t.Errorf("inside: the walk did not run: %q", readLog(t, h.nodeLog))
+	}
+}
+
+// TestDemoGifRefusesEnvOutsideFixture: demo-gif.sh, the other script that
+// sources a fixture's env, starts and stops the dashboard only under the
+// same check.
+func TestDemoGifRefusesEnvOutsideFixture(t *testing.T) {
+	devScriptsTools(t)
+	for _, mode := range []string{"empty", "outside", "partial", "fail"} {
+		h := newFixtureScriptHarness(t, "demo-gif.sh")
+		out := filepath.Join(t.TempDir(), "demo.gif")
+		r := runDevScript(t, h.root, append(h.env, "STUB_FIXTURE="+mode), "demo-gif.sh", out)
+		if r.code == 0 || (mode != "fail" && (r.code != 2 || !strings.Contains(r.output, "fixture-env-check:"))) {
+			t.Errorf("%s: exit %d, want 2 from the env check (3 for fail)\n%s", mode, r.code, r.output)
+		}
+		if calls := h.uiCalls(t); len(calls) != 0 {
+			t.Errorf("%s: the binary's ui ran: %q", mode, calls)
+		}
+	}
+	// inside: the dashboard starts, then the stand-ins record nothing to
+	// join (no right.skip), the script fails there, and the stop still runs
+	h := newFixtureScriptHarness(t, "demo-gif.sh")
+	r := runDevScript(t, h.root, append(h.env, "STUB_FIXTURE=inside"), "demo-gif.sh", filepath.Join(t.TempDir(), "demo.gif"))
+	calls := h.uiCalls(t)
+	if len(calls) != 2 || !strings.HasPrefix(calls[0], "ui --no-open --idle 1 --detach") || !strings.HasPrefix(calls[1], "ui --stop") {
+		t.Errorf("inside: exit %d, ui calls %q, want the start and the stop\n%s", r.code, calls, r.output)
+	}
+}

@@ -11,7 +11,12 @@ schedule; the only workflow that runs it is dispatched by hand (below).
 or the fixture fails). It never touches the
 real `~/.claude`, config or state directories: the dashboard and the browser
 profile both run under the fixture `HOME`. The only real path named is
-Playwright's browser cache, which the browser is launched from.
+Playwright's browser cache, which the browser is launched from. The fixture's
+env file is written by `fixture-home.sh --env` only once the whole build
+succeeded, and `walk.sh` starts or stops the dashboard only after
+`scripts/fixture-env-check.sh` has seen `HOME`, the XDG dirs,
+`CLAUDE_CONFIG_DIR` and `WATCHDECK_ACTIVITY` all point inside the fixture;
+otherwise it exits 2 (`cmd/watchdeck` `TestWalkRefusesEnvOutsideFixture`).
 
 ## Install once
 

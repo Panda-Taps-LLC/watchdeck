@@ -10,8 +10,12 @@
 # which gets --many/--live/--installed/--seed/--now verbatim), starts the
 # dashboard there, runs scripts/walk/walk.mjs against it (which gets --keys,
 # --axe, --screenshots and --shot), stops the dashboard and removes the
-# fixture unless --keep. With no flags it is the 17-row route walk. Exits
-# with the walk's code (2 for a setup problem).
+# fixture unless --keep. With no flags it is the 17-row route walk. The
+# dashboard is started and stopped only when the fixture's env file (which
+# fixture-home.sh --env writes only once the whole build succeeded) points
+# every location the binary reads inside the fixture
+# (scripts/fixture-env-check.sh); otherwise exit 2. Exits with the walk's
+# code (2 for a setup problem).
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -59,14 +63,18 @@ fixture="$tmp/fixture"
 envfile="$tmp/env.sh"
 
 # The trap goes in before the build and the fixture, so a failure in either
-# still removes the temp dir. The stop runs only once the fixture's env exists.
+# still removes the temp dir. The stop runs only once the fixture's env exists
+# and points every location inside the fixture (fixture-env-check.sh).
 cleanup() {
   if [ -s "$envfile" ] && [ -x "$bin" ]; then
-    # The fixture's env, in a subshell, so the stop reaches the fixture's server.
-    ( set -a; . "$envfile" >/dev/null 2>&1; "$bin" ui --stop >/dev/null 2>&1 ) || true
+    # The fixture's env, in a subshell, so the stop reaches the fixture's
+    # server and never one of yours.
+    ( set -a; . "$envfile" >/dev/null 2>&1 && "$repo/scripts/fixture-env-check.sh" "$fixture" 2>/dev/null &&
+      "$bin" ui --stop >/dev/null 2>&1 ) || true
   fi
   if [ "$keep" = 1 ]; then
     echo "walk: kept $tmp (fixture home $fixture/home)"
+    [ ! -s "$envfile" ] || echo "walk: to start its dashboard: . $envfile && $repo/scripts/fixture-env-check.sh $fixture && $bin ui --no-open"
   else
     rm -rf "$tmp"
   fi
@@ -76,12 +84,16 @@ trap cleanup EXIT
 go build -o "$bin" ./cmd/watchdeck
 # The binary goes to the fixture too: with it, fixture-home.sh adds the
 # ~/.kube/config intent that walk.mjs's Rules checks look for.
-WATCHDECK_BIN="$bin" scripts/fixture-home.sh ${fixture_args[@]+"${fixture_args[@]}"} "$fixture" > "$envfile"
+# fixture-home.sh writes the env file only once the whole build succeeded.
+WATCHDECK_BIN="$bin" scripts/fixture-home.sh ${fixture_args[@]+"${fixture_args[@]}"} --env "$envfile" "$fixture"
 
 set +e
 (
   set -e
   . "$envfile"
+  # The binary never starts against your own dirs: every location it reads
+  # must be inside the fixture.
+  "$repo/scripts/fixture-env-check.sh" "$fixture" || exit 2
   state="$XDG_STATE_HOME/watchdeck"
   # Session A by its id (fixture-home.sh --live adds copies that sort first),
   # else the first live marker. Session C (the deny session) when the fixture

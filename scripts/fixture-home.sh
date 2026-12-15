@@ -4,7 +4,7 @@
 # the real ~/.claude, ~/.config or ~/.local/state, and nothing is written there.
 #
 #   scripts/fixture-home.sh [OUTDIR] [--many N] [--live K] [--installed]
-#                           [--seed S] [--now T]
+#                           [--seed S] [--now T] [--env FILE]
 #
 # OUTDIR must not exist or be empty. Without it, a fresh dir under /var/tmp is
 # used: no login name appears in the paths the dashboard shows, and it is not
@@ -88,13 +88,22 @@
 #                transcripts, activity log and sessions.jsonl (only the live
 #                markers' mtimes differ: a marker under 10 minutes old is live,
 #                so take screenshots right after building)
+#   --env FILE   write the environment below to FILE (mode 0600) instead of
+#                stdout, and only once the whole build has succeeded: a
+#                build that fails leaves no FILE. FILE must not exist; its
+#                dir must.
 #
 # The session's recorded cwd stays /Users/you/proj (the transcript and the log
 # agree on it); only transcript_path is rewritten, so the map finds the file.
 #
 # Prints the environment to export, one `export` line per variable, the
-# `cd` line, then a `# sessions: ...` comment. Use it with:
-#   eval "$(scripts/fixture-home.sh)"
+# `cd` line, then a `# sessions: ...` comment (to stdout, or to --env's
+# FILE). Use it through --env and scripts/fixture-env-check.sh, which
+# refuses unless every location the binary reads points inside the
+# fixture, so a failed build never starts the binary against your own dirs:
+#   scripts/fixture-home.sh /var/tmp/fx --env /var/tmp/fx.env &&
+#     . /var/tmp/fx.env && scripts/fixture-env-check.sh /var/tmp/fx &&
+#     watchdeck ui --no-open
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -103,7 +112,7 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 bad() { echo "fixture-home: $*" >&2; exit 3; }
 isnum() { case $1 in ''|*[!0-9]*) return 1 ;; esac; }
 
-outarg="" many=0 live=0 installed=0 seed=1 now=""
+outarg="" many=0 live=0 installed=0 seed=1 now="" envout=""
 while [ $# -gt 0 ]; do
   case $1 in
     -h|--help) usage; exit 0 ;;
@@ -112,10 +121,18 @@ while [ $# -gt 0 ]; do
     --seed) [ $# -ge 2 ] && isnum "$2" || bad "--seed needs a number"; seed=$2; shift 2 ;;
     --now) [ $# -ge 2 ] || bad "--now needs an ISO 8601 UTC time"; now=$2; shift 2 ;;
     --installed) installed=1; shift ;;
+    --env) [ $# -ge 2 ] && [ -n "$2" ] || bad "--env needs a file"; envout=$2; shift 2 ;;
     -*) usage >&2; bad "unknown option $1" ;;
     *) [ -z "$outarg" ] || { usage >&2; bad "one OUTDIR only"; }; outarg=$1; shift ;;
   esac
 done
+
+# --env's FILE: absolute, not there yet, in a dir that is.
+if [ -n "$envout" ]; then
+  { [ ! -e "$envout" ] && [ ! -L "$envout" ]; } || bad "--env: $envout exists"
+  envdir=$(cd "$(dirname "$envout")" 2>/dev/null && pwd -P) || bad "--env: no dir for $envout"
+  envout="$envdir/$(basename "$envout")"
+fi
 
 # $WATCHDECK_BIN made absolute now, before anything changes directory.
 src_bin=${WATCHDECK_BIN:-}
@@ -297,7 +314,7 @@ else
   summary="$summary; no intent (set WATCHDECK_BIN or pass --installed)"
 fi
 
-cat <<EOF
+env_text=$(cat <<EOF
 export HOME='$home'
 export XDG_CONFIG_HOME='$home/.config'
 export XDG_CACHE_HOME='$home/.cache'
@@ -307,3 +324,12 @@ export WATCHDECK_ACTIVITY='$activity'
 cd '$home/proj'
 $summary
 EOF
+)
+if [ -n "$envout" ]; then
+  # Last step, all at once: written beside FILE (mktemp's 0600), then renamed.
+  tmpenv=$(mktemp "$envout.XXXXXX")
+  printf '%s\n' "$env_text" > "$tmpenv"
+  mv -f "$tmpenv" "$envout"
+else
+  printf '%s\n' "$env_text"
+fi
