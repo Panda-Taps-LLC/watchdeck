@@ -338,3 +338,41 @@ func TestBudgetDollarsFollowTheCap(t *testing.T) {
 		}
 	}
 }
+
+// TestHomeDaySheetNamesTheSession (Plan 11 review E2): a day item's allow
+// raises one session, the one the item names (rulebook's oldest open stop),
+// and every other stopped session stays stopped. The sheet names that
+// session by a short id with a link to it, and says what the others need.
+func TestHomeDaySheetNamesTheSession(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	b := jsBlock(cp, "      budget: {\n        what: \"the spend budget\"")
+	if got := copyEntry(b, "dayTo"); got != `"The extra goes to one session only:"` {
+		t.Errorf("COPY.home.need.budget.dayTo = %s", got)
+	}
+	others := jsBlock(b, "dayOthers: {")
+	for _, want := range []string{
+		`stop: ["Any other session today's cap stopped stays stopped: raise it when it shows here again, or run ", { code: extendCmd }, " in a terminal."],`,
+		`warn: ["Any other session is stopped at today's cap as before: raise it when it shows here, or run ", { code: extendCmd }, " in a terminal."],`,
+	} {
+		if !strings.Contains(others, want) {
+			t.Errorf("COPY.home.need.budget.dayOthers lacks %s:\n%s", want, others)
+		}
+	}
+	if !strings.Contains(cp, "const extendCmd = \"watchdeck rules budget extend <dollars> --session <id>\";") {
+		t.Error("copy.js does not name the extend command for one session")
+	}
+	home := staticSrc(t, "static/home.js")
+	for _, want := range []string{
+		`const sid = st.for === "session" ? daySession(it) : "";`,
+		`lines.push([N.budget.dayTo, " ", h("code", null, short), " ", h("a", { class: "need-sheet-link need-sheet-session", href: "#/sessions/" + encodeURIComponent(sid), "aria-label": N.budget.openSessionLabel(short) }, N.budget.openSession)]);`,
+		`lines.push(richText(it.budget.event === "stop" ? N.budget.dayOthers.stop : N.budget.dayOthers.warn));`,
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home.js lacks %q", want)
+		}
+	}
+	day := regexp.MustCompile(`(?s)\nfunction daySession\(.*?\n\}\n`).FindString(home)
+	if !strings.Contains(day, `it.kind === "budget" && b.scope === "day" && it.session_id ? it.session_id : ""`) {
+		t.Errorf("daySession does not pick a day item's session alone:\n%s", day)
+	}
+}

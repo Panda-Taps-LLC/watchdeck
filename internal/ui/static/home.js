@@ -145,6 +145,17 @@ function budgetWhy(it) {
   return lines.join(" ");
 }
 
+/** daySession(it): the session a day item's "allow more" raises (the one the item names), or "" for any other item. */
+function daySession(it) {
+  const b = it.budget || {};
+  return it.kind === "budget" && b.scope === "day" && it.session_id ? it.session_id : "";
+}
+
+/** richText(parts): COPY's rich text as nodes: strings, and {code} parts in a <code>. */
+function richText(parts) {
+  return parts.map((p) => (p && typeof p === "object" ? h("code", null, p.code) : p));
+}
+
 /** whatOf(it): the item's subject for a label ("Decide on …", "Undo for …"). */
 function whatOf(it) {
   return it.kind === "budget" ? N.budget.what : it.what;
@@ -685,6 +696,13 @@ function homePage() {
         const lines = [];
         if (ch.budget) {
           lines.push(st.for === "session" ? N.budget.allowSession((it.budget && it.budget.extra_usd) || "") : N.budget.allowHour);
+          // A day item raises one session: name it, and say what the others need.
+          const sid = st.for === "session" ? daySession(it) : "";
+          if (sid) {
+            const short = sid.slice(0, 8);
+            lines.push([N.budget.dayTo, " ", h("code", null, short), " ", h("a", { class: "need-sheet-link need-sheet-session", href: "#/sessions/" + encodeURIComponent(sid), "aria-label": N.budget.openSessionLabel(short) }, N.budget.openSession)]);
+            lines.push(richText(it.budget.event === "stop" ? N.budget.dayOthers.stop : N.budget.dayOthers.warn));
+          }
         } else if (it.kind === "ask") {
           lines.push(C.allowRules(it.rule_ids || [], st.for));
         } else {

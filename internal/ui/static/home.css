@@ -72,6 +72,7 @@
 .page-home .need-sheet-backup code { background: var(--bg); padding: 1px 6px; border-radius: 4px; overflow-wrap: anywhere; }
 .page-home .need-sheet-allow { display: grid; gap: 6px; color: var(--ink-2); line-height: 1.45; }
 .page-home .need-sheet-allow p { margin: 0; }
+.page-home .need-sheet-allow code { background: var(--bg); padding: 1px 6px; border-radius: 4px; overflow-wrap: anywhere; }
 /* a popup button: the select in a wrapper that draws the chevron, so both schemes share it */
 .page-home .pop-wrap { position: relative; display: inline-block; max-width: 100%; min-width: 0; justify-self: start; }
 .page-home .pop-wrap::after {

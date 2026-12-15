@@ -15,6 +15,8 @@
 
 const yesNo = (on) => (on ? "yes" : "no");
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+// The command that raises one named session's budget, in a sentence.
+const extendCmd = "watchdeck rules budget extend <dollars> --session <id>";
 
 export const COPY = {
   nav: {
@@ -217,6 +219,17 @@ export const COPY = {
         allowSession: (usd) => `This session may spend $${usd} more until it ends (8 hours at most); it is stopped again at the new cap.`,
         allowHour: "No session is warned or stopped for the next hour; the budget comes back by itself.",
         done: (forWord, usd) => (forWord === "session" ? `Raised by $${usd} for this session.` : "Budget paused for an hour."),
+        // A day item's allow raises one session, the one the item names
+        // (its oldest open stop, else its oldest warning), shown by a short
+        // id and a link; every other session stays at today's cap. Rich
+        // text: strings and {code} parts.
+        dayTo: "The extra goes to one session only:",
+        openSession: "Open the session",
+        openSessionLabel: (id) => `Open the session ${id}`,
+        dayOthers: {
+          stop: ["Any other session today's cap stopped stays stopped: raise it when it shows here again, or run ", { code: extendCmd }, " in a terminal."],
+          warn: ["Any other session is stopped at today's cap as before: raise it when it shows here, or run ", { code: extendCmd }, " in a terminal."],
+        },
       },
     },
     // Allow for a while (Plan 08 D9), the sheet's lines when For is a while:
