@@ -46,8 +46,16 @@ export PATH
 no_claude() { [ ! -e "$STUB_LOG" ] || { cat "$STUB_LOG"; fail "$1: claude was started"; }; }
 tmpdir_clean() { [ -z "$(ls -A "$TMPDIR")" ] || { ls -la "$TMPDIR"; fail "$1: a temp dir was left in TMPDIR"; }; }
 home_clean() {
+	# The script's `go build` runs with this HOME, and the go command keeps
+	# its own telemetry counters under os.UserConfigDir()/go/telemetry: on
+	# Linux that is $XDG_CONFIG_HOME/go/telemetry (on macOS it is under
+	# ~/Library, which is not checked). Those are Go's files, not the
+	# script's, so they are removed before the check; anything else under
+	# ~/.config still fails it.
+	rm -rf "$XDG_CONFIG_HOME/go/telemetry"
+	rmdir "$XDG_CONFIG_HOME/go" "$XDG_CONFIG_HOME" 2>/dev/null || true
 	for d in .claude .config .local .cache; do
-		[ ! -e "$HOME/$d" ] || fail "$1: $HOME/$d was written"
+		[ ! -e "$HOME/$d" ] || { (cd "$HOME" && find "$d" | head -20) >&2; fail "$1: $HOME/$d was written"; }
 	done
 	[ -z "$(ls -A "$CLAUDE_CONFIG_DIR")" ] || fail "$1: CLAUDE_CONFIG_DIR was written"
 	[ ! -e "$WATCHDECK_ACTIVITY" ] || fail "$1: the caller's activity log was written"
