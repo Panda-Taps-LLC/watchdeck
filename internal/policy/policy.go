@@ -182,7 +182,9 @@ func LoadFile(path string) (f File, exists bool, err error) {
 
 // LoadProjectFile is LoadFile for a project's .watchdeck.yaml: the file
 // must resolve (through symlinks) inside its own directory, and must be a
-// regular file (manifest.ReadProjectPolicyFile).
+// regular file (manifest.ReadProjectPolicyFile). The file it returns, an
+// absent one's empty file too, has Project set, so Apply and Save check a
+// write to it with the project rules.
 func LoadProjectFile(path string) (f File, exists bool, err error) {
 	return loadFile(path, filepath.Dir(path))
 }
@@ -195,7 +197,7 @@ func loadFile(path, projectRoot string) (f File, exists bool, err error) {
 		b, err = manifest.ReadPolicyFile(path)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return File{}, false, nil
+		return File{Project: projectRoot != ""}, false, nil
 	}
 	if err != nil {
 		var pe *fs.PathError

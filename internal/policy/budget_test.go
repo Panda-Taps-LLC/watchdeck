@@ -474,6 +474,118 @@ func TestBudgetProjectBlockWithoutCapKeepsTheFile(t *testing.T) {
 	}
 }
 
+// TestBudgetProjectWriteWithoutCap (fix wave R47 b): a project file whose
+// budget block holds no cap, which LoadProjectFile accepts (B1), can be
+// written: Apply and Save check a project's file with the project rules,
+// so a rulebook write to it (a rule here) succeeds and keeps the block.
+// The user file keeps its needs-a-cap refusal. A refusal that remains for
+// a project file names the file.
+func TestBudgetProjectWriteWithoutCap(t *testing.T) {
+	rule := func(id string) *manifest.PolicyRule {
+		return &manifest.PolicyRule{ID: id, Tool: "Bash", Match: manifest.RuleMatch{Argv0: []string{"curl"}}, Action: "deny"}
+	}
+	for block, want := range map[string]manifest.Budget{
+		"budget: {warn: 50}\n":         {WarnPercent: 50},
+		"budget: {day: 9}\n":           {DayMicro: 9_000_000},
+		"budget: {day: 9, warn: 50}\n": {DayMicro: 9_000_000, WarnPercent: 50},
+		"budget: {}\n":                 {},
+	} {
+		pp := filepath.Join(t.TempDir(), "proj", manifest.ProjectOverridesFile)
+		writeFile(t, pp, "version: 2\n"+block)
+		f, _, err := LoadProjectFile(pp)
+		if err != nil {
+			t.Fatalf("%q: load: %v", block, err)
+		}
+		if ch, err := Apply(&f, Edit{PutRule: rule("no-curl")}); err != nil || !ch {
+			t.Errorf("%q: Apply(PutRule) changed=%v err=%v", block, ch, err)
+			continue
+		}
+		backup, err := Save(pp, f)
+		if err != nil {
+			t.Errorf("%q: Save: %v", block, err)
+			continue
+		}
+		// The old file was version 2: an ordinary backup, not the
+		// conversion backup that is kept for good.
+		if !strings.HasPrefix(filepath.Base(backup), manifest.ProjectOverridesFile+".bak-") || strings.Contains(backup, ".bak-v1-") {
+			t.Errorf("%q: backup %q", block, backup)
+		}
+		back, _, err := LoadProjectFile(pp)
+		if err != nil || back.Budget == nil || *back.Budget != want || len(back.Rules) != 1 || back.Rules[0].ID != "no-curl" {
+			t.Errorf("%q: after the write: budget %+v rules %+v err %v", block, back.Budget, back.Rules, err)
+		}
+		// a second edit of the same file (Apply works on a clone)
+		if ch, err := Apply(&back, Edit{DeleteRule: "no-curl"}); err != nil || !ch {
+			t.Errorf("%q: second Apply changed=%v err=%v", block, ch, err)
+		}
+	}
+
+	// A project file that does not exist yet is checked as one too: a
+	// temporary, which only the user file may hold, is refused, naming the
+	// file.
+	pp := filepath.Join(t.TempDir(), "new", manifest.ProjectOverridesFile)
+	f, exists, err := LoadProjectFile(pp)
+	if err != nil || exists {
+		t.Fatalf("absent project file: exists=%v err=%v", exists, err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	tmp := manifest.Temporary{Kind: manifest.TempRule, Rule: "exfil/curl-data-file", Added: now, Until: now.Add(time.Hour)}
+	if ch, err := Apply(&f, Edit{AddTemporary: &tmp}); err == nil || ch ||
+		!strings.Contains(err.Error(), manifest.ProjectOverridesFile+": temporary: not allowed in a project file") {
+		t.Errorf("temporary in a project file: changed=%v err=%v", ch, err)
+	}
+
+	// The user file keeps the needs-a-cap rule, in Apply and in Save, and
+	// its errors are unchanged.
+	up := filepath.Join(t.TempDir(), "cfg", "overrides.yaml")
+	writeFile(t, up, "version: 2\nbudget: {warn: 50}\n")
+	if _, _, err := LoadFile(up); err == nil || !strings.Contains(err.Error(), "overrides.yaml: budget: needs session or day") {
+		t.Errorf("user file without a cap loaded: %v", err)
+	}
+	uf := File{Version: 2, Budget: &manifest.Budget{WarnPercent: 50}}
+	if ch, err := Apply(&uf, Edit{PutRule: rule("no-curl")}); err == nil || ch || !strings.HasPrefix(err.Error(), "budget: needs session or day") {
+		t.Errorf("user Apply without a cap: changed=%v err=%v", ch, err)
+	}
+	if ch, err := Apply(&uf, Edit{SetBudget: &manifest.Budget{WarnPercent: 60}}); err == nil || ch || !strings.HasPrefix(err.Error(), "edit: budget: needs session or day") {
+		t.Errorf("user SetBudget without a cap: changed=%v err=%v", ch, err)
+	}
+	if _, err := Save(up, uf); err == nil || err.Error() != "refusing to write an invalid policy file: budget: needs session or day (a dollar amount each; remove the block for no budget)" {
+		t.Errorf("user Save without a cap: %v", err)
+	}
+
+	// What still refuses a project write names the file: an amount the
+	// file cannot spell, through Apply and Save.
+	pp = filepath.Join(t.TempDir(), "proj", manifest.ProjectOverridesFile)
+	writeFile(t, pp, "version: 2\nbudget: {warn: 50}\n")
+	pf, _, err := LoadProjectFile(pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf.Budget = &manifest.Budget{SessionMicro: 5_000_050}
+	named := func(err error, prefix string) bool {
+		return err != nil && strings.HasPrefix(err.Error(), prefix+manifest.ProjectOverridesFile+": ") &&
+			strings.Contains(err.Error(), "budget.session: must be a dollar amount")
+	}
+	if ch, err := Apply(&pf, Edit{PutRule: rule("no-curl")}); ch || !named(err, "") {
+		t.Errorf("project Apply with a bad amount: changed=%v err=%v", ch, err)
+	}
+	if ch, err := Apply(&pf, Edit{SetBudget: &manifest.Budget{SessionMicro: 5_000_050}}); ch || !named(err, "") {
+		t.Errorf("project SetBudget with a bad amount: changed=%v err=%v", ch, err)
+	}
+	if _, err := Save(pp, pf); !named(err, "refusing to write an invalid policy file: ") {
+		t.Errorf("project Save with a bad amount: %v", err)
+	}
+	if b, err := os.ReadFile(pp); err != nil || string(b) != "version: 2\nbudget: {warn: 50}\n" {
+		t.Errorf("a refused project write changed the file: %q %v", b, err)
+	}
+	// A project's block without a cap is the parser's (B1), so SetBudget
+	// may write one there.
+	pf.Budget = &manifest.Budget{WarnPercent: 50}
+	if ch, err := Apply(&pf, Edit{SetBudget: &manifest.Budget{WarnPercent: 60}}); err != nil || !ch || *pf.Budget != (manifest.Budget{WarnPercent: 60}) {
+		t.Errorf("project SetBudget without a cap: changed=%v err=%v budget %+v", ch, err, pf.Budget)
+	}
+}
+
 // TestBudgetInvalidUserFileGivesNoBudget: a user file that does not parse
 // contributes nothing, so there is no budget, whatever the project file
 // says (the hook answers ask while the file is broken; it never stops a

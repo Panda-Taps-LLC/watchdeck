@@ -364,6 +364,7 @@ func FuzzParsePolicyFile(f *testing.F) {
 	f.Add([]byte("version: 2\nbudget:\n  session: 0.0001\n  day: 100000\n"))
 	f.Add([]byte("version: 2\nbudget: {session: 1e3, day: 0x10}\n"))
 	f.Add([]byte("version: 2\nbudget: {warn: 50}\nrules:\n  - {id: no-curl, tool: Bash, match: {argv0: [curl]}, action: deny}\n"))
+	f.Add([]byte("version: 2\nbudget: {}\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		pf, err := manifest.ParsePolicyFile(b)
 		_, oerr := manifest.ParseOverrides(b)
@@ -380,6 +381,22 @@ func FuzzParsePolicyFile(f *testing.F) {
 		if perr == nil {
 			if v, ok := mustNew(Layer{}, Layer{File: projF, Exists: true}).Budget("s1"); ok {
 				t.Fatalf("a project file alone made a budget: %+v", v)
+			}
+			// What the project parser accepts, a project write renders
+			// back unchanged under the same parser (fix wave R47 b: a
+			// block without a cap, `budget: {}` included).
+			if !projF.Project || (err == nil && pf.Project) {
+				t.Fatalf("Project: project parse %v, user parse %v", projF.Project, pf.Project)
+			}
+			if projF.Budget != nil {
+				if verr := projF.Budget.ValidateProject(); verr != nil {
+					t.Fatalf("project budget is invalid for a project write: %v", verr)
+				}
+			}
+			ptext := Render(projF)
+			pback, err := manifest.ParseProjectPolicyFile([]byte(ptext))
+			if err != nil || Render(pback) != ptext {
+				t.Fatalf("project render does not read back: %v\n%s", err, ptext)
 			}
 		}
 		if err != nil {
