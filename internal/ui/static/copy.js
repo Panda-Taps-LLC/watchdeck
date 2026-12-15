@@ -79,11 +79,12 @@ export const COPY = {
     // figure, the reason's line; with no budget, nothing.
     today: {
       line: (usd, cap, floor) => `Today ${floor ? "≥" : "≈"} $${usd}${cap ? ` of $${cap}` : ""}`,
-      title: "Every session's spend today, estimated at API list prices",
+      title: "Every session's spend today, estimated at API list prices; a subscription is billed differently, and the caps are in these list-price dollars",
       incomplete: " so far",
       paused: (until) => ` · paused until ${until}`,
       reason: {
-        no_transcripts: "Today's spend is not counted: the dashboard was started without reading transcripts.",
+        // Only the dashboard skips the figure: sessions are still counted and stopped.
+        no_transcripts: "Today's spend is not shown here: the dashboard was started without reading transcripts. watchdeck still counts it as sessions run, and stops them at the caps.",
         unavailable: "Today's spend could not be counted.",
       },
     },
@@ -738,7 +739,7 @@ export const COPY = {
     // ("5.00") and are typed as dollars.
     budget: {
       title: "Spend budget",
-      lead: "What Claude Code sessions may spend, estimated at API list prices. A session gets a notice at the warning point and is stopped at a cap until you allow more.",
+      lead: "What Claude Code sessions may spend, estimated at API list prices; a subscription is billed differently, and the caps are in these list-price dollars. A session gets a notice at the warning point and is stopped at a cap until you allow more.",
       loading: "Loading the budget…",
       loadFailed: (msg) => `The budget could not be read: ${msg}`,
       fileError: (err) => `Your overrides file does not parse, so no budget is enforced until it does: ${err}`,

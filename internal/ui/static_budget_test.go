@@ -233,3 +233,49 @@ func TestBudgetSheetSaysWhatIsTrue(t *testing.T) {
 		t.Error("home.js budgetWhy no longer passes b.cap_usd to counted")
 	}
 }
+
+// copyEntry is the text after "key: " in block, up to the end of its line
+// (a one-line entry: a string, or an arrow function on one line), or "".
+func copyEntry(block, key string) string {
+	m := regexp.MustCompile(`\n\s*` + regexp.QuoteMeta(key) + `: (.*?),?\n`).FindStringSubmatch(block)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+// TestBudgetNoTranscriptsSaysStillCounted (Plan 11 review E3): under
+// `ui --no-transcripts` only the dashboard skips today's figure; the hook
+// still counts every session and stops it at the caps (internal/hook reads
+// no dashboard flag). The line says the figure is not shown here, never
+// that the spend is not counted.
+func TestBudgetNoTranscriptsSaysStillCounted(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	line := copyEntry(jsBlock(jsBlock(cp, "    today: {"), "reason: {"), todayNoTranscripts)
+	if line == "" {
+		t.Fatal("COPY.home.today.reason has no no_transcripts line")
+	}
+	if strings.Contains(line, "not counted") {
+		t.Errorf("no_transcripts says the spend is not counted, but sessions are still counted and stopped: %s", line)
+	}
+	for _, want := range []string{"not shown here", "still counts", "stops them at the caps"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("no_transcripts lacks %q: %s", want, line)
+		}
+	}
+}
+
+// TestBudgetCopyNamesTheSubscription (Plan 11 review E5): the budget's two
+// headline texts carry section 18's clause, so a subscriber reads the
+// dollars as list-price estimates, not as a bill.
+func TestBudgetCopyNamesTheSubscription(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	for _, c := range []struct{ name, entry string }{
+		{"COPY.home.today.title", copyEntry(jsBlock(cp, "    today: {"), "title")},
+		{"COPY.rules.budget.lead", copyEntry(jsBlock(cp, "    budget: {\n      title: \"Spend budget\""), "lead")},
+	} {
+		if !strings.Contains(c.entry, "API list prices; a subscription is billed differently, and the caps are in these list-price dollars") {
+			t.Errorf("%s does not say a subscription is billed differently: %s", c.name, c.entry)
+		}
+	}
+}
