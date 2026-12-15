@@ -10,6 +10,11 @@
 }
 .page-home .home-sentence { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0; line-height: 1.4; flex: 1 1 320px; }
 .page-home .home-sentence.muted { font-weight: 500; color: var(--muted); }
+/* today's spend (Plan 11): a quiet link to the budget, after the buttons */
+.page-home .home-today { flex: 0 1 auto; font-size: var(--fs-src); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.page-home .home-today:empty { display: none; }
+.page-home .home-today-link { text-decoration: none; white-space: nowrap; }
+.page-home .home-today-link:hover { text-decoration: underline; }
 
 /* ---- sections ---- */
 .page-home .home-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }

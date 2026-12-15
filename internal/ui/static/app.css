@@ -441,6 +441,9 @@ a.card:hover { border-color: var(--line-2); color: inherit; }
   min-height: var(--h-btn); min-width: 220px; flex: 1 1 220px; color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-code);
 }
 .field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+/* the budget's amount, typed in the confirm dialog (rules.js) */
+.field.budget-field label { font-weight: 600; color: var(--ink); }
+.field.budget-field input { min-width: 0; flex: 0 1 160px; }
 
 .kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 7px 12px; font-size: 13px; align-items: baseline; }
 .kv .k { color: var(--muted); }
