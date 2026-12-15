@@ -2441,7 +2441,7 @@ With these, `claude plugin validate plugin --strict` passes and `claude plugin t
 
 ## 21. Spend budgets (2026-12-14)
 
-A spend budget caps what one session, and one local day, may spend, in dollars at API list prices: the estimate of section 18, now counted by the hook while the session runs. A session that reaches a cap is stopped. The tool call that finds it over is refused and its turn ends, and its next prompts are refused before any model call, until the person raises the cap, pauses the budget or turns it off. A warning goes out once on the way. Only the person can raise a cap: the hook refuses the budget commands when the model types them. Nothing is set by default, and without a budget the hook does no file work for it. Plan 11; unreleased.
+A spend budget caps what one session, and one local day, may spend, in dollars at API list prices: the estimate of section 18, now counted by the hook while the session runs. A session that reaches a cap is stopped. The tool call that finds it over is refused and its turn ends, and its next prompts are refused before any model call, until the person raises the cap, pauses the budget or turns it off. A warning goes out once on the way. Raising a cap is meant for the person: the hook refuses a budget command the model types in a form the guard can read, and other spellings get an ask or no answer (limit 2). Nothing is set by default. Without a budget a tool call does no file work for it; a prompt loads the policy (two stats or a cache read) to learn that there is none. Plan 11; unreleased.
 
 The budget stops runaway spend. It is not a boundary (Known limits 1 and 2).
 
@@ -2541,7 +2541,7 @@ A budget in the user file makes `enforce install` and `setup` register PreToolUs
 
 ### The hook stage
 
-The stage runs on PreToolUse for every tool and on UserPromptSubmit. It first checks whether the policy has a budget. Without one it does nothing more and opens no file (`TestNoBudgetTouchesNoSpendFile`, `TestNoBudgetStageAllocatesNothing`, `TestNoBudgetPromptPrintsNothing`). It also has no opinion in these cases (`TestBudgetNeedsTranscriptAndSession`, `TestBudgetWithoutAStateDirTouchesNothing`):
+The stage runs on PreToolUse for every tool and on UserPromptSubmit. It first checks whether the policy has a budget. Without one it does nothing more and opens no spend file (`TestNoBudgetTouchesNoSpendFile`, `TestNoBudgetStageAllocatesNothing`, `TestNoBudgetPromptPrintsNothing`). On a tool call that check is one nil check on the policy the pipeline has already loaded. A prompt loaded no policy before Plan 11; it now loads one, with or without a budget: two stats or one cache read, 47 µs in process with a policy file (`BenchmarkPromptNoBudgetWithPolicy`). It also has no opinion in these cases (`TestBudgetNeedsTranscriptAndSession`, `TestBudgetWithoutAStateDirTouchesNothing`):
 
 - a budget pause is in force;
 - the call has no transcript path;
@@ -2562,7 +2562,7 @@ It gives one of four answers:
   ```
 
   The day's stop says "today's $20.00 spend budget is used up (about $20.04 across every session today, at API list prices)" instead. A stop outranks every other answer of the pipeline, a sandbox rewrite included (`TestBudgetStopShape`, `TestBudgetStopOutranksPipeline`, `TestBudgetStopInsideSubagent`, `TestBudgetDayCapStopsSmallSession`).
-- **Block**, on a prompt: `{"decision": "block", "reason": "watchdeck: <the same clause>, so this prompt was not sent. To go on, raise the budget on watchdeck's Home page, or run `watchdeck rules budget extend <dollars>` in a terminal."}` (`TestBudgetPromptBlockShape`). The policy is read again at every prompt, so a raised cap takes effect at the next one (`TestBudgetPromptReadsThePolicyEachTime`).
+- **Block**, on a prompt: `{"decision": "block", "reason": "watchdeck: <the same clause>, so this prompt was not sent. To go on, raise the budget on watchdeck's Home page, or run `watchdeck rules budget extend <dollars>` in a terminal."}` (`TestBudgetPromptBlockShape`). The policy is read at every prompt, with or without a budget, so a raised cap takes effect at the next one (`TestBudgetPromptReadsThePolicyEachTime`).
 - **Warning**, on a tool call only, as `systemMessage` beside whatever the rest of the pipeline answered. The session cap warns once per session, and the day cap once per session and date; both warnings can ride on one call (`TestBudgetWarnOnce`, `TestBudgetWarnOnceUnderDoubleRun`, `TestBudgetWarnRidesOnGateAnswer`, `TestBudgetDayWarnNotHiddenBySessionWarn`, `TestBudgetDayWarnOncePerSessionAndDate`).
 - **Nothing**, in every other case.
 
@@ -2682,7 +2682,7 @@ On 2026-12-14 the pricing page named in section 18 was read again. Every cell of
 - **Binary:** the stripped binary grew from 11,838,274 to 11,956,082 bytes (+117,808). The v0.2.0 release binary was 11,787,874 bytes.
 - **Init work:** no module package has any.
 
-Two later runs, comparing the last guard commit with the one before it (same binary size), gave median deltas of −0.18 and −0.36 ms and p95 deltas of −0.67 and −1.05 ms.
+Four later runs compared the last guard commit with the one before it (same binary size), two by the fixer and two by the re-checker. The median deltas were +0.21, −0.05, −0.18 and −0.36 ms, and the p95 deltas +0.24, +0.88, −0.67 and −1.05 ms. All four were within the limits of `CHECK=1` (+1 ms median, +2 ms p95).
 
 The script now also reports three rows, after the change only. A binary from before this work refuses a policy file with a budget, so these rows are not gated. Times are median / p95 in ms, from the last two runs:
 
@@ -2753,6 +2753,8 @@ Over every run in the hook task and its reviews, the medians were 5.7 to 7.3 ms 
 12. **Records name the transcript's path,** as every hook record does, and the session's state file holds it too (SECURITY.md).
 13. **What the hook reads with a budget set.** On every tool call it reads the session's own files. On a prompt, and on any call while the day's ledger records no finished sweep, it also reads the usage rows of every session whose main file changed since local midnight, all under its 1.5 s deadline. With many large sessions the day figure stays a floor until later calls finish the sweep.
 14. **Under `-p` the stop's text** does not reach the caller: the result is empty, and the `stopReason` reaches the model on its next turn. What an interactive session shows is not verified.
+15. **A session state over 1 MiB is not saved** (`maxState` in `internal/spend/state.go`). A session with thousands of subagent files can outgrow it. That session is then counted from its start on every call: a cold recount of about 23 ms per 32 MiB, cut at the 1.5 s deadline. Since no offsets are saved, a session too large to count within the deadline stays a floor.
+16. **An unusable spend dir or ledger gives no error.** If the spend dir is a link or cannot be written, the session is counted from its start on every call, in memory; nothing is written and no sweep runs. The day figure then covers that session alone and is marked `day_incomplete` (`TestPermissions`). A ledger that is a link, a FIFO or not writable takes no line, and the day figure is incomplete in the same way (`TestUnusableLedgerIsNotClaimed`). No error is shown for it. The signs are a day figure marked incomplete (the dashboard shows no figure for today when the spend dir itself cannot be used, with `today_reason: unavailable`) and a slower hook.
 
 ### Not verified yet
 
