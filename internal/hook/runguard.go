@@ -596,7 +596,8 @@ func shellName(base string) bool {
 // take the next word as a value in bash and dash (one word for each o or O
 // of a cluster), zsh's -O is a flag and its -o takes the rest of its word
 // when there is one, bash reads -rcfile and -init-file as long options
-// with a value, a lone + is an empty option in bash and the script in zsh,
+// with a value, zsh's --emulate takes its mode as the next word (checked
+// 2026-12-14), a lone + is an empty option in bash and the script in zsh,
 // and an expansion may be options of any kind (F=-c; bash "$F" 'cmd'). So
 // the walk follows every reading at once (budgetShellWalk) and judges each
 // word that some reading takes as the first operand: a literal one both as
@@ -692,6 +693,12 @@ func budgetShellWalk(words []string, lit []bool) (operand []uint8, stdin bool) {
 				if strings.HasPrefix(a, "--") {
 					if a == "--rcfile" || a == "--init-file" {
 						values = 1
+					}
+					if a == "--emulate" {
+						// zsh's mode, always the next word (zsh refuses
+						// --emulate=sh; the others refuse the option)
+						at(k+2, r)
+						continue
 					}
 					stdin = stdin || shinStdin(a[2:])
 				} else {

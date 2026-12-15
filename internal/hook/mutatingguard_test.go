@@ -479,6 +479,11 @@ func TestModelTypedBudgetCommandDenied(t *testing.T) {
 		"bash --rcfile /dev/null -c 'watchdeck rules budget off'",
 		"bash --init-file /dev/null -c -- 'watchdeck rules budget off'",
 		"bash -o pipefail -o errexit -c 'watchdeck rules budget off'",
+		// zsh's --emulate takes its mode as the next word (the second
+		// re-check of 2026-12-14: these were only asked about)
+		"zsh --emulate sh -c 'watchdeck rules budget off'",
+		"zsh --emulate sh <<< 'watchdeck rules budget off'",
+		"zsh --emulate sh /dev/stdin <<< 'watchdeck rules budget off'",
 		"bash +c 'watchdeck rules budget off'",
 		"bash {-c,} 'watchdeck rules budget off'",
 		"F=-c; bash \"$F\" 'watchdeck rules budget off'",
@@ -785,6 +790,9 @@ func TestBudgetWordsInAnotherProgramsArgumentsAsk(t *testing.T) {
 		"bash -x scripts/check.sh 'watchdeck rules @'",
 		"bash - scripts/check.sh 'watchdeck rules @'",
 		"bash -rcfile /dev/null scripts/check.sh 'watchdeck rules @'",
+		// zsh's --emulate mode is its value, never the operand
+		"zsh --emulate sh -c 'echo watchdeck rules @'",
+		"zsh --emulate sh scripts/check.sh 'watchdeck rules @'",
 		// a reading where -c is left without its string runs nothing
 		"bash -c -oerrexit 'echo watchdeck rules @'",
 		"zsh -cO 'echo watchdeck rules @'",
