@@ -61,9 +61,13 @@
 # the run name it by its path. What the hook counts (a state file per
 # session it read, with the transcript's path, the newest message ids and
 # model names, and the day ledger) goes to T/xdg/state/watchdeck/spend and
-# is removed at exit, with --keep too: a kept T holds the streams, the
-# activity log (this session's records only), the settings, the wrapper and
-# the preflight.
+# is removed at exit, with --keep too. So is the hook's cache, T/xdg/cache:
+# once a call gets past the budget the hook writes its skills index there,
+# which lists your skills dirs. A kept T holds the streams and claude's
+# stderr, the activity log (this session's records only), the settings, the
+# wrapper and the binary, the policy and its cache, the run's own session
+# marker and lifecycle lines, and the preflight (its synthetic home, answers
+# and records).
 #
 # Exit 0 PASS; 1 a check failed; 2 refused, or a tool or the build is
 # missing; 3 usage.
@@ -138,18 +142,26 @@ cleaned=0
 # model names) and the day ledger. Only the run's own session is evidence,
 # and its figures are in the budget records, so --keep keeps the streams,
 # the activity log, the settings and the preflight, and never this dir.
-scrub_spend() {
-	local sd="$T/xdg/state/watchdeck/spend" n
-	[ -d "$sd" ] || return 0
-	n="$(find "$sd" -maxdepth 1 -type f -name '*.json' | wc -l | tr -d ' ')"
-	rm -rf "$sd"
-	echo "removed the hook's spend state from the kept dir: $n session state files (the run's own and any the sweep read), the day ledger and the marks"
+# Nor the hook's cache: once a call gets past the budget, the hook writes
+# its skills index there, which lists the skills dirs of your HOME.
+scrub_kept() {
+	local sd="$T/xdg/state/watchdeck/spend" cache="$T/xdg/cache" n
+	if [ -d "$sd" ]; then
+		n="$(find "$sd" -maxdepth 1 -type f -name '*.json' | wc -l | tr -d ' ')"
+		rm -rf "$sd"
+		echo "removed the hook's spend state from the kept dir: $n session state files (the run's own and any the sweep read), the day ledger and the marks"
+	fi
+	if [ -d "$cache" ]; then
+		n="$(find "$cache" -type f | wc -l | tr -d ' ')"
+		rm -rf "$cache"
+		[ "$n" = 0 ] || echo "removed the hook's cache from the kept dir: $n files (the skills index, which lists your skills dirs)"
+	fi
 }
 cleanup() {
 	[ "$cleaned" = 1 ] && return 0
 	cleaned=1
 	if [ "$keep" = 1 ]; then
-		scrub_spend
+		scrub_kept
 		echo "kept: $T"
 	else
 		rm -rf "$T"

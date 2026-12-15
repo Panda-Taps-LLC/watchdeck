@@ -262,10 +262,17 @@ rm -rf "$kept"
 tmpdir_clean "real run"
 echo "ok: a real run's checks pass on the captured shapes, and --keep keeps no other session"
 
-real 1 "real run under its cap" "" -- --cap 1
+real 1 "real run under its cap" "" -- --cap 1 --keep
 grep -q "run 1 ended on 'completed', not hook_stopped" "$tmp/out" || { cat "$tmp/out"; fail "real run under its cap: not failed on run 1"; }
+# The call got past the budget, so the hook built its skills index, which
+# names the skills dirs of the person's HOME: a kept dir holds none of it.
+kept="$(sed -n 's/^kept: //p' "$tmp/out")"
+[ -n "$kept" ] && [ -d "$kept" ] || { cat "$tmp/out"; fail "real run under its cap: no kept dir"; }
+[ ! -e "$kept/xdg/cache" ] || { ls -laR "$kept/xdg/cache"; fail "real run under its cap: the hook's cache (the skills index) was kept"; }
+! grep -rqF "$HOME/" "$kept" || { grep -rlF "$HOME/" "$kept"; fail "real run under its cap: the kept dir names a path in your HOME"; }
+rm -rf "$kept"
 tmpdir_clean "real run under its cap"
-echo "ok: a run that was not stopped fails"
+echo "ok: a run that was not stopped fails, and --keep keeps no skills index"
 
 real 1 "real run, prompt not blocked" ignore-block --
 grep -q "the resumed prompt made 1 turns, want 0" "$tmp/out" || { cat "$tmp/out"; fail "prompt not blocked: not failed on run 2"; }
