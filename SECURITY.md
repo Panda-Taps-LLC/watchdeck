@@ -33,6 +33,7 @@ You will get an acknowledgement within seven days. Fixes are released as soon as
 - The dashboard answering an `/api/` request without its token. The token is persistent, mode 0600 in the state dir, and is never sent before the HMAC challenge bound to the listening port, a check that the server answering on that port already holds the token (`watchdeck ui --rotate-token` replaces it). Also: listening on anything but `127.0.0.1`, accepting a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, or accepting a cross-origin or non-JSON write.
 - `watchdeck rules`, `setup`, the dashboard or `uninstall` writing a Claude Code settings string outside the ledger it keeps (the file in which watchdeck records each settings string it wrote), removing a rule it does not own, leaving an owned string behind after `uninstall`, or a settings write made without a backup written first.
 - The model widening a grant, adding, removing or switching a rule, or running any mutating `watchdeck` command through Bash without an ask (`TestModelTypedMutatingCommandsAsk`). The hook returning allow for a tool call a gate should deny or ask (`FuzzGatesNeverAllow`).
+- The model raising, pausing or turning off a spend budget through `watchdeck rules budget` without the hook refusing it (`TestModelTypedBudgetCommandDenied`; the spellings in `docs/DESIGN.md` section 21, known limit 2, are documented exceptions). The budget stage answering allow for anything (`TestBudgetStageNeverAllows`, `FuzzBudgetNeverAllows`). A budget record holding a command, a prompt or a reason (`TestBudgetRecordsCarryNoCommandOrPrompt`). A project `.watchdeck.yaml` raising a spend cap, or setting a day cap or a warning share (`TestBudgetProjectLowersSessionCap`).
 - The model invoking a user-only slash command (`/watchdeck:open` and `/watchdeck:status`, both `disable-model-invocation: true`).
 - The in-session mod running `watchdeck allow`, or any other command, without the person's explicit Grant in its confirm dialog. Also: a grant built from anything but the activity record's structured `ungranted[]`, such as script output, a forged trailer or the hook's reason text; and a binary used from under the project or `$TMPDIR`.
 - Text from a skill's output or from a project's `.watchdeck.yaml` that watchdeck echoes in a way that imitates its own reason or trailer (for example a fake "requested but not granted" clause).
@@ -58,9 +59,24 @@ These are known and documented limits, not vulnerabilities.
 - **"Declared versus did" and denial hints are a floor.** A denial the script swallowed, or a command the hook never saw, does not appear; hints are matched from output text.
 - **A person's "No" is not recorded**, because Claude Code's `PermissionDenied` hook fires in auto mode only. A Read, Write or Edit call that Claude Code's own deny rule refused shows in the session map, from the transcript, and not in Home's Recent decisions. A Bash call that the hook's mirror of your rules denied shows in both.
 - **Rules you add have edges.** The Read rules for SSH and AWS keys cover only your home once Read is unhooked; a recommended rule you removed by hand stays removed; the plugin's hooks file registers every file tool whatever the rules need.
+- **A spend budget is an estimate and a speed bump, not a boundary.** The figure is at API list prices from watchdeck's own table, and a session ends up over its cap by up to one model call. The budget is checked only where the hook runs: with the plugin's hooks alone, at prompts and on the plugin's tool groups. A user policy file that does not parse has no budget. A model with unsandboxed Bash can edit the policy file, the spend state or the transcript the count is read from, and a spelling that hides the binary's name from the hook gets no answer ([`docs/DESIGN.md`](docs/DESIGN.md) section 21, "Known limits").
 - **What a notification shows.** With notifications turned on, a desktop notification names the kind of event and the project directory's name, and your system may show it on a locked screen. It never holds a command, a path, a reason or a secret. They are off until you turn them on.
 
-The full lists, each line with its test: the README's "What it does not stop", [`docs/GUIDE.md`](docs/GUIDE.md#what-this-does-not-do) "What this does not do", and the "Known limits" of sections 9 to 12 in [`docs/DESIGN.md`](docs/DESIGN.md).
+The full lists, each line with its test: the README's "What it does not stop", [`docs/GUIDE.md`](docs/GUIDE.md#what-this-does-not-do) "What this does not do", and the "Known limits" of sections 9 to 12 and 21 in [`docs/DESIGN.md`](docs/DESIGN.md).
+
+## What a spend budget reads and keeps
+
+Only while a `budget:` block is set in `~/.config/watchdeck/overrides.yaml`:
+
+- **The hook reads usage numbers from transcripts.** On each tool call and prompt it reads the session's own transcript, its subagent files and its model-calls record, under Claude Code's projects directory only. On a prompt it also reads every session whose main file changed since local midnight, to keep the day's figure; this happens on any call while the day's figure has not yet been swept. It keeps only the model name, the message id and the token counts of each message, never text. Without a budget it opens none of these files.
+- **The spend state** lives in `<state dir>/spend` (`~/.local/state/watchdeck/spend` by default), a directory of mode 0700 with files of mode 0600. Sandboxed skill scripts are denied the whole state dir. It holds:
+  - one state file per session: the transcript's path (which names the project directory), the size and read offset of each of its files, the model name, message id and token counts of each file's newest message, and the sums per model;
+  - one ledger per local day: per message, a hash of its id and model with its cost so far;
+  - marks named by hashes, so each warning is given once.
+
+  Anything not touched for eight days is removed. `watchdeck uninstall --purge` removes all of it.
+- **The policy lock.** Every write of `overrides.yaml` holds `.overrides.yaml.lock` beside it (0600, opened without following a link). The file is empty, and it stays after the write.
+- **Budget records** in the activity log hold the session and tool ids, the transcript path, the working directory with home as `~`, the tool's name, the amounts in micro-dollars, the cap and the cause words of a floor; never a command, a prompt or a reason.
 
 ## Verify a release
 

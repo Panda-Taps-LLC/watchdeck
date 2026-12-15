@@ -37,6 +37,7 @@ Besides the map and the one-click rule:
 - **Rule counts and a try box.** Each rule shows how often it fired and when, and you can try a command, a path or a URL against your saved rules before a session does.
 - **Tokens and cost.** Each session shows its tokens and an estimated cost at Anthropic's API list prices as read on 2026-11-26, subagents included; a model the price table does not list shows tokens only. [Guide](docs/GUIDE.md#tokens-and-cost).
 - **Notifications.** A desktop notification when Needs you gains an item, off until you say yes in `setup` or Settings; one fixed sentence and the project's name, never a command, a path or a secret, and at most one a minute. macOS is checked by hand; Linux is untested. [Guide](docs/GUIDE.md#notifications).
+- **Spend budgets.** A cap per session and per day, in dollars at API list prices. A session that reaches one is warned on the way and then stopped: its tool call is refused, its turn ends, and its next prompts are refused until you raise the cap from Home or `watchdeck rules budget`; the model cannot raise it. An estimate that stops runaway spend, not a lock. On `main`, not yet in a release. [Guide](docs/GUIDE.md#budgets).
 
 ## What you see
 
@@ -75,7 +76,7 @@ What the models actually did when told no, in 18 headless sessions on 2026-10-20
 
 ## Privacy
 
-Everything stays on this machine. The dashboard listens on 127.0.0.1 only, behind a token, and there is no telemetry. Transcripts are read read-only: when the dashboard builds its session index over `~/.claude/projects` and when you open a session. Of them, watchdeck keeps only a local search index, and `watchdeck ui --no-transcripts` turns both off. The index and watchdeck's own activity log are files in your state directory, mode 0600.
+Everything stays on this machine. The dashboard listens on 127.0.0.1 only, behind a token, and there is no telemetry. Transcripts are read read-only: when the dashboard builds its session index over `~/.claude/projects` and when you open a session. Of them, watchdeck keeps only a local search index, and `watchdeck ui --no-transcripts` turns both off. Once you set a spend budget, the hook reads the token counts in transcripts too and keeps model names, message ids and token counts, never text; removing the budget stops that. The index, the spend counts and watchdeck's own activity log are files in your state directory, mode 0600.
 
 ## Verify a release
 

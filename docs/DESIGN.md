@@ -2674,23 +2674,23 @@ On 2026-12-14 the pricing page named in section 18 was read again. Every cell of
 
 ### Fast path
 
-`scripts/measure-hook.sh` (darwin arm64, go1.27.2, 200 spawns, the machine not idle) was run in the hook task. BEFORE was the branch with counting, the spend reader and the policy merged; AFTER was the hook task with its fix waves:
+`scripts/measure-hook.sh` was run in the hook task on 2026-12-14 (local time; darwin arm64, go1.27.2, 200 spawns, the machine not idle). BEFORE was the branch with counting, the spend reader and the policy merged; AFTER was the hook task with its fix waves:
 
 - **No-opinion payload:** median 6.88 → 6.59 ms (−0.29), p95 7.85 → 7.70 ms (−0.15).
-- **Binary:** the stripped binary grew from 11,838,274 to 11,956,082 bytes (+117,808).
+- **Binary:** the stripped binary grew from 11,838,274 to 11,956,082 bytes (+117,808). The v0.2.0 release binary was 11,787,874 bytes.
 - **Init work:** no module package has any.
 
 Two later runs, comparing the last guard commit with the one before it (same binary size), gave median deltas of −0.18 and −0.36 ms and p95 deltas of −0.67 and −1.05 ms.
 
-The script now also reports three rows, after the change only. A binary from before this work refuses a policy file with a budget, so these rows are not gated. Times are median / p95 in ms; the quiet run came first, the second run overlapped other work:
+The script now also reports three rows, after the change only. A binary from before this work refuses a policy file with a budget, so these rows are not gated. Times are median / p95 in ms, from the last two runs:
 
-| Row | What it measures | Quiet run | Second run |
+| Row | What it measures | Quiet run | Run with other work |
 |---|---|---|---|
 | budget-idle | a budget set, a session under it | 6.18 / 7.72 | 6.05 / 7.49 |
 | budget-warm | one row appended before each spawn | 7.12 / 8.01 | 7.05 / 7.98 |
 | budget-prompt | a prompt with a budget | 6.64 / 8.54 | 6.07 / 7.17 |
 
-The fast path against `main` at the close is recorded by the integrator.
+Over every run in the hook task and its reviews, the medians were 5.7 to 7.3 ms for budget-idle, 6.9 to 8.1 ms for budget-warm and 5.7 to 7.1 ms for budget-prompt. The in-process benchmarks put the stage itself at 11 µs for a prompt with no budget (47 µs with a policy file) and 126 µs for a session under its budget (`BenchmarkPromptNoBudget`, `BenchmarkPromptNoBudgetWithPolicy`, `BenchmarkBudgetIdle`). The rest is the process start the no-opinion row already pays. The fast path against `main` at the close is recorded by the integrator.
 
 ### Verified (2026-12-14, this Mac, darwin arm64)
 
