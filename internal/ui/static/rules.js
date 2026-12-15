@@ -51,6 +51,8 @@ import { mountSkillDetail } from "./skill-detail.js";
 import { hasScripts, postRulePreview, postTry, skillHash } from "./shared.js";
 
 const C = COPY.rules;
+// pad2(n): two digits, for an hh:mm.
+const pad2 = (n) => String(n).padStart(2, "0");
 const RULES = "/api/rules";
 const RECOMMENDED = "/api/rules/recommended";
 const STATS = "/api/rules/stats";
@@ -908,7 +910,7 @@ function rulesPage() {
           "extra:" + t.id,
           B.extra(t.extra_usd),
           [
-            h("span", null, C.temp.untilSession(endTime(t.until))),
+            h("span", null, B.extraUntil(latestBy(t.until))),
             // In a span: the meta line's separator dot goes before the span, not inside the link.
             sid ? h("span", null, h("a", { class: "budget-session", href: "#/sessions/" + encodeURIComponent(sid), "aria-label": B.openSessionLabel(sid.slice(0, 8)) }, B.openSession)) : null,
           ],
@@ -996,6 +998,18 @@ function rulesPage() {
       hitTimer = setTimeout(() => li.classList.remove("is-hit"), HIT_MS);
       return;
     }
+  }
+
+  /**
+   * latestBy(ts): a budget extra's backstop for "or by … at the latest":
+   * the local date and hh:mm, always with the date, rounded up to the
+   * minute so it never reads earlier than the extra really ends.
+   */
+  function latestBy(ts) {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    const m = new Date(Math.ceil(d.getTime() / 60000) * 60000);
+    return C.temp.onDay(m.toLocaleDateString(undefined, { month: "short", day: "numeric" }), pad2(m.getHours()) + ":" + pad2(m.getMinutes()));
   }
 
   /** endTime(ts): the local time, with the day in front when it is not today. */

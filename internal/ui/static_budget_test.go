@@ -376,3 +376,52 @@ func TestHomeDaySheetNamesTheSession(t *testing.T) {
 		t.Errorf("daySession does not pick a day item's session alone:\n%s", day)
 	}
 }
+
+// TestBudgetSessionLinkNameStartsWithItsText (Plan 11 review E7, WCAG
+// 2.5.3 Label in Name): each "Open the session" link's accessible name
+// begins with the words it shows, so a voice command for the visible text
+// finds it.
+func TestBudgetSessionLinkNameStartsWithItsText(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	for _, c := range []struct{ name, block string }{
+		{"COPY.rules.budget", jsBlock(cp, "    budget: {\n      title: \"Spend budget\"")},
+		{"COPY.home.need.budget", jsBlock(cp, "      budget: {\n        what: \"the spend budget\"")},
+	} {
+		shown := copyEntry(c.block, "openSession")
+		label := copyEntry(c.block, "openSessionLabel")
+		if shown == "" || label == "" {
+			t.Errorf("%s lacks openSession or openSessionLabel", c.name)
+			continue
+		}
+		text := strings.Trim(shown, `"`)
+		if !strings.HasPrefix(label, "(id) => `"+text+" ${id}`") {
+			t.Errorf("%s.openSessionLabel = %s; its name must begin with %q", c.name, label, text)
+		}
+	}
+}
+
+// TestBudgetExtraSaysWhenItEnds (Plan 11 review): an extra ends with its
+// session, or at the 8 h backstop at the latest. The Rules row says "or by"
+// that time with its date and hh:mm, rounded up to the minute, never
+// earlier than the extra really ends.
+func TestBudgetExtraSaysWhenItEnds(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	b := jsBlock(cp, "    budget: {\n      title: \"Spend budget\"")
+	if got, want := copyEntry(b, "extraUntil"), "(when) => `ends with its session, or by ${when} at the latest`"; got != want {
+		t.Errorf("COPY.rules.budget.extraUntil = %s, want %s", got, want)
+	}
+	rules := staticSrc(t, "static/rules.js")
+	if !strings.Contains(rules, `h("span", null, B.extraUntil(latestBy(t.until))),`) {
+		t.Error("rules.js does not give an extra's row B.extraUntil(latestBy(t.until))")
+	}
+	latest := jsFunc(rules, "latestBy")
+	for _, want := range []string{
+		"Math.ceil(d.getTime() / 60000) * 60000", // up to the minute
+		`C.temp.onDay(`,                          // always with its date
+		`pad2(m.getHours()) + ":" + pad2(m.getMinutes())`,
+	} {
+		if !strings.Contains(latest, want) {
+			t.Errorf("latestBy lacks %q:\n%s", want, latest)
+		}
+	}
+}

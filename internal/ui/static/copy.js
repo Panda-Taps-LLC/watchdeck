@@ -788,8 +788,12 @@ export const COPY = {
       dayNone: "No cap for the day.",
       warn: (pct) => `A notice comes at ${pct}% of a cap.`,
       extra: (usd) => `One session may spend $${usd} more.`,
+      // When an extra ends: with its session, or at its 8 h backstop (a
+      // date and hh:mm, never earlier than the real end) at the latest.
+      extraUntil: (when) => `ends with its session, or by ${when} at the latest`,
       openSession: "Open the session",
-      openSessionLabel: (id) => `Open session ${id}`,
+      // The link's name begins with its visible text (WCAG 2.5.3).
+      openSessionLabel: (id) => `Open the session ${id}`,
       offRow: "Turn the budget off: the caps go, and no session is stopped for what it spends.",
       set: "Set…",
       change: "Change…",
