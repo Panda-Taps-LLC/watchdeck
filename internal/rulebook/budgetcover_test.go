@@ -126,7 +126,7 @@ func TestBudgetWatchWarningSaysWhatIsTrue(t *testing.T) {
 			"The budget is checked on the tools already watched only, not on every tool call; run " + bin + " enforce install again so it covers every tool." + noPrompt},
 		{"every tool", func() { coverInstall(t, in, user) }, ""},
 		{"every tool, no prompt group", func() { coverDropPrompt(t, user) },
-			"The budget is checked on every tool call." + noPrompt},
+			"The budget is checked on every tool call, but a prompt is not checked, so a stopped session's next prompt is still sent; " + bin + " enforce install adds that too."},
 		{"this project only", func() {
 			writeFile(t, user, "{}\n")
 			coverInstall(t, in, paths.ProjectSettings(proj))
@@ -135,6 +135,8 @@ func TestBudgetWatchWarningSaysWhatIsTrue(t *testing.T) {
 			writeFile(t, paths.ProjectSettings(proj), "{}\n")
 			coverPlugin(t, in)
 		}, "The budget is checked at each prompt and on the plugin's tools only. This is a known limit of the plugin: " + bin + " enforce install would add every tool, but beside the plugin each Bash call is then decided twice."},
+		// a settings install for every tool beside the plugin: nothing to say
+		{"plugin and every tool", func() { coverInstall(t, in, user) }, ""},
 	}
 	for _, c := range cases {
 		c.setup()

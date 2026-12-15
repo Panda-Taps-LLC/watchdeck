@@ -124,7 +124,8 @@ func (c BudgetCoverage) Warning() string {
 		if !c.PromptUnchecked() {
 			return ""
 		}
-		w = "The budget is checked on every tool call."
+		// "either" would follow a sentence that says something is checked
+		return "The budget is checked on every tool call, but a prompt is not checked, so a stopped session's next prompt is still sent; " + bin + " enforce install adds that too."
 	case BudgetCheckedProject:
 		w = "Only this project's settings watch every tool, so in other projects not every tool call is checked; run " + bin + " enforce install to cover every project."
 	default:
