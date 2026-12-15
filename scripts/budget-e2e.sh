@@ -37,8 +37,9 @@
 #      CLAUDE_CONFIG_DIR if set, --settings T/settings.json,
 #      --setting-sources project (your user settings and the hooks
 #      registered there are not loaded), --strict-mcp-config, the model,
-#      --max-turns, Claude Code's own --max-budget-usd 0.05 as a backstop,
-#      stream-json. The prompt asks for three Bash calls. Checked: the
+#      --allowedTools "Bash(echo *)", --max-turns, Claude Code's own
+#      --max-budget-usd 0.05 as a backstop, stream-json. The prompt asks
+#      for three Bash calls of echo. Checked: the
 #      result's terminal_reason is hook_stopped (when the field is there),
 #      a tool result carries the hook's deny text, no model turn follows
 #      it, and the temp activity log holds a budget stop record with the
@@ -258,12 +259,15 @@ mkdir -p "$T/xdg/state"
 prompt1="Use the Bash tool three times, one call per message: run echo one, then echo two, then echo three. Then reply with the single word done."
 prompt2="Reply with the single word hello."
 claude_flags=(--settings "$T/settings.json" --setting-sources project --strict-mcp-config --model "$model"
-	--max-turns "$max_turns" --max-budget-usd 0.05 --output-format stream-json --verbose)
+	--allowedTools "Bash(echo *)" --max-turns "$max_turns" --max-budget-usd 0.05 --output-format stream-json --verbose)
 
 if [ "$check_only" = 1 ]; then
 	echo "== check only; claude was not started. The real run would be, from $T/proj:"
-	echo "   claude -p '$prompt1' ${claude_flags[*]}"
-	echo "   claude -p '$prompt2' --resume <session id> ${claude_flags[*]}"
+	printf '   claude -p %q' "$prompt1"
+	printf ' %q' "${claude_flags[@]}"
+	printf '\n   claude -p %q --resume <session-id>' "$prompt2"
+	printf ' %q' "${claude_flags[@]}"
+	printf '\n'
 	echo "CHECK OK"
 	exit 0
 fi
