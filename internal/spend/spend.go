@@ -106,7 +106,10 @@ type Options struct {
 	Loc *time.Location
 	// Deadline ends the reading early: what was read is kept, the figure
 	// is a floor (Deadline) and the next call goes on. It is checked
-	// against the wall clock after every MiB read. Zero means none.
+	// against the wall clock after every MiB read, and in a sweep before
+	// each project dir of its listing and before each session. It does not
+	// bound the work between two looks: one project dir's listing, one
+	// session's state and stats, up to a MiB of reading. Zero means none.
 	Deadline time.Time
 	// WantDay asks Fold for the day figure too. Without it Fold reads and
 	// writes no ledger, so the messages it reads are in no day figure
@@ -277,7 +280,7 @@ func newRun(o Options) *run {
 var deadlineEvery int64 = 1 << 20
 
 // due reports whether the deadline has passed. It looks at the clock at
-// most once per deadlineEvery bytes read, so a call always reads that much
+// most once per deadlineEvery bytes read, so a read always reads that much
 // before it can stop.
 func (r *run) due() bool {
 	if r.expired {
@@ -288,6 +291,18 @@ func (r *run) due() bool {
 	}
 	r.nextCheck = r.bytes + deadlineEvery
 	if time.Now().After(r.o.Deadline) {
+		r.expired = true
+	}
+	return r.expired
+}
+
+// dueNow is due without the wait for deadlineEvery bytes: it looks at the
+// clock now. The sweep asks it before each session and its listing before
+// each project dir, where little or nothing is read, so that many small
+// sessions, or a projects dir of many files, cannot hold a call past its
+// deadline (the review of 2026-12-14, A4 and B4).
+func (r *run) dueNow() bool {
+	if !r.expired && !r.o.Deadline.IsZero() && time.Now().After(r.o.Deadline) {
 		r.expired = true
 	}
 	return r.expired

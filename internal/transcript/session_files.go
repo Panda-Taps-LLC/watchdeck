@@ -14,6 +14,10 @@ import (
 // directory).
 var ErrNotRegular = errors.New("transcript: session file is not a regular file")
 
+// ErrStopped is returned by ModifiedSince when its stop func ended the
+// listing before every project dir was looked at.
+var ErrStopped = errors.New("transcript: listing stopped before every project dir was looked at")
+
 // SessionFilesFor lists one session's files from its transcript path, the
 // path a hook is given: the main file, its subagent files and its
 // model-calls record, from Stat and one directory listing. No file is
@@ -76,11 +80,17 @@ func SessionFilesFor(projectsDir, transcriptPath string) (SessionFiles, error) {
 // Results are newest first, then by id. A missing projects dir yields no
 // sessions and no error.
 //
+// stop, when not nil, is asked before each entry of the projects dir is
+// looked at, so a caller's deadline bounds a listing of many project dirs
+// (one project dir is the unit: its files are listed whole). When it
+// answers true the listing ends there: the result is the sessions found so
+// far, in the same order, with ErrStopped.
+//
 // The filter looks at the main file alone. That rests on an assumption no
 // capture has put to the test: that a session whose subagent file or
 // record changed writes to its main file too. A session whose main file
 // was last written before t is not listed, whatever its other files hold.
-func ModifiedSince(projectsDir string, t time.Time) ([]SessionFiles, error) {
+func ModifiedSince(projectsDir string, t time.Time, stop func() bool) ([]SessionFiles, error) {
 	if projectsDir == "" {
 		return nil, ErrNoProjectsDir
 	}
@@ -101,6 +111,10 @@ func ModifiedSince(projectsDir string, t time.Time) ([]SessionFiles, error) {
 	seen := map[string]bool{}
 	var out []SessionFiles
 	for _, d := range dirs {
+		if stop != nil && stop() {
+			sortNewestFirst(out)
+			return out, ErrStopped
+		}
 		dir := filepath.Join(projectsDir, d.Name())
 		rdir := filepath.Join(root, d.Name())
 		switch {
@@ -167,11 +181,17 @@ func ModifiedSince(projectsDir string, t time.Time) ([]SessionFiles, error) {
 			out = append(out, sf)
 		}
 	}
+	sortNewestFirst(out)
+	return out, nil
+}
+
+// sortNewestFirst orders sessions by their main file's mtime, newest first,
+// then by id.
+func sortNewestFirst(out []SessionFiles) {
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].ModTime.Equal(out[j].ModTime) {
 			return out[i].ModTime.After(out[j].ModTime)
 		}
 		return out[i].ID < out[j].ID
 	})
-	return out, nil
 }

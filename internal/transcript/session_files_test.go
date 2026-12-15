@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -200,7 +201,7 @@ func TestModifiedSince(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := ModifiedSince(projects, cut)
+	got, err := ModifiedSince(projects, cut, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,13 +228,13 @@ func TestModifiedSince(t *testing.T) {
 			t.Errorf("not newest first at %d", i)
 		}
 	}
-	if all, err := ModifiedSince(projects, time.Time{}); err != nil || len(all) != len(full) {
+	if all, err := ModifiedSince(projects, time.Time{}, nil); err != nil || len(all) != len(full) {
 		t.Errorf("zero time: %d sessions, err %v; want %d", len(all), err, len(full))
 	}
-	if none, err := ModifiedSince(filepath.Join(projects, "missing"), cut); err != nil || none != nil {
+	if none, err := ModifiedSince(filepath.Join(projects, "missing"), cut, nil); err != nil || none != nil {
 		t.Errorf("missing projects dir: %v %v", none, err)
 	}
-	if _, err := ModifiedSince("", cut); !errors.Is(err, ErrNoProjectsDir) {
+	if _, err := ModifiedSince("", cut, nil); !errors.Is(err, ErrNoProjectsDir) {
 		t.Errorf("no projects dir: %v", err)
 	}
 }
@@ -273,7 +274,7 @@ func TestModifiedSinceRefusesOutsideAndDedupes(t *testing.T) {
 		t.Skipf("mkfifo: %v", err)
 	}
 
-	got, err := ModifiedSince(projects, time.Time{})
+	got, err := ModifiedSince(projects, time.Time{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,5 +287,43 @@ func TestModifiedSinceRefusesOutsideAndDedupes(t *testing.T) {
 	}
 	if len(all) != 1 || all[0].Main.Resolved != got[0].Main.Resolved {
 		t.Errorf("DiscoverAll disagrees: %+v", all)
+	}
+}
+
+// TestModifiedSinceStops (A4, the review of 2026-12-14): stop is asked
+// before each entry of the projects dir is looked at, so a caller's
+// deadline bounds a listing of many project dirs. When it answers true the
+// listing ends there, with ErrStopped and the sessions found before it. A
+// nil stop never stops.
+func TestModifiedSinceStops(t *testing.T) {
+	projects := filepath.Join(t.TempDir(), "projects")
+	for i := 0; i < 4; i++ {
+		dir := filepath.Join(projects, fmt.Sprintf("-p%d", i))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("s-%d.jsonl", i)), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := 0
+	got, err := ModifiedSince(projects, time.Time{}, func() bool { asked++; return asked == 3 })
+	if !errors.Is(err, ErrStopped) || asked != 3 || len(got) != 2 {
+		t.Fatalf("stopped before the third dir: %d sessions, asked %d times, err %v", len(got), asked, err)
+	}
+	for _, s := range got {
+		if s.ID != "s-0" && s.ID != "s-1" {
+			t.Errorf("listed %s, from a dir after the stop", s.ID)
+		}
+	}
+	asked = 0
+	if got, err := ModifiedSince(projects, time.Time{}, func() bool { asked++; return false }); err != nil || len(got) != 4 || asked != 4 {
+		t.Errorf("a stop that never stops: %d sessions, asked %d times, err %v", len(got), asked, err)
+	}
+	if got, err := ModifiedSince(projects, time.Time{}, func() bool { return true }); !errors.Is(err, ErrStopped) || len(got) != 0 {
+		t.Errorf("a stop at once: %d sessions, err %v", len(got), err)
+	}
+	if got, err := ModifiedSince(projects, time.Time{}, nil); err != nil || len(got) != 4 {
+		t.Errorf("no stop: %d sessions, err %v", len(got), err)
 	}
 }

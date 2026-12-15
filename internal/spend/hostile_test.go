@@ -236,7 +236,9 @@ func TestFoldLongLineIsFloor(t *testing.T) {
 // (a 48 GiB line took every call to the 3 s watchdog). The call returns
 // with the deadline floor, and the next call goes on from the byte it
 // reached inside the line, so the rows after it are counted in the end and
-// the figure is the one an uncut read gives.
+// the session's figure is the one an uncut read gives. (With a deadline
+// that has passed, every sweep's listing is cut too, so the day's figure
+// stays a floor until a call with time left.)
 func TestFoldDeadlineInsideAnOverLongLine(t *testing.T) {
 	defer func(n int64) { deadlineEvery = n }(deadlineEvery)
 	deadlineEvery = 64 << 10
@@ -256,10 +258,10 @@ func TestFoldDeadlineInsideAnOverLongLine(t *testing.T) {
 	for {
 		fig = e.fold(t, path, past)
 		calls++
-		if fig.Floor&Deadline == 0 {
-			break
+		if fig.SessionFloor&Deadline == 0 {
+			break // the session's own read is done
 		}
-		if fig.Session > whole.Session || fig.SessionFloor&Deadline == 0 {
+		if fig.Session > whole.Session || fig.Floor&Deadline == 0 {
 			t.Fatalf("call %d: %+v (the whole is %+v)", calls, fig, whole)
 		}
 		if calls > 20 {
@@ -272,14 +274,19 @@ func TestFoldDeadlineInsideAnOverLongLine(t *testing.T) {
 	if calls < 5 {
 		t.Errorf("the read finished in %d calls; the deadline did not bite inside the line", calls)
 	}
-	if fig.Session != whole.Session || fig.Day != whole.Day || fig.Floor != SkippedLine || !sameRows(fig.Rows, whole.Rows) {
+	if fig.Session != whole.Session || fig.Day != whole.Day || fig.SessionFloor != SkippedLine || fig.Floor != SkippedLine|Deadline|DayIncomplete || !sameRows(fig.Rows, whole.Rows) {
 		t.Errorf("after %d calls %+v, the whole is %+v", calls, fig, whole)
+	}
+	if fig := e.fold(t, path); fig.Floor != SkippedLine || fig.Day != whole.Day || fig.Session != whole.Session {
+		t.Errorf("a call with time left: %+v, the whole is %+v", fig, whole)
 	}
 }
 
 // TestFoldDeadlineResumes: a deadline that passes during a long read ends
 // it; what was read is kept, the figure is a floor, and the next calls go
-// on from there until the figure is the whole one.
+// on from there until the figure is the whole one. A deadline that has
+// passed already cuts every sweep at its listing too, so the day's figure
+// is whole only after a call with time left.
 func TestFoldDeadlineResumes(t *testing.T) {
 	defer func(n int64) { deadlineEvery = n }(deadlineEvery)
 	deadlineEvery = 4 << 10
@@ -305,11 +312,11 @@ func TestFoldDeadlineResumes(t *testing.T) {
 	for {
 		fig := e.fold(t, path, past)
 		calls++
-		if n := fig.Rows[0].Messages; n < last0(last) || (n == last0(last) && fig.Floor&Deadline != 0) {
+		if n := fig.Rows[0].Messages; n < last0(last) || (n == last0(last) && fig.SessionFloor&Deadline != 0) {
 			t.Fatalf("call %d made no progress: %d messages after %d", calls, n, last0(last))
 		}
 		last = fig
-		if fig.Floor&Deadline == 0 {
+		if fig.SessionFloor&Deadline == 0 {
 			break
 		}
 		if fig.Day > whole.Day || fig.Session > whole.Session {
@@ -322,8 +329,11 @@ func TestFoldDeadlineResumes(t *testing.T) {
 	if calls < 4 {
 		t.Errorf("the read finished in %d calls; the deadline did not bite", calls)
 	}
-	if last.Session != whole.Session || last.Day != whole.Day || !sameRows(last.Rows, whole.Rows) || last.Floor != 0 {
+	if last.Session != whole.Session || last.Day != whole.Day || !sameRows(last.Rows, whole.Rows) || last.SessionFloor != 0 || last.Floor != Deadline|DayIncomplete {
 		t.Errorf("after %d calls %+v, the whole is %+v", calls, last, whole)
+	}
+	if fig := e.fold(t, path); fig.Floor != 0 || fig.Day != whole.Day || fig.Session != whole.Session {
+		t.Errorf("a call with time left: %+v, the whole is %+v", fig, whole)
 	}
 	// a deadline that has not passed changes nothing
 	if fig := e.cold(t, path, func(o *Options) { o.Deadline = time.Now().Add(time.Hour) }); fig.Floor != 0 || fig.Session != whole.Session {
@@ -338,15 +348,128 @@ func TestFoldDeadlineResumes(t *testing.T) {
 		}
 		c.put(t, e2.session("-p", fmt.Sprintf("s-%d", i)), b.String())
 	}
-	fig := e2.fold(t, e2.session("-p", "s-0"), past)
+	s0 := e2.session("-p", "s-0")
+	fig := e2.fold(t, s0, past)
 	if fig.Floor&(Deadline|DayIncomplete) != Deadline|DayIncomplete {
 		t.Fatalf("a sweep cut short: floor %q", fig.Floor)
 	}
-	for i := 0; i < 200 && fig.Floor != 0; i++ {
-		fig = e2.fold(t, e2.session("-p", "s-0"), past)
+	for i := 0; i < 200 && fig.SessionFloor != 0; i++ {
+		if fig = e2.fold(t, s0, past); fig.Floor&(Deadline|DayIncomplete) != Deadline|DayIncomplete {
+			t.Fatalf("a sweep with no time: floor %q", fig.Floor)
+		}
 	}
-	if want := 5 * 120 * cost(t, modelA, u); fig.Floor != 0 || fig.Day != want {
-		t.Errorf("after the sweep finished: %+v, want day %d", fig, want)
+	if fig.SessionFloor != 0 {
+		t.Fatalf("the session's own read never finished: %+v", fig)
+	}
+	// A deadline that passes inside another session's read cuts it there;
+	// the next call goes on from the byte it reached, and reads the
+	// sessions the cut sweep did not reach from their start.
+	const limit = 250 * time.Millisecond
+	within := func(o *Options) { o.Deadline = time.Now().Add(limit) }
+	onCold = func() { time.Sleep(limit + 50*time.Millisecond) }
+	fig = e2.fold(t, s0, within)
+	onCold = nil
+	if fig.Floor != Deadline|DayIncomplete || fig.SessionFloor != 0 {
+		t.Errorf("a sweep cut inside a session's read: %+v", fig)
+	}
+	want := 5 * 120 * cost(t, modelA, u)
+	if fig.Day <= 120*cost(t, modelA, u) || fig.Day >= 2*120*cost(t, modelA, u) {
+		t.Errorf("a sweep cut inside its first session: day %d, want part of one session's on top of s-0's", fig.Day)
+	}
+	if n := countCold(func() {
+		if fig = e2.fold(t, s0, within); fig.Floor != 0 || fig.Day != want {
+			t.Errorf("after the sweep finished: %+v, want day %d", fig, want)
+		}
+	}); n != 3 {
+		t.Errorf("the next sweep read %d sessions from their start, want 3 (the cut one goes on)", n)
+	}
+}
+
+// TestSweepDeadlineBetweenSessions (B4, the review of 2026-12-14): the
+// sweep looks at the clock before each session, not only after every MiB
+// read, so many small sessions, or many with no news, cannot hold a call
+// past its deadline. What the sessions folded before the cut gave is kept:
+// the next call reads only the others.
+func TestSweepDeadlineBetweenSessions(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	mine := e.session("-p", "s-0")
+	u := use{in: 5, out: 100}
+	c.put(t, mine, asst(noon, "msg_s0", modelA, u))
+	if fig := e.fold(t, mine); fig.Floor != 0 {
+		t.Fatalf("the first fold: %+v", fig)
+	}
+	const n = 6
+	for i := 1; i <= n; i++ {
+		c.put(t, e.session("-q", fmt.Sprintf("s-%d", i)), asst(noon, fmt.Sprintf("msg_%d", i), modelA, u))
+	}
+	// The second session the sweep reads from its start takes the call past
+	// its deadline; each read is far below the MiB after which a read looks
+	// at the clock.
+	const limit = 250 * time.Millisecond
+	within := func(o *Options) { o.Deadline = time.Now().Add(limit) }
+	cold := 0
+	onCold = func() {
+		if cold++; cold == 2 {
+			time.Sleep(limit + 50*time.Millisecond)
+		}
+	}
+	fig := e.fold(t, mine, withSweep, within)
+	onCold = nil
+	if cold != 2 || fig.Floor != Deadline|DayIncomplete || fig.SessionFloor != 0 || fig.Day != 3*cost(t, modelA, u) {
+		t.Errorf("a sweep past its deadline: read %d sessions, %+v", cold, fig)
+	}
+	// the next call goes on from there
+	if got := countCold(func() {
+		if fig := e.fold(t, mine, withSweep, within); fig.Floor != 0 || fig.Day != (n+1)*cost(t, modelA, u) {
+			t.Errorf("the next sweep: %+v", fig)
+		}
+	}); got != n-2 {
+		t.Errorf("the next sweep read %d sessions from their start, want the %d the cut one did not", got, n-2)
+	}
+	// every session is up to date: a pass that reads nothing is cut too
+	onListed = func() { time.Sleep(limit + 50*time.Millisecond) }
+	defer func() { onListed = nil }()
+	if fig := e.fold(t, mine, withSweep, within); fig.Floor != Deadline|DayIncomplete || fig.SessionFloor != 0 {
+		t.Errorf("a pass with no news past its deadline: %+v", fig)
+	}
+}
+
+// TestSweepDeadlineInListing (A4, the review of 2026-12-14): the sweep's
+// listing looks at the clock before each project dir, so a projects dir of
+// many sessions, none of today, cannot hold a call past its deadline. The
+// figure carries Deadline and DayIncomplete, the session's own figure is
+// whole, and the cut sweep records nothing in the ledger.
+func TestSweepDeadlineInListing(t *testing.T) {
+	e := newEnv(t)
+	c := newClock()
+	mine := e.session("-p", "s-0")
+	u := use{in: 5, out: 100}
+	c.put(t, mine, asst(noon, "msg_s0", modelA, u))
+	old := noon.Add(-72 * time.Hour)
+	for i := 0; i < 3; i++ {
+		p := e.session(fmt.Sprintf("-old%d", i), fmt.Sprintf("o-%d", i))
+		c.put(t, p, asst(old, fmt.Sprintf("msg_o%d", i), modelA, u))
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fig := e.fold(t, mine); fig.Floor != 0 || fig.Day != cost(t, modelA, u) {
+		t.Fatalf("the first fold: %+v", fig)
+	}
+	lines := e.sweptLines(t, noon)
+	past := func(o *Options) { o.Deadline = time.Now().Add(-time.Hour) }
+	if fig := e.fold(t, mine, withSweep, past); fig.Floor != Deadline|DayIncomplete || fig.SessionFloor != 0 || fig.Day != cost(t, modelA, u) {
+		t.Errorf("a listing past its deadline: %+v", fig)
+	}
+	if fig, err := Today(e.opts(withSweep, past)); err != nil || fig.Floor != Deadline|DayIncomplete || fig.Day != cost(t, modelA, u) {
+		t.Errorf("Today, a listing past its deadline: %+v err %v", fig, err)
+	}
+	if got := e.sweptLines(t, noon); strings.Join(got, "|") != strings.Join(lines, "|") {
+		t.Errorf("sweep lines %q after cut sweeps, want them unchanged: %q", got, lines)
+	}
+	if fig := e.fold(t, mine, withSweep); fig.Floor != 0 {
+		t.Errorf("a sweep with time left: %+v", fig)
 	}
 }
 
