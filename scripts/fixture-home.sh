@@ -20,10 +20,12 @@
 #                                  fixture A, the scrubbed real session
 #                                  (internal/transcript/testdata/e2e-canary)
 #   home/.config/watchdeck/overrides.yaml
-#                                  version 2: the canary-basic auto_allow grant (as in
-#                                  the capture), the rule fixture-prod-db (ask) and a
-#                                  one-hour pause of persistence/crontab from 10 minutes
-#                                  before --now (written by fixture-sessions.py)
+#                                  version 2: a spend budget (5.00 a session, 50.00 a
+#                                  day, warning at 80%), the canary-basic auto_allow
+#                                  grant (as in the capture), the rule fixture-prod-db
+#                                  (ask), a one-hour pause of persistence/crontab from
+#                                  10 minutes before --now and a budget extra of 2.50
+#                                  for session A (written by fixture-sessions.py)
 #   home/.claude/settings.json     testdata's, plus the person's own Claude Code rule
 #                                  permissions.deny Bash(npm publish *)
 #   home/.claude/projects/-Users-you-proj/e0000000-....jsonl
@@ -33,6 +35,13 @@
 #                                  fixture-prod-db, one deny by Bash(npm publish *)
 #                                  through the hook; its four activity records are in
 #                                  the log
+#   home/.claude/projects/-Users-you-work-{api,web,data}/b5000000-....jsonl
+#                                  the spend budget's sessions (Plan 11), synthetic,
+#                                  ended 19 to 40 minutes before --now: S stopped at
+#                                  its session cap, W warned, U partly from a model
+#                                  with no list price; their budget records are in the
+#                                  log (an item each on Home), and the dashboard's day
+#                                  figure counts them
 #   home/.local/state/watchdeck/activity.jsonl
 #                                  internal/mapmodel/testdata/activity-a.jsonl with
 #                                  transcript_path pointed at the copy above (mode 0600),
@@ -253,7 +262,7 @@ python3 -I "$repo/scripts/fixture-sessions.py" --home "$home" --many "$many" --l
   --overrides "$home/.config/watchdeck/overrides.yaml" \
   --claude-settings "$home/.claude/settings.json"
 
-summary="# sessions: A live, B ended, C ended (deny capture), L ended (Plan 08), +$many ended, +$live live"
+summary="# sessions: A live, B ended, C ended (deny capture), L ended (Plan 08), S W U ended (budget), +$many ended, +$live live"
 if [ "$installed" = 1 ] || [ -n "$src_bin" ]; then
   # The hooks name the binary's path, so it always lives in OUTDIR/bin: a
   # $WATCHDECK_BIN under the real home would put a login path into the

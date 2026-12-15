@@ -37,12 +37,25 @@ smallest home shows them):
            deny rule Bash(npm publish *) refused through the hook. The token
            is fake and built by concatenation here, so no file in the repo
            holds a whole key shape (the generated home does, by design).
---overrides PATH   rewritten as a version 2 policy file: the canary-basic
+           The spend budget (Plan 11): sessions S, W and U
+           (b5000000-0000-4000-8000-00000000000{1,2,3}, ended, in
+           /Users/you/work/api, web and data, 26 to 19, 34 to 27 and 40 to
+           34 minutes before --now). Every message of S and W costs
+           0.420024 at list prices: S was warned at 80% of its 5.00 cap at
+           its tenth message and stopped at its twelfth (the refused tool
+           call ends the session); W was warned at its tenth and ended with
+           a reply. U's first two messages are priced, its later ones come
+           from a model with no list price, so its spend is only a floor.
+           Their budget records are in the log, older than the two records
+           fixture-home.sh stamps, so Home's first row stays the pack ask.
+--overrides PATH   rewritten as a version 2 policy file: a budget of 5.00 a
+           session and 50.00 a day with the warning at 80%, the canary-basic
            auto_allow grant fixture-home.sh has always written, the rule
-           fixture-prod-db (ask), and one temporary entry pausing the
-           built-in rule persistence/crontab from 10 minutes before --now
-           to 50 minutes after it (in force when the home is walked right
-           after it is built; ignored once it has ended).
+           fixture-prod-db (ask), one temporary entry pausing the built-in
+           rule persistence/crontab from 10 minutes before --now to 50
+           minutes after it (in force when the home is walked right after it
+           is built; ignored once it has ended), and one budget extra of 2.50
+           for session A from an hour before --now, for 8 hours.
 --claude-settings PATH   gains permissions.deny Bash(npm publish *), the
            person's own Claude Code rule (no watchdeck ledger claim).
 
@@ -694,13 +707,137 @@ def build_extras(now, home_projects):
     return life, acts
 
 
+# The spend budget (Plan 11): the user file's caps, one extra in force and
+# three sessions the hook would have written budget records for.
+BUDGET_SESSION = "5.00"
+BUDGET_DAY = "50.00"
+BUDGET_WARN = 80
+BUDGET_EXTRA = "2.50"  # for session A, added an hour before --now
+SESSION_S = "b5000000-0000-4000-8000-000000000001"  # stopped at its session cap
+SESSION_W = "b5000000-0000-4000-8000-000000000002"  # warned at 80% of it
+SESSION_U = "b5000000-0000-4000-8000-000000000003"  # a model with no list price
+UNPRICED_MODEL = "claude-unlisted-model"
+# One message's usage, priced for claude-opus-5-5 (internal/pricing: 4 and 20
+# dollars a million tokens in and out, a cache read at 0.05 and a one-hour
+# cache write at 2 times the input price): 6 in, 19,400 out, 80,000 read and
+# 2,000 written is 24 + 388,000 + 16,000 + 16,000 = 420,024 micro-dollars, a
+# whole number, so the records below carry exactly what the hook would count.
+# The prompt (82,006 tokens) stays under tally.LongPromptTokens.
+BUDGET_MSG_MICRO = 420024
+
+
+def budget_usage():
+    return {"input_tokens": 6, "output_tokens": 19400, "cache_read_input_tokens": 80000,
+            "cache_creation_input_tokens": 2000,
+            "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 2000},
+            "service_tier": "standard", "speed": "standard"}
+
+
+def build_budget(now, home_projects):
+    """Sessions S, W and U (written here) and their lifecycle and budget
+    records (returned). Every message of S and W costs BUDGET_MSG_MICRO, so
+    S passes 80% of the 5.00 session cap at its tenth message (a warning)
+    and reaches it at its twelfth, whose tool call the hook refused (the
+    turn ends there); W is warned at its tenth and ends with a reply. U's
+    first two messages are priced, its third is from a model with no list
+    price, so the hook records that its spend is only a floor."""
+    base = now.replace(microsecond=0)
+    life, acts = [], []
+    plans = [
+        # sid, project, minutes before now it starts, seconds between messages, prompt
+        (SESSION_U, "data", 40, 50, "Summarise last week's import errors from the data loader logs"),
+        (SESSION_W, "web", 34, 38, "Tighten the spacing of the settings form and check it in the preview"),
+        (SESSION_S, "api", 26, 30, "Port the billing tests to the new fixtures and run them until they pass"),
+    ]
+    for sid, proj, ago, step, prompt in plans:
+        cwd = "/Users/you/work/" + proj
+        start = base - dt.timedelta(minutes=ago)
+        pdir = os.path.join(home_projects, escape_project_dir(cwd))
+        main = os.path.join(pdir, sid + ".jsonl")
+        n = [0]
+        rows = []
+        last = [None]
+
+        def add(at, row, sid=sid, cwd=cwd, start=start, n=n, rows=rows, last=last):
+            n[0] += 1
+            u = sid[:24] + "%012x" % (int(sid[-12:], 16) * 0x1000 + n[0])
+            r = {"parentUuid": last[0], "isSidechain": False}
+            r.update(row)
+            r.update({"uuid": u, "timestamp": iso_ms(start + dt.timedelta(seconds=at)), "userType": "external",
+                      "entrypoint": "cli", "cwd": cwd, "sessionId": sid, "version": VERSION, "gitBranch": "main"})
+            rows.append(r)
+            last[0] = u
+
+        def rec(at, k, tool, **kw):
+            r = {"v": 1, "harness": "claude-code", "kind": "budget", "session_id": sid, "tool_use_id": "toolu_01Budget%s%04d" % (sid[-1], k),
+                 "transcript_path": main, "permission_mode": "default", "cwd": cwd, "tool_name": tool,
+                 "ts": iso_ms(start + dt.timedelta(seconds=at, milliseconds=40))}
+            r.update(kw)
+            acts.append(r)
+
+        def message(at, k, model, content, stop):
+            mid = "msg_01Budget%s%04d" % (sid[-1], k)
+            msg = {"model": model, "id": mid, "type": "message", "role": "assistant", "content": content,
+                   "stop_reason": stop, "usage": budget_usage()}
+            add(at, {"type": "assistant", "requestId": "req_01Budget%s%04d" % (sid[-1], k), "message": msg})
+
+        tools = [("Read", {"file_path": cwd + "/README.md"}), ("Grep", {"pattern": "fixture", "path": cwd}),
+                 ("Bash", {"command": "go test ./...", "description": "Run the tests"}),
+                 ("Edit", {"file_path": cwd + "/src/server.go", "old_string": "timeout = 5", "new_string": "timeout = 30"})]
+        add(0, {"type": "user", "message": {"role": "user", "content": prompt}})
+        calls = {SESSION_S: 12, SESSION_W: 10, SESSION_U: 3}[sid]
+        at = 0
+        for k in range(1, calls + 1):
+            at = k * step
+            tool, inp = tools[(k - 1) % len(tools)]
+            model = UNPRICED_MODEL if sid == SESSION_U and k == 3 else MODELS[0]
+            tid = "toolu_01Budget%s%04d" % (sid[-1], k)
+            message(at, k, model, [{"type": "tool_use", "id": tid, "name": tool, "input": inp}], "tool_use")
+            spent = k * BUDGET_MSG_MICRO
+            refused = sid == SESSION_S and k == calls
+            if sid in (SESSION_S, SESSION_W) and k == 10:
+                rec(at, k, tool, event="warn", scope="session", spent_micro=spent, cap_micro=5000000)
+            if refused:
+                rec(at, k, tool, event="stop", scope="session", spent_micro=spent, cap_micro=5000000)
+            if sid == SESSION_U and k == 3:
+                rec(at, k, tool, event="unknown", scope="session", spent_micro=2 * BUDGET_MSG_MICRO, cap_micro=5000000, floor="unpriced")
+            content = "watchdeck: spend budget reached; this call was not run and the turn ends here." if refused else tool_output(tool, inp)
+            res = {"tool_use_id": tid, "type": "tool_result", "content": content}
+            if refused:
+                res["is_error"] = True
+            add(at + 2, {"type": "user", "message": {"role": "user", "content": [res]}})
+        if sid != SESSION_S:  # S's turn ended at the refused call
+            at += step
+            model = UNPRICED_MODEL if sid == SESSION_U else MODELS[0]
+            message(at, calls + 1, model, [{"type": "text", "text": "Done: the changes are in and the checks pass."}], "end_turn")
+        end = start + dt.timedelta(seconds=at + 2)
+        write_lines(main, rows)
+        set_mtime(main, end)
+        life += [
+            {"v": 1, "kind": "start", "ts": iso_ms(start - dt.timedelta(seconds=2)), "session_id": sid,
+             "transcript_path": main, "cwd": cwd, "source": "startup"},
+            {"v": 1, "kind": "end", "ts": iso_ms(end + dt.timedelta(seconds=3)), "session_id": sid,
+             "transcript_path": main, "cwd": cwd, "reason": "other"},
+        ]
+    return life, acts
+
+
 def write_overrides(path, now):
     added = now.replace(microsecond=0) - dt.timedelta(minutes=10)
     until = added + dt.timedelta(hours=1)
     tid = "t-%08x" % fnv32a(["rule", PAUSED_RULE, "", "", rfc3339(added)])
+    # the budget extra for session A: added an hour ago, for the rest of the
+    # session (8 hours at most)
+    x_added = now.replace(microsecond=0) - dt.timedelta(hours=1)
+    x_until = x_added + dt.timedelta(hours=8)
+    xid = "t-%08x" % fnv32a(["budget_extra", "", "", SESSION_A, rfc3339(x_added)])
     text = (
         "# watchdeck user overrides (fixture). Edited by `watchdeck allow`; hand edits are fine.\n"
         "version: 2\n"
+        "budget:\n"
+        "  session: %s\n"
+        "  day: %s\n"
+        "  warn: %d\n"
         "rules:\n"
         "  - {id: %s, tool: Bash, match: {literals: [prod-db.example.invalid]}, action: ask}\n"
         "subjects:\n"
@@ -711,7 +848,14 @@ def write_overrides(path, now):
         "    rule: \"%s\"\n"
         "    until: \"%s\"\n"
         "    added: \"%s\"\n"
-    ) % (USER_RULE, tid, PAUSED_RULE, rfc3339(until), rfc3339(added))
+        "  - id: \"%s\"\n"
+        "    kind: budget_extra\n"
+        "    session: \"%s\"\n"
+        "    extra: %s\n"
+        "    until: \"%s\"\n"
+        "    added: \"%s\"\n"
+    ) % (BUDGET_SESSION, BUDGET_DAY, BUDGET_WARN, USER_RULE, tid, PAUSED_RULE, rfc3339(until), rfc3339(added),
+         xid, SESSION_A, BUDGET_EXTRA, rfc3339(x_until), rfc3339(x_added))
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with open(fd, "w", encoding="utf-8") as f:
         f.write(text)
@@ -773,6 +917,9 @@ def main():
         activity += act
 
     l, act = build_extras(now, home_projects)
+    life += l
+    activity += act
+    l, act = build_budget(now, home_projects)
     life += l
     activity += act
     write_overrides(a.overrides, now)
