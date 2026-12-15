@@ -89,7 +89,7 @@ jobs:
     # scripts/test-budget-e2e.sh: budget-e2e.sh's refusal, flags and
     # --check, with a claude stub first on PATH that no case may reach, then
     # its real mode against a stand-in for claude that makes no API call;
-    # a temp HOME; nine cases, about 20 s. The real run is by hand only.
+    # a temp HOME; thirteen cases, about 50 s. The real run is by hand only.
     strategy:
       fail-fast: false
       matrix:
