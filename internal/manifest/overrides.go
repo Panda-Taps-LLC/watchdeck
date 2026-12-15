@@ -131,7 +131,8 @@ func parseOverrides(b []byte, project bool) (Overrides, error) {
 // ParseProjectPolicyFile is ParsePolicyFile for a project's
 // .watchdeck.yaml: a temporary: list is refused (only the user file may
 // loosen anything for a while), and a budget block needs no cap (its day
-// and warn are ignored by internal/policy, which reports them).
+// and warn are ignored by internal/policy, which reports them). The result
+// has Project set.
 func ParseProjectPolicyFile(b []byte) (PolicyFile, error) {
 	f, err := parsePolicyFile(b, true)
 	if err != nil {
@@ -140,6 +141,7 @@ func ParseProjectPolicyFile(b []byte) (PolicyFile, error) {
 	if len(f.Temporary) > 0 {
 		return PolicyFile{}, errProjectTemporary()
 	}
+	f.Project = true
 	return f, nil
 }
 

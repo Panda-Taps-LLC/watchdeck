@@ -90,6 +90,13 @@ type PolicyFile struct {
 	// Temporary is the temporary: list (Plan 08, temporary.go); user file
 	// only, file order, expired entries included until the next save.
 	Temporary []Temporary
+	// Project is true for a file read under a project's rules
+	// (ParseProjectPolicyFile; policy.LoadProjectFile, an absent file
+	// included): internal/policy checks a write to it with those rules (a
+	// budget block needs no cap, a temporary: list is refused). It is not
+	// part of the file's text, and the policy cache does not store it (the
+	// cache's project layer says which file it holds).
+	Project bool `json:"-"`
 }
 
 // Toggle is an entry under packs or rule_overrides, the shape of
@@ -197,7 +204,7 @@ func EmptyOverride(o Override) bool { return emptyOverride(o) }
 
 // Clone deep-copies a PolicyFile.
 func (f PolicyFile) Clone() PolicyFile {
-	out := PolicyFile{Version: f.Version, Mode: f.Mode, Budget: f.Budget.clone(), Defaults: f.Defaults.clone()}
+	out := PolicyFile{Version: f.Version, Mode: f.Mode, Budget: f.Budget.clone(), Defaults: f.Defaults.clone(), Project: f.Project}
 	out.Packs = cloneToggles(f.Packs)
 	out.RuleOverrides = cloneToggles(f.RuleOverrides)
 	for _, r := range f.Rules {

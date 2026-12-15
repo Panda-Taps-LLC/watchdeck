@@ -57,10 +57,18 @@ func (b Budget) WarnPerMille() int {
 	return b.WarnPercent * 10
 }
 
-// Validate reports whether b is a block the parser would accept: at least
-// one cap, each set cap an amount money.ParseUSD can return, the warning
-// percent absent or 1..99. Errors name the field and the rule only.
-func (b Budget) Validate() error {
+// Validate reports whether b is a block the parser would accept in the
+// user file: at least one cap, each set cap an amount money.ParseUSD can
+// return, the warning percent absent or 1..99. Errors name the field and
+// the rule only.
+func (b Budget) Validate() error { return b.validate(false) }
+
+// ValidateProject is Validate for a project's .watchdeck.yaml, where the
+// parser accepts a block without a cap (convertBudget): every value is
+// checked the same way.
+func (b Budget) ValidateProject() error { return b.validate(true) }
+
+func (b Budget) validate(project bool) error {
 	if b.SessionMicro != 0 && !money.ValidUSD(b.SessionMicro) {
 		return errors.New("budget.session: " + budgetUSDRule)
 	}
@@ -70,7 +78,7 @@ func (b Budget) Validate() error {
 	if b.WarnPercent != 0 && (b.WarnPercent < 1 || b.WarnPercent > 99) {
 		return errors.New("budget.warn: " + budgetWarnRule)
 	}
-	if b.SessionMicro == 0 && b.DayMicro == 0 {
+	if !project && b.SessionMicro == 0 && b.DayMicro == 0 {
 		return errors.New(budgetNeedsCap)
 	}
 	return nil

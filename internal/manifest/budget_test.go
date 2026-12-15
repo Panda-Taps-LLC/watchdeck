@@ -247,6 +247,26 @@ func TestBudgetCloneIsDeep(t *testing.T) {
 	if (PolicyFile{}).Clone().Budget != nil {
 		t.Fatal("Clone invented a Budget")
 	}
+	// Project survives a Clone too: policy.Apply checks the clone with
+	// the project rules (fix wave R47 b).
+	if !(PolicyFile{Project: true}).Clone().Project || (PolicyFile{}).Clone().Project {
+		t.Fatal("Clone does not keep Project")
+	}
+}
+
+// TestProjectParserMarksTheFile (fix wave R47 b): a file read by the
+// project parser says so, version 1 and 2 alike; the user parsers never
+// set it.
+func TestProjectParserMarksTheFile(t *testing.T) {
+	for _, src := range []string{"version: 2\nbudget: {warn: 50}\n", "version: 2\n", "version: 1\nskills:\n  pdf:\n    network: localhost\n"} {
+		f, err := ParseProjectPolicyFile([]byte(src))
+		if err != nil || !f.Project {
+			t.Errorf("%q: project parse Project=%v err %v", src, f.Project, err)
+		}
+		if u, err := ParsePolicyFile([]byte(src)); err == nil && u.Project {
+			t.Errorf("%q: the user parser set Project", src)
+		}
+	}
 }
 
 func TestBudgetValidate(t *testing.T) {
@@ -280,6 +300,24 @@ func TestBudgetValidate(t *testing.T) {
 	}
 	if got := (Budget{DayMicro: 100}).WarnPerMille(); got != 800 {
 		t.Errorf("default WarnPerMille %d", got)
+	}
+	// ValidateProject is the project parser's rule (fix wave R47 b): no
+	// cap is needed, every value is checked the same way.
+	for _, c := range []struct {
+		b    Budget
+		want string
+	}{
+		{Budget{}, ""},
+		{Budget{WarnPercent: 50}, ""},
+		{Budget{DayMicro: 100}, ""},
+		{Budget{SessionMicro: 50}, "budget.session: "},
+		{Budget{DayMicro: 1_000_001}, "budget.day: "},
+		{Budget{WarnPercent: 100}, "budget.warn: "},
+	} {
+		err := c.b.ValidateProject()
+		if (c.want == "") != (err == nil) || (err != nil && !strings.HasPrefix(err.Error(), c.want)) {
+			t.Errorf("ValidateProject %+v: err %v, want %q", c.b, err, c.want)
+		}
 	}
 	if got := (Budget{DayMicro: 100, WarnPercent: 55}).WarnPerMille(); got != 550 {
 		t.Errorf("WarnPerMille %d", got)

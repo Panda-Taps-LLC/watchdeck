@@ -145,6 +145,7 @@ func fromDoc(now time.Time, doc cacheDoc, rebuilt bool) Loaded {
 	}
 	if doc.ProjectFile != nil {
 		project.File, project.Exists = *doc.ProjectFile, true
+		project.File.Project = true // not stored: the layer says it (LoadProjectFile sets it)
 	}
 	p, warns := NewAt(now, user, project)
 	l := Loaded{Policy: p, Warnings: warns, Rebuilt: rebuilt}
