@@ -895,7 +895,8 @@ function rulesPage() {
           B.extra(t.extra_usd),
           [
             h("span", null, C.temp.untilSession(endTime(t.until))),
-            sid ? h("a", { class: "budget-session", href: "#/sessions/" + encodeURIComponent(sid), "aria-label": B.openSessionLabel(sid.slice(0, 8)) }, B.openSession) : null,
+            // In a span: the meta line's separator dot goes before the span, not inside the link.
+            sid ? h("span", null, h("a", { class: "budget-session", href: "#/sessions/" + encodeURIComponent(sid), "aria-label": B.openSessionLabel(sid.slice(0, 8)) }, B.openSession)) : null,
           ],
           null,
           budgetBtn(C.temp.end, () => endExtra(t), C.temp.endLabel(t.sentence)),
