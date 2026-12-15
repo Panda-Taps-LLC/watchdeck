@@ -11,7 +11,8 @@
 # over 400 KB. Nothing is resized or quantized. The --now value is printed
 # first; docs/images/README.md records it. --only NAME (repeatable) takes
 # and copies only the named shots, so adding one image does not retake the
-# others; an unknown name exits 2.
+# others; an unknown name exits 2. Every --only goes before OUTDIR: a word
+# after OUTDIR, or an unknown option, exits 2 before anything is taken.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,10 +20,16 @@ only=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) [ $# -ge 2 ] && [ -n "$2" ] || { echo "screenshots: --only needs a name" >&2; exit 2; }; only+=("$2"); shift 2 ;;
+    -*) echo "screenshots: unknown option $1 (usage: screenshots.sh [--only NAME]... [OUTDIR])" >&2; exit 2 ;;
     *) break ;;
   esac
 done
 dir=${1:-}
+if [ $# -gt 1 ]; then
+  shift
+  echo "screenshots: unexpected words after OUTDIR: $* (every --only goes before OUTDIR)" >&2
+  exit 2
+fi
 limit=409600
 # Each image and the shot that takes it, in order.
 shots=(
