@@ -300,3 +300,41 @@ func TestBudgetSessionCapSaysAProjectMayLowerIt(t *testing.T) {
 		t.Error("rules.js does not give the session row the project hint while a budget is set")
 	}
 }
+
+// TestBudgetDollarsFollowTheCap (Plan 11 review E6): a spend beside a cap
+// shows as many decimals as the cap has, at least two (a $0.001 cap is not
+// "About $0.00 of its $0.001"), still cut down, never rounded up; and, like
+// the caps (money.FormatUSD), with no thousands commas. Every spend shown
+// beside a cap is given that cap.
+func TestBudgetDollarsFollowTheCap(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	fn := regexp.MustCompile(`(?s)\nexport function dollars\(micro, cap = ""\) \{\n.*?\n\}\n?`).FindString(cp + "\n")
+	if fn == "" {
+		t.Fatal(`copy.js has no dollars(micro, cap = "")`)
+	}
+	for _, want := range []string{
+		`Math.min(4, Math.max(2, `, // decimals: the cap's, from 2 to 4
+		`Math.floor(micro / unit)`, // cut down
+	} {
+		if !strings.Contains(fn, want) {
+			t.Errorf("dollars lacks %q:\n%s", want, fn)
+		}
+	}
+	if strings.Contains(fn, "toLocale") {
+		t.Errorf("dollars still writes thousands commas, which no cap has:\n%s", fn)
+	}
+	home := staticSrc(t, "static/home.js")
+	for _, want := range []string{`const spent = dollars(b.spent_micro, b.cap_usd);`, `const spent = dollars(t.spent_micro, cap);`} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home.js lacks %q", want)
+		}
+	}
+	if !strings.Contains(staticSrc(t, "static/rules.js"), `T.line(dollars(t.spent_micro, cap), cap, floor)`) {
+		t.Error("rules.js does not give today's spend the day cap's decimals")
+	}
+	for _, f := range []string{"static/home.js", "static/rules.js"} {
+		if m := regexp.MustCompile(`\bdollars\([^,()]*\)`).FindString(staticSrc(t, f)); m != "" {
+			t.Errorf("%s calls %s without the cap beside it", f, m)
+		}
+	}
+}

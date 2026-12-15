@@ -1255,14 +1255,21 @@ export function scopeLabel(scope, file, home = homeDir) {
 }
 
 /**
- * dollars(micro): micro-dollars as the dollars a sentence shows after its
- * "$": cents, cut down and never rounded up (a spend that is only a floor
- * must not read higher), with thousands commas: 15440397 → "15.44". ""
- * for anything that is not a non-negative number. Caps keep the user
- * file's own text (the routes' *_usd fields); this is for spend figures.
+ * dollars(micro, cap): micro-dollars as the dollars a sentence shows after
+ * its "$", for a spend figure shown beside cap, the route's *_usd text of
+ * that cap ("" when there is none). As many decimals as the cap has, at
+ * least two and at most four, so a spend is never "0.00" of a "0.001" cap;
+ * cut down and never rounded up (a spend that is only a floor must not
+ * read higher); and no thousands commas, the way the caps are written
+ * (money.FormatUSD): 15440397 → "15.44", 1200 beside "0.001" → "0.001",
+ * 1234567890 beside "2000.00" → "1234.56". "" for anything that is not a
+ * non-negative number. Caps keep the user file's own text.
  */
-export function dollars(micro) {
+export function dollars(micro, cap = "") {
   if (typeof micro !== "number" || !Number.isFinite(micro) || micro < 0) return "";
-  const cents = Math.floor(micro / 10_000);
-  return (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const frac = /\.(\d+)$/.exec(String(cap || ""));
+  const digits = Math.min(4, Math.max(2, frac ? frac[1].length : 0));
+  const unit = 10 ** (6 - digits); // micro-dollars in the last digit shown
+  const s = String(Math.floor(micro / unit)).padStart(digits + 1, "0");
+  return s.slice(0, -digits) + "." + s.slice(-digits);
 }

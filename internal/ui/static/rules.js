@@ -867,7 +867,8 @@ function rulesPage() {
     if (!budget.set) return null;
     if (!t) return has(T.reason, budget.today_reason) ? h("span", null, T.reason[budget.today_reason]) : null;
     const floor = (t.floor || []).length > 0;
-    return h("span", { title: T.title }, T.line(dollars(t.spent_micro), budget.day_micro > 0 ? budget.day_usd : "", floor) + (t.incomplete ? T.incomplete : ""));
+    const cap = budget.day_micro > 0 ? budget.day_usd : "";
+    return h("span", { title: T.title }, T.line(dollars(t.spent_micro, cap), cap, floor) + (t.incomplete ? T.incomplete : ""));
   }
 
   /** budgetBlock(): the Spend budget group: state, caps, warning point, extras in force, Turn off. */

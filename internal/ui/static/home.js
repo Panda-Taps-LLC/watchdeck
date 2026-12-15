@@ -137,7 +137,7 @@ function budgetWhy(it) {
   const b = it.budget || {};
   const words = (b.floor || []).map((w) => (has(B.floorWords, w) ? B.floorWords[w] : B.floorWords.other));
   const lines = [];
-  const spent = dollars(b.spent_micro);
+  const spent = dollars(b.spent_micro, b.cap_usd);
   if (b.event === "unknown") lines.push(B.counted(spent, b.cap_usd));
   else lines.push((b.scope === "day" ? B.spentDay : B.spent)(spent, b.cap_usd, words.length > 0));
   if (words.length) lines.push(B.floorLine([...new Set(words)]));
@@ -862,7 +862,7 @@ function homePage() {
     }
     const floor = (t.floor || []).length > 0;
     const cap = b.day_micro > 0 ? b.day_usd : "";
-    const spent = dollars(t.spent_micro);
+    const spent = dollars(t.spent_micro, cap);
     const text = T.line(spent, cap, floor) + (t.incomplete ? T.incomplete : "") + (b.paused_until ? T.paused(fmt.time(b.paused_until)) : "");
     // No aria-label: the link's name is the text shown, pause and all; the title describes it.
     replace(n.today, h("a", { class: "home-today-link", href: "#/rules/budget", title: T.title }, text));
