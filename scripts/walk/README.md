@@ -80,6 +80,20 @@ miss is an error on that route. The checks need the fixture parts that
 (an intent) not shown"); that was run once on 2026-10-24 to show the checks
 are not vacuous.
 
+The spend budget (Plan 11) adds checks on both routes. Home must show
+today's figure ("Today …", a link to Rules, waited for up to 20 s) and the
+fixture's three budget rows: the stopped session's and the warned session's
+buttons read "Allow $5.00 more for this session…" and "Allow $5.00 more…",
+and the row whose spend could not be counted in full reads "Not now…".
+Rules must show the Spend budget group: the state row "The budget is on."
+with today's figure, the session cap at $5.00 and the day cap at $50.00 each
+with Change…, the warning point at 80%, and the extra of $2.50 with its
+session link. A plain `scripts/walk.sh` (no `--installed`) also misses the
+"Let it through…" row: that row is a skill request of session A whose record
+is outside the 7-day window without `installed_at`; it did so before Plan 11
+too (checked against the tree before it on 2026-12-15). The workflow and the
+closing runs pass `--many 400 --live 3 --installed`.
+
 It prints a table of route, final hash and errors. Exit 1 on any error in any
 mode, or on an old hash that did not change. Exit 2 on a setup problem. It
 does not check page content beyond the checks above and what the modes below
@@ -121,7 +135,17 @@ parts: on Home, after the dismiss, an "Allow … for this session" button opens
 its confirm (focus on Cancel) and Escape gives focus back; on Rules, after the
 switch steps, the Remove of a row that is part of an intent opens a confirm
 with the lesser "Only this rule" button showing, and Escape gives focus back.
-Neither confirm is accepted. A `focus` step focuses its element again on
+Neither confirm is accepted. The spend budget (Plan 11) adds writes that end
+where they started: on Home the stopped session's sheet opens on "This
+session" (its filled button "Allow $5.00 more for this session"), "An hour"
+turns that button into "Pause the budget for an hour", the sheet has no
+"Don't show this again"; the allow is then written and undone from its
+toast (focus on the Needs heading, the row back); the row whose spend could
+not be counted opens a sheet whose one answer is "Not now". On Rules the
+session cap's Change… opens the confirm with focus in the amount and "Remove
+this cap" showing, Escape gives focus back, then 6 and 5 are saved in turn
+(focus on the row's button, whose label names the new amount), and the
+budget is paused and resumed (focus on Resume, then on Pause for an hour). A `focus` step focuses its element again on
 every poll, because Home re-renders Needs you after the dismiss. A failure prints the route, the step, what was
 expected and the element that had focus; the rest of that route is marked
 not run. An empty script, or a route with no steps, fails the pass.
@@ -132,8 +156,12 @@ A shot is exactly `NAME=ROUTE`, `NAME=ROUTE@dark`, `NAME=ROUTE#STATE` or
 `NAME=ROUTE@dark#STATE`, where STATE is `confirm-open` (Enter on the first
 Needs row's Add rule), `chips-filtered` (the map's Auto check chip turned
 off), `fit` (the map's Fit to view button pressed), `try-open` (the Rules
-page's try box with `curl https://example.com` tried) or `leak-row` (Home's
-first "Secret seen" row scrolled to the middle of the view). Anything else, such as an unknown state or `#STATE@dark`, exits 2
+page's try box with `curl https://example.com` tried), `leak-row` (Home's
+first "Secret seen" row scrolled to the middle of the view), `cost-column`
+(the Sessions list's Cost header at the top), `rules-budget` (the Rules
+page's Spend budget group scrolled to the top, once today's figure shows) or
+`home-budget` (the stopped session's decision sheet open over Home, once
+today's figure shows). Anything else, such as an unknown state or `#STATE@dark`, exits 2
 naming the shot. `<A>` or `{A}` in
 the route is the fixture session A, picked by its id (the first live marker
 when A is absent). `<C>` or `{C}` is the deny session C, which `walk.sh`

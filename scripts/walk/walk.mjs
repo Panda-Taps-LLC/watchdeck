@@ -107,7 +107,7 @@ const DEFAULT_SHOTS = [
   "home-leak=#/#leak-row",
   "settings=#/settings",
 ];
-const STATES = ["confirm-open", "chips-filtered", "fit", "try-open", "leak-row", "cost-column"];
+const STATES = ["confirm-open", "chips-filtered", "fit", "try-open", "leak-row", "cost-column", "rules-budget", "home-budget"];
 const SHOT_RE = /^([\w.-]+)=(#\/[^#@]*)(@dark)?(?:#([\w-]+))?$/;
 
 function parseShot(spec) {
@@ -157,12 +157,23 @@ const CHECKS = {
     { name: "a row whose button keeps stopping", sel: "li.home-need", has: "button.need-decide", hasText: "Keep stopping it" },
     { name: "a row whose button lets it through (a while, no rule)", sel: "li.home-need", has: "button.need-decide", hasText: "Let it through" },
     { name: "a row whose button asks next time", sel: "li.home-need", has: "button.need-decide", hasText: "Ask me next time" },
+    // The spend budget (Plan 11): today's figure and the fixture's three items.
+    { name: "today's spend", sel: "a.home-today-link", text: "Today ", timeout: 20000 },
+    { name: "a stopped session's row allows more", sel: 'li.home-need[data-kind="budget"]', text: "was stopped", has: "button.need-decide", hasText: "Allow $5.00 more for this session" },
+    { name: "a warned session's row", sel: 'li.home-need[data-kind="budget"]', text: "has used most of its $5.00 budget", has: "button.need-decide", hasText: "Allow $5.00 more" },
+    { name: "a spend not counted in full only says Not now", sel: 'li.home-need[data-kind="budget"]', text: "could not be counted", has: "button.need-decide", hasText: "Not now" },
   ],
   "#/rules": [
     { name: "a part-of chip (an intent)", sel: "li.rule-row .rule-intent", text: "part of: " },
     { name: "the Temporary notice", sel: ".card.rules-temp", text: "persistence/crontab", has: "button", hasText: "End now" },
     { name: "your own rule's count", sel: "li.rule-row", text: "prod-db.example.invalid", has: ".rule-stat", hasText: "fired 3" },
     { name: "a Claude Code Bash rule's count", sel: "li.rule-row", text: "npm publish", has: ".rule-stat", hasText: "fired 1" },
+    // The spend budget group (Plan 11), after the five groups.
+    { name: "the budget is on, with today's figure", sel: 'li.budget-row[data-budget="state"]', text: "The budget is on.", has: ".rule-meta", hasText: "Today " },
+    { name: "the session cap", sel: 'li.budget-row[data-budget="session"]', text: "$5.00", has: "button", hasText: "Change…" },
+    { name: "the day cap", sel: 'li.budget-row[data-budget="day"]', text: "$50.00", has: "button", hasText: "Change…" },
+    { name: "the warning point", sel: 'li.budget-row[data-budget="warn"]', text: "80%" },
+    { name: "an extra for one session", sel: "li.budget-row", text: "$2.50 more", has: "a.budget-session" },
   ],
 };
 
@@ -350,6 +361,20 @@ async function applyState(page, state) {
     await row.waitFor({ state: "visible", timeout: 20000 });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await page.mouse.move(0, 0); // no hover outline in the picture
+  } else if (state === "rules-budget") {
+    // the Spend budget group at the top of the picture, with today's figure
+    const group = page.locator("section.rules-budget");
+    await group.locator('li.budget-row[data-budget="state"] .rule-meta').waitFor({ state: "visible", timeout: 20000 });
+    await group.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.mouse.move(0, 0); // no hover outline in the picture
+  } else if (state === "home-budget") {
+    // the stopped session's decision sheet, over Home with today's figure
+    await page.locator("a.home-today-link").waitFor({ state: "visible", timeout: 20000 });
+    const decide = page.locator('li.home-need[data-kind="budget"] button.need-decide', { hasText: "Allow $5.00 more for this session" }).first();
+    await decide.waitFor({ state: "visible", timeout: 20000 });
+    await decide.focus();
+    await page.keyboard.press("Enter");
+    await page.locator('dialog.need-sheet[open][data-kind="budget"]').waitFor({ state: "visible", timeout: 3000 });
   } else if (state === "cost-column") {
     // the list of every session, its header row at the top of the picture
     const head = page.locator("th.sx-cost").first();
