@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -496,5 +497,83 @@ func TestDemoGifRefusesEnvOutsideFixture(t *testing.T) {
 	calls := h.uiCalls(t)
 	if len(calls) != 2 || !strings.HasPrefix(calls[0], "ui --no-open --idle 1 --detach") || !strings.HasPrefix(calls[1], "ui --stop") {
 		t.Errorf("inside: exit %d, ui calls %q, want the start and the stop\n%s", r.code, calls, r.output)
+	}
+}
+
+// fixtureAStart is fixture A's start (its sessions.jsonl record): the plain
+// walk's installed_at, so the inbox reads A's own records of 2026-10-13
+// whatever the date.
+const fixtureAStart = "2026-10-13T02:18:30Z"
+
+// TestWalkPinsInboxWithoutLive: without --live the only skill request in
+// the fixture is fixture A's own, recorded on 2026-10-13, which a 7-day
+// inbox window drops as the calendar moves on. walk.sh then has the
+// fixture record installed_at at A's start, so Home's "Let it through" row
+// does not depend on today's date. With --live the live copies carry A's
+// records near --now, and the window is left as it is (the screenshots'
+// fixture is unchanged).
+func TestWalkPinsInboxWithoutLive(t *testing.T) {
+	devScriptsTools(t)
+	for _, c := range []struct {
+		args []string
+		pin  bool
+	}{
+		{nil, true},
+		{[]string{"--many", "3", "--seed", "2"}, true},
+		{[]string{"--live", "1"}, false},
+		{[]string{"--many", "400", "--live", "3", "--installed", "--seed", "7"}, false},
+	} {
+		h := newFixtureScriptHarness(t, "walk.sh")
+		r := runDevScript(t, h.root, append(h.env, "STUB_FIXTURE=inside"), "walk.sh", c.args...)
+		got := strings.TrimSpace(readLog(t, h.fixLog))
+		pinned := strings.Contains(" "+got+" ", " --installed-at "+fixtureAStart+" ")
+		if r.code != 0 || pinned != c.pin {
+			t.Errorf("walk.sh %q: exit %d, fixture-home.sh called with %q; want installed_at pinned %v\n%s", c.args, r.code, got, c.pin, r.output)
+		}
+	}
+}
+
+// TestFixtureHomeInstalledAt: --installed-at T records T as installed_at
+// in the fixture's config.yaml (0600), as setup would, and the inbox then
+// reads from T: fixture A's skill request of 2026-10-13 is listed whatever
+// today's date. A value that is not an ISO 8601 UTC time exits 3.
+func TestFixtureHomeInstalledAt(t *testing.T) {
+	fixtureTools(t)
+	bin := testBinary(t)
+	env := buildFixtureHome(t, fixtureOutDir(t), "--installed-at", fixtureAStart)
+	cfg := filepath.Join(env["XDG_CONFIG_HOME"], "watchdeck", "config.yaml")
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(b)) != `installed_at: "`+fixtureAStart+`"` {
+		t.Errorf("config.yaml:\n%s", b)
+	}
+	if fi, err := os.Stat(cfg); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("config.yaml mode: %v %v", fi.Mode().Perm(), err)
+	}
+	var items []struct {
+		Kind      string `json:"kind"`
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(fixtureRun(t, bin, env, "inbox", "--json"), &items); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range items {
+		found = found || (it.Kind == "skill_request" && it.SessionID == fixtureSessionA)
+	}
+	if !found {
+		t.Errorf("no skill request of fixture A in the inbox: %+v", items)
+	}
+
+	script := filepath.Join(pkgDir, "..", "..", "scripts", "fixture-home.sh")
+	for _, v := range []string{"", "yesterday", "2026-10-13T02:18:30", "2026-13-01T00:00:00Z"} {
+		cmd := exec.Command("bash", script, fixtureOutDir(t), "--installed-at", v)
+		out, err := cmd.CombinedOutput()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 3 {
+			t.Errorf("--installed-at %q: %v, want exit 3\n%s", v, err, out)
+		}
 	}
 }

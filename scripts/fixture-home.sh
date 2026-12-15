@@ -4,7 +4,7 @@
 # the real ~/.claude, ~/.config or ~/.local/state, and nothing is written there.
 #
 #   scripts/fixture-home.sh [OUTDIR] [--many N] [--live K] [--installed]
-#                           [--seed S] [--now T] [--env FILE]
+#                           [--seed S] [--now T] [--installed-at T] [--env FILE]
 #
 # OUTDIR must not exist or be empty. Without it, a fresh dir under /var/tmp is
 # used: no login name appears in the paths the dashboard shows, and it is not
@@ -26,6 +26,9 @@
 #                                  (ask), a one-hour pause of persistence/crontab from
 #                                  10 minutes before --now and a budget extra of 2.50
 #                                  for session A (written by fixture-sessions.py)
+#   home/.config/watchdeck/config.yaml
+#                                  only with --installed-at: installed_at, as setup
+#                                  records it (mode 0600)
 #   home/.claude/settings.json     testdata's, plus the person's own Claude Code rule
 #                                  permissions.deny Bash(npm publish *)
 #   home/.claude/projects/-Users-you-proj/e0000000-....jsonl
@@ -88,6 +91,13 @@
 #                transcripts, activity log and sessions.jsonl (only the live
 #                markers' mtimes differ: a marker under 10 minutes old is live,
 #                so take screenshots right after building)
+#   --installed-at T
+#                ISO 8601 UTC instant recorded as installed_at in the home's
+#                config.yaml, as `watchdeck setup` records it: the inbox (Home's
+#                Needs you) then reads the activity log from T on instead of
+#                the 7 days before the clock. scripts/walk.sh passes fixture
+#                A's start, 2026-10-13T02:18:30Z, when it has no --live, so
+#                A's own records stay on Home whatever the date
 #   --env FILE   write the environment below to FILE (mode 0600) instead of
 #                stdout, and only once the whole build has succeeded: a
 #                build that fails leaves no FILE. FILE must not exist; its
@@ -113,7 +123,7 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 bad() { echo "fixture-home: $*" >&2; exit 3; }
 isnum() { case $1 in ''|*[!0-9]*) return 1 ;; esac; }
 
-outarg="" many=0 live=0 installed=0 seed=1 now="" envout=""
+outarg="" many=0 live=0 installed=0 seed=1 now="" envout="" installed_at="" installed_at_set=0
 while [ $# -gt 0 ]; do
   case $1 in
     -h|--help) usage; exit 0 ;;
@@ -122,6 +132,7 @@ while [ $# -gt 0 ]; do
     --seed) [ $# -ge 2 ] && isnum "$2" || bad "--seed needs a number"; seed=$2; shift 2 ;;
     --now) [ $# -ge 2 ] || bad "--now needs an ISO 8601 UTC time"; now=$2; shift 2 ;;
     --installed) installed=1; shift ;;
+    --installed-at) [ $# -ge 2 ] && [ -n "$2" ] || bad "--installed-at needs an ISO 8601 UTC time"; installed_at=$2; installed_at_set=1; shift 2 ;;
     --env) [ $# -ge 2 ] && [ -n "$2" ] || bad "--env needs a file"; envout=$2; shift 2 ;;
     -*) usage >&2; bad "unknown option $1" ;;
     *) [ -z "$outarg" ] || { usage >&2; bad "one OUTDIR only"; }; outarg=$1; shift ;;
@@ -157,6 +168,23 @@ else:
   t = t.astimezone(datetime.timezone.utc)
 print(t.strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
 ' "$now") || exit 3
+
+# --installed-at as setup writes it: RFC 3339 UTC to the second.
+if [ "$installed_at_set" = 1 ]; then
+  installed_at=$(python3 -I -c '
+import re, sys, datetime
+s = sys.argv[1]
+try:
+  s = s[:-1] + "+00:00" if s.endswith("Z") else s
+  s = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], s, count=1)
+  t = datetime.datetime.fromisoformat(s)
+except ValueError:
+  sys.exit("fixture-home: --installed-at: not an ISO 8601 time: " + sys.argv[1])
+if t.tzinfo is None:
+  sys.exit("fixture-home: --installed-at needs Z or a UTC offset")
+print(t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+' "$installed_at") || exit 3
+fi
 
 if [ -n "$outarg" ]; then
   out=$outarg
@@ -203,6 +231,9 @@ cp "$repo/internal/transcript/testdata/e2e-deny/projects/-Users-you-proj/$sid_c.
 
 mkdir -p "$home/.config/watchdeck" "$home/.cache" "$home/.local/state/watchdeck"
 chmod 700 "$home/.local/state" "$home/.local/state/watchdeck"
+if [ -n "$installed_at" ]; then
+  (umask 077 && printf 'installed_at: "%s"\n' "$installed_at" > "$home/.config/watchdeck/config.yaml")
+fi
 
 activity="$home/.local/state/watchdeck/activity.jsonl"
 python3 -I -c '

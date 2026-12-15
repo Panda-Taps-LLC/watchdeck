@@ -10,7 +10,13 @@
 # which gets --many/--live/--installed/--seed/--now verbatim), starts the
 # dashboard there, runs scripts/walk/walk.mjs against it (which gets --keys,
 # --axe, --screenshots and --shot), stops the dashboard and removes the
-# fixture unless --keep. With no flags it is the 17-row route walk. The
+# fixture unless --keep. With no flags it is the 17-row route walk. Without
+# --live (or with --live 0) the fixture's only skill request is fixture A's
+# own record of 2026-10-13, which a 7-day inbox window drops as the calendar
+# moves on, so walk.sh then passes --installed-at 2026-10-13T02:18:30Z (A's
+# start): the inbox reads from there, and Home's "Let it through" row does
+# not depend on today's date. With --live the copies carry A's records near
+# --now and the window is left alone. The
 # dashboard is started and stopped only when the fixture's env file (which
 # fixture-home.sh --env writes only once the whole build succeeded) points
 # every location the binary reads inside the fixture
@@ -20,6 +26,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 keep=0
+live=0
 fixture_args=()
 walk_args=()
 need() { [ $# -ge 2 ] && [ -n "$2" ] || { echo "walk: $1 needs a value" >&2; exit 2; }; }
@@ -27,18 +34,27 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --keep) keep=1 ;;
     --installed) fixture_args+=("$1") ;;
-    --many|--live|--seed|--now) need "$@"; fixture_args+=("$1" "$2"); shift ;;
+    --many|--live|--seed|--now)
+      need "$@"
+      fixture_args+=("$1" "$2")
+      if [ "$1" = --live ]; then live=$2; fi
+      shift ;;
     --keys|--axe) walk_args+=("$1") ;;
     --screenshots)
       need "$@"
       mkdir -p "$2"
       walk_args+=("$1" "$(cd "$2" && pwd)"); shift ;;
     --shot) need "$@"; walk_args+=("$1" "$2"); shift ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) echo "walk: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
 done
+
+# No live copies: pin the inbox window at fixture A's start (see above).
+if ! [ "$live" -gt 0 ] 2>/dev/null; then
+  fixture_args+=(--installed-at 2026-10-13T02:18:30Z)
+fi
 
 cd "$repo"
 if [ ! -d scripts/walk/node_modules/playwright ]; then

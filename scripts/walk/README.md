@@ -93,11 +93,15 @@ and the row whose spend could not be counted in full reads "Not now…".
 Rules must show the Spend budget group: the state row "The budget is on."
 with today's figure, the session cap at $5.00 and the day cap at $50.00 each
 with Change…, the warning point at 80%, and the extra of $2.50 with its
-session link. A plain `scripts/walk.sh` (no `--installed`) also misses the
-"Let it through…" row: that row is a skill request of session A whose record
-is outside the 7-day window without `installed_at`; it did so before Plan 11
-too (checked against the tree before it on 2026-12-15). The workflow and the
-closing runs pass `--many 400 --live 3 --installed`.
+session link. The "Let it through…" row is a skill request of session A.
+With `--live` the live copies carry A's records near `--now`; without it (or
+with `--live 0`) `walk.sh` passes `--installed-at 2026-10-13T02:18:30Z`, A's
+start, to `fixture-home.sh`, so the inbox reads A's own records of 2026-10-13
+and a plain `scripts/walk.sh` shows the row whatever the date (`cmd/watchdeck`
+`TestWalkPinsInboxWithoutLive` and `TestFixtureHomeInstalledAt`). Before that
+pin (2026-12-15) a plain walk missed the row once the record was more than 7
+days old. The workflow and the closing runs pass
+`--many 400 --live 3 --installed`.
 
 It prints a table of route, final hash and errors. Exit 1 on any error in any
 mode, or on an old hash that did not change. Exit 2 on a setup problem. It
