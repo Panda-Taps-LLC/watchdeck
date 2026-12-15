@@ -195,7 +195,9 @@ export const COPY = {
           session ? "Allow more for this session, or pause the budget?" : hour ? "Pause the budget for an hour, or leave it?" : "Nothing can be raised for this one: leave it for now.",
         spent: (spent, cap, floor) => `${floor ? "At least" : "About"} $${spent} of its $${cap} budget is spent, at API list prices.`,
         spentDay: (spent, cap, floor) => `${floor ? "At least" : "About"} $${spent} of today's $${cap} budget is spent across every session, at API list prices.`,
-        counted: (spent, cap) => `Only $${spent} of its $${cap} budget could be counted.`,
+        // An uncounted item names a cap only when its record has one (a
+        // day-only budget gives it none).
+        counted: (spent, cap) => (cap ? `Only $${spent} of its $${cap} budget could be counted.` : `Only $${spent} of this session's spend could be counted.`),
         // Why a figure is only a floor, by the item's floor words.
         floorWords: {
           unpriced: "a model with no list price",
@@ -210,7 +212,8 @@ export const COPY = {
         },
         floorLine: (words) => `Not counted in full: ${words.join("; ")}.`,
         prompt: "Its next prompt was held back.",
-        allowSession: (usd) => `This session may spend $${usd} more until it ends (8 hours at most). It gets a notice and is stopped again at the new cap.`,
+        // No second notice is promised: a session is warned once per cap.
+        allowSession: (usd) => `This session may spend $${usd} more until it ends (8 hours at most); it is stopped again at the new cap.`,
         allowHour: "No session is warned or stopped for the next hour; the budget comes back by itself.",
         done: (forWord, usd) => (forWord === "session" ? `Raised by $${usd} for this session.` : "Budget paused for an hour."),
       },

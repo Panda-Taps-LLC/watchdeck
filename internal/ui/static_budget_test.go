@@ -171,3 +171,51 @@ func TestCopyCoversBudgetWords(t *testing.T) {
 		}
 	}
 }
+
+// TestBudgetSheetSaysWhatIsTrue pins two lines of a budget item's sheet
+// (Plan 11 T5 review). Allowing more for a session promises no second
+// notice: the hook warns a session once per cap scope and an extra does not
+// take that back (internal/hook budgetKey), so a session warned before is
+// stopped at the new cap without one. And an item whose spend could not be
+// counted names no cap it does not have: under a day-only budget its record
+// carries none (cap_usd ""), so that sentence speaks of the session's spend.
+func TestBudgetSheetSaysWhatIsTrue(t *testing.T) {
+	cp := staticSrc(t, "static/copy.js")
+	need := jsBlock(cp, "      budget: {\n        what: \"the spend budget\"")
+	if need == "" {
+		t.Fatal("copy.js has no home.need.budget block")
+	}
+	// entry is one key of that block, up to the next key at its depth.
+	entry := func(key string) string {
+		m := regexp.MustCompile(`(?s)\n        ` + key + `: (.*?)\n        [A-Za-z/]`).FindStringSubmatch(need)
+		if m == nil {
+			t.Fatalf("home.need.budget has no %s", key)
+		}
+		return m[1]
+	}
+	allow := entry("allowSession")
+	if !strings.Contains(allow, "is stopped again at the new cap") {
+		t.Errorf("allowSession no longer says the session is stopped at the new cap: %s", allow)
+	}
+	for _, bad := range []string{"notice", "warn"} {
+		if strings.Contains(strings.ToLower(allow), bad) {
+			t.Errorf("allowSession promises a %s the hook does not give again: %s", bad, allow)
+		}
+	}
+	counted := entry("counted")
+	if !regexp.MustCompile(`^\(spent, cap\) =>\s*\(?cap\s*\?`).MatchString(counted) {
+		t.Errorf("counted does not choose its sentence by whether there is a cap: %s", counted)
+	}
+	for _, want := range []string{
+		"`Only $${spent} of its $${cap} budget could be counted.`",
+		"`Only $${spent} of this session's spend could be counted.`",
+	} {
+		if !strings.Contains(counted, want) {
+			t.Errorf("counted lacks %s: %s", want, counted)
+		}
+	}
+	// and the sheet hands it the item's cap as the route sends it
+	if !strings.Contains(staticSrc(t, "static/home.js"), `lines.push(B.counted(spent, b.cap_usd));`) {
+		t.Error("home.js budgetWhy no longer passes b.cap_usd to counted")
+	}
+}
