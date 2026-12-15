@@ -456,6 +456,70 @@ func TestSweepFailedListingMarksIncomplete(t *testing.T) {
 	}
 }
 
+// TestSweepUnlistedProjectDirMarksIncomplete (R47 (2), the fix wave of
+// 2026-12-14): a project dir the sweep cannot list (mode 000, as after a
+// run under sudo) hides its sessions. The sweep reads every session it
+// could list, and records itself as incomplete, so every figure says
+// day_incomplete, also from a call that does not sweep, without sweeping
+// again. Once the dir can be listed, the next prompt's sweep reads its
+// sessions and records a whole sweep. (The listing used to skip such a dir
+// in silence, and the sweep called itself whole.)
+func TestSweepUnlistedProjectDirMarksIncomplete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root lists a dir of mode 000")
+	}
+	e := newEnv(t)
+	c := newClock()
+	mine, other, hidden := e.session("-p", "s-1"), e.session("-q", "x-1"), e.session("-r", "h-1")
+	u1, u2, u3 := use{in: 10, out: 10}, use{in: 10, out: 5000}, use{in: 10, out: 70000}
+	c.put(t, mine, asst(noon, "msg_s1", modelA, u1))
+	c.put(t, other, asst(noon, "msg_x1", modelA, u2))
+	c.put(t, hidden, asst(noon, "msg_h1", modelA, u3))
+	dir := filepath.Dir(hidden)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+
+	listed := cost(t, modelA, u1) + cost(t, modelA, u2)
+	if fig := e.fold(t, mine, withSweep); fig.Day != listed || fig.Floor != DayIncomplete || fig.SessionFloor != 0 {
+		t.Errorf("a prompt's sweep past a dir it cannot list: %+v, want day %d (every session it could list) and day_incomplete", fig, listed)
+	}
+	cut := fmt.Sprintf("swept %d incomplete", noon.Unix())
+	if got := e.sweptLines(t, noon); len(got) != 1 || got[0] != cut {
+		t.Errorf("sweep lines %q, want the one line %q", got, cut)
+	}
+	if n := countCold(func() {
+		if fig := e.fold(t, mine); fig.Day != listed || fig.Floor != DayIncomplete {
+			t.Errorf("a tool call after it: %+v", fig)
+		}
+	}); n != 0 {
+		t.Errorf("a tool call after it read %d sessions from their start; it must not sweep", n)
+	}
+	if fig, err := Today(e.opts()); err != nil || fig.Day != listed || fig.Floor != DayIncomplete {
+		t.Errorf("Today without a sweep: %+v err %v", fig, err)
+	}
+
+	// the dir can be listed again: the next prompt's sweep reads it
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	all := listed + cost(t, modelA, u3)
+	if n := countCold(func() {
+		if fig := e.fold(t, mine, withSweep); fig.Day != all || fig.Floor != 0 {
+			t.Errorf("a prompt's sweep that can list every dir: %+v, want day %d", fig, all)
+		}
+	}); n != 1 {
+		t.Errorf("that sweep read %d sessions from their start, want the 1 it could not list before", n)
+	}
+	if got := e.sweptLines(t, noon); len(got) != 2 || got[1] != fmt.Sprintf("swept %d", noon.Unix()) {
+		t.Errorf("sweep lines %q, want a whole sweep last", got)
+	}
+	if fig := e.fold(t, mine); fig.Day != all || fig.Floor != 0 {
+		t.Errorf("a tool call after the whole sweep: %+v", fig)
+	}
+}
+
 // TestSweepVanishedSessionCountsAsRead (A1): a session whose main file is
 // gone between the listing and its read (deleted) counts as read: the
 // sweep is whole, so a deleted session does not make every later call

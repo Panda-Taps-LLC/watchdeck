@@ -24,11 +24,12 @@ var onListAsk func()
 //
 // skip is the resolved main path of a session the caller has just folded.
 // The result is false when the sweep did not cover every session: the
-// deadline passed, the listing failed, or a session could not be read. The
-// clock is looked at before each project dir of the listing and before each
-// session (run.dueNow), and a call already out of time does not list. A
-// session whose main file is gone since the listing (deleted) counts as
-// read: there is nothing left to count.
+// deadline passed, the listing failed, a project dir could not be listed
+// (the sessions of the others are read all the same), or a session could
+// not be read. The clock is looked at before each project dir of the
+// listing and before each session (run.dueNow), and a call already out of
+// time does not list. A session whose main file is gone since the listing
+// (deleted) counts as read: there is nothing left to count.
 //
 // However it ends, the sweep is recorded in the ledger, whole or
 // incomplete (markSwept writes a line only when that changes the ledger's
@@ -47,13 +48,18 @@ func (r *run) sweep(skip string) (complete bool) {
 		stop = func() bool { onListAsk(); return r.dueNow() }
 	}
 	refs, err := transcript.ModifiedSince(r.o.ProjectsDir, d.start, stop)
-	if err != nil {
+	switch {
+	case err == nil:
+	case errors.Is(err, transcript.ErrUnlisted):
+		// A project dir could not be listed: its sessions are missing. The
+		// ones that were listed are read all the same.
+	default:
 		return false // out of time during the listing (ErrStopped), or it failed
 	}
 	if onListed != nil {
 		onListed()
 	}
-	complete = true
+	complete = err == nil
 	for i := range refs {
 		sf := &refs[i]
 		if sf.Main.Resolved == skip {

@@ -59,12 +59,13 @@
 // ledger records no sweep, which is how a deleted ledger is rebuilt.
 // However it ends, a sweep is recorded: whole when it read every session,
 // incomplete when it did not (the deadline cut it, in its listing or
-// between two sessions; the listing failed; a session's main file could not
-// be read for any reason but its absence). Every day figure is then
-// DayIncomplete until a sweep reads every session, and a call without
-// Options.Sweep does not sweep again for it: the next sweep is the next
-// call with Options.Sweep (the hook's next prompt), and it goes on from the
-// session states the cut one advanced.
+// between two sessions; the listing failed; a project dir could not be
+// listed, when the sessions of the others are read all the same; a
+// session's main file could not be read for any reason but its absence).
+// Every day figure is then DayIncomplete until a sweep reads every
+// session, and a call without Options.Sweep does not sweep again for it:
+// the next sweep is the next call with Options.Sweep (the hook's next
+// prompt), and it goes on from the session states the cut one advanced.
 //
 // # Floors
 //
