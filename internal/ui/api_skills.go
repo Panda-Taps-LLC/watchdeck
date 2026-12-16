@@ -235,7 +235,8 @@ type grantResult struct {
 // handleGrant applies an EditJSON to the user overrides file. Under s.mu it
 // re-reads the file (the CLI may have written it since), applies the edit
 // with policy.Apply (manifest.Apply semantics; validates by re-parsing) and
-// saves atomically with policy.Save. "*" (sent as %2A) edits the defaults block.
+// saves atomically with policy.Save, all under the policy file's lock
+// (policy.Update; held elsewhere for 2 s is a 409). "*" (sent as %2A) edits the defaults block.
 // A name with no installed skill is accepted, as with `watchdeck allow`,
 // so the Grants page can revoke a block whose skill is gone.
 func (s *Server) handleGrant(w http.ResponseWriter, r *http.Request) {
@@ -264,6 +265,8 @@ func (s *Server) handleGrant(w http.ResponseWriter, r *http.Request) {
 		var bad badEdit
 		if errors.As(err, &bad) {
 			writeError(w, http.StatusBadRequest, bad.Error())
+		} else if errors.Is(err, policy.ErrPolicyBusy) {
+			writeError(w, http.StatusConflict, policyBusyMessage)
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -291,8 +294,10 @@ func (s *Server) handleGrant(w http.ResponseWriter, r *http.Request) {
 // badEdit marks an edit manifest.Apply refused (a 400, not a 500).
 type badEdit struct{ error }
 
-// applyEdit is policy.LoadFile → policy.Apply → policy.Save under s.mu (the
-// file is saved as policy file v2 with a .bak-<ts> of the previous one). edit.Home is always
+// applyEdit is one policy.Update under s.mu: the file's lock (shared with
+// every other writer of the user policy file, in this process or another),
+// then policy.LoadFile → policy.Apply → policy.Save (the file is saved as
+// policy file v2 with a .bak-<ts> of the previous one). edit.Home is always
 // the server's own home (never a client value; EditJSON has no such key), so
 // Apply refuses an absolute or symlinked spelling of a built-in deny path
 // (<home>/.ssh, a link to it) exactly as `watchdeck allow` does.
@@ -300,21 +305,14 @@ func (s *Server) applyEdit(path, name string, edit manifest.Edit) (bool, error) 
 	edit.Home = s.opts.Paths.Home
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, _, err := policy.LoadFile(path)
-	if err != nil {
-		return false, err
-	}
-	changed, err := policy.Apply(&f, policy.Edit{Kind: policy.KindSkill, Name: name, Grant: edit})
-	if err != nil {
-		return false, badEdit{err}
-	}
-	if !changed {
-		return false, nil
-	}
-	if _, err := policy.Save(path, f); err != nil {
-		return false, err
-	}
-	return true, nil
+	_, changed, err := policy.Update(path, func(f *policy.File) (bool, error) {
+		changed, err := policy.Apply(f, policy.Edit{Kind: policy.KindSkill, Name: name, Grant: edit})
+		if err != nil {
+			return false, badEdit{err}
+		}
+		return changed, nil
+	})
+	return changed, err
 }
 
 // overridesView is GET /api/overrides.

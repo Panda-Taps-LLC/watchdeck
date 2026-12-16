@@ -29,8 +29,9 @@ policy file v2; the previous file is kept beside it as overrides.yaml.bak-<ts>.
 `
 
 // cmdAllow maps the flags onto a manifest.Edit and applies it through
-// policy.Apply + policy.Save. The dashboard takes the same path, so the two
-// never disagree about what a grant means.
+// policy.Update (the file's lock, then policy.Apply and policy.Save). The
+// dashboard takes the same path, so the two never disagree about what a
+// grant means.
 func cmdAllow(args []string) int {
 	fs := flag.NewFlagSet("allow", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -116,27 +117,34 @@ func cmdAllow(args []string) int {
 		return 3
 	}
 
-	f, _, err := policy.LoadFile(path)
+	// One locked load, change and save (policy.Update), so a write by
+	// another watchdeck (a budget extra from the dashboard, say) between
+	// this command's load and its save is never lost. Saved as policy file
+	// v2; the previous file is kept as .bak-<ts>.
+	var over manifest.Overrides
+	refused := false
+	_, changed, err := policy.Update(path, func(f *policy.File) (bool, error) {
+		ch, err := policy.Apply(f, policy.Edit{Kind: policy.KindSkill, Name: skill, Grant: e})
+		if err != nil {
+			refused = true
+			return false, err
+		}
+		over = f.SkillOverrides()
+		return ch, nil
+	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "watchdeck allow:", err)
+		if refused {
+			return 3 // the edit itself; a file, lock or write error is 2
+		}
 		return 2
 	}
-	changed, err := policy.Apply(&f, policy.Edit{Kind: policy.KindSkill, Name: skill, Grant: e})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "watchdeck allow:", err)
-		return 3
-	}
 	if changed {
-		// Saved as policy file v2; the previous file is kept as .bak-<ts>.
-		if _, err := policy.Save(path, f); err != nil {
-			fmt.Fprintln(os.Stderr, "watchdeck allow:", err)
-			return 2
-		}
 		fmt.Printf("updated %s\n", path)
 	} else {
 		fmt.Printf("%s: no change\n", path)
 	}
-	eff, _ := manifest.Grant(skill, f.SkillOverrides(), manifest.Overrides{})
+	eff, _ := manifest.Grant(skill, over, manifest.Overrides{})
 	fmt.Printf("  %s: %s", skill, eff.Summary())
 	if eff.AutoAllow {
 		fmt.Print(" auto_allow")

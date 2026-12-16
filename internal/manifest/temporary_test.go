@@ -26,8 +26,8 @@ func TestTemporaryStrictErrors(t *testing.T) {
 	cases := map[string]struct{ src, want string }{
 		"no id":           {"  - kind: rule\n    rule: \"exfil/curl-data-file\"\n" + good, "temporary[0].id: required"},
 		"bad id":          {"  - id: \"" + evil + "\"\n    kind: rule\n    rule: \"exfil/curl-data-file\"\n" + good, "temporary[0].id: required"},
-		"bad kind":        {"  - id: \"t-0000abcd\"\n    kind: \"" + evil + "\"\n    rule: \"exfil/x\"\n" + good, "temporary.t-0000abcd.kind: must be rule or grant"},
-		"no kind":         {"  - id: \"t-0000abcd\"\n    rule: \"exfil/x\"\n" + good, "temporary.t-0000abcd.kind: must be rule or grant"},
+		"bad kind":        {"  - id: \"t-0000abcd\"\n    kind: \"" + evil + "\"\n    rule: \"exfil/x\"\n" + good, "temporary.t-0000abcd.kind: must be rule, grant, budget_extra or budget_pause"},
+		"no kind":         {"  - id: \"t-0000abcd\"\n    rule: \"exfil/x\"\n" + good, "temporary.t-0000abcd.kind: must be rule, grant, budget_extra or budget_pause"},
 		"missing rule":    {"  - id: \"t-0000abcd\"\n    kind: rule\n" + good, "temporary.t-0000abcd.rule: required"},
 		"bad rule":        {"  - id: \"t-0000abcd\"\n    kind: rule\n    rule: \"" + evil + "\"\n" + good, "temporary.t-0000abcd.rule: required"},
 		"rule with skill": {"  - id: \"t-0000abcd\"\n    kind: rule\n    rule: \"exfil/x\"\n    skill: \"canary\"\n" + good, "temporary.t-0000abcd.skill: not allowed for kind rule"},

@@ -37,6 +37,7 @@ const (
 	indexFile        = "index.json"
 	activityFile     = "activity.jsonl"
 	sessionIndexDir  = "index"
+	spendDir         = "spend"
 	claudeSettings   = "settings.json"
 	claudeProjects   = "projects"
 	activityEnv      = "WATCHDECK_ACTIVITY"
@@ -150,6 +151,13 @@ func ProjectRoot(cwd, home string) string {
 // SessionIndexDir is the session index (M5.4), StateDir/index: meta.json and
 // text/<sha256 of the session id>.txt, dirs 0700 and files 0600.
 func (p Paths) SessionIndexDir() string { return filepath.Join(p.StateDir, sessionIndexDir) }
+
+// SpendDir is where the spend budget keeps what it has counted (DESIGN
+// section 21), StateDir/spend: one small state file per session, one ledger
+// per local day and the once-only marks, dirs 0700 and files 0600. It is
+// internal/spend's Dir(StateDir). Like the rest of the state dir it is
+// denied to sandboxed scripts and removed by `uninstall --purge`.
+func (p Paths) SpendDir() string { return filepath.Join(p.StateDir, spendDir) }
 
 // HookCandidates are the install dirs plugin/hooks/hook.sh tries after PATH, in order.
 func HookCandidates(home string) []string {

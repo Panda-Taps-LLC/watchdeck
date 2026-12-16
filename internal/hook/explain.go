@@ -49,10 +49,16 @@ type NativeRule struct {
 // (D4). The Output is what Decide returns for the same Input and Env
 // (TestExplainMatchesDecide); the Explanation names the verdict and what
 // decided it. in.Harness is set as Run sets it.
+//
+// The spend budget (Plan 11) has no opinion here: Explain's callers pass
+// no transcript, and in.TranscriptPath is cleared in any case, so a dry
+// run never counts a session, never writes spend state and never uses up
+// a session's one warning (TestExplainWithBudgetWritesNothing).
 func Explain(in Input, env Env) (*Output, Explanation) {
 	env.ActivityPath = ""
 	env.Lifecycle = lifecycle.Store{}
 	env.loading = nil
+	in.TranscriptPath = ""
 	in.Harness = activity.DefaultHarness(env.Harness)
 	out, m := decideSafely(in, env)
 	ex := Explanation{

@@ -25,11 +25,11 @@ const usage = `usage: watchdeck [command] [args]
   status     one screen: protection, live sessions, what needs you, the
              dashboard and the install checks (--json; exits 1 when a
              check fails)
-  rules      list | explain | add | remove | set | shadow | recommended |
-             reconcile | grant: every rule on this machine, strongest
-             first, one place to add one (writes your Claude Code settings
-             or the overrides file, with a backup), and a dry run of one
-             call (explain)
+  rules      list | explain | add | remove | set | shadow | budget |
+             recommended | reconcile | grant: every rule on this machine,
+             strongest first, one place to add one (writes your Claude Code
+             settings or the overrides file, with a backup), a dry run of
+             one call (explain), and the spend budget (budget)
   doctor     check the install, one line per check with the fix for each
              problem (--json; exits 1 when a check fails)
   uninstall  remove watchdeck in one confirmed step, with what it wrote to

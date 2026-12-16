@@ -42,7 +42,22 @@
 // show this again" is the one write (an Undo toast follows); a leak row's
 // sheet carries its timeline link. On Rules, the Remove of a row that is
 // part of an intent opens a confirm with the lesser "Only this rule" button
-// showing, and Escape gives focus back. No allow and no rule is written.
+// showing, and Escape gives focus back. No rule is written.
+//
+// The spend budget (Plan 11): on Home the stopped session's sheet opens on
+// "This session" (the filled button allows $5.00 more), "An hour" turns it
+// into the pause, there is no "Don't show this again"; the allow is written
+// and undone from its toast, so the item is back as it was; the row whose
+// spend could not be counted offers only Not now; today's spend is reached by
+// Tab before Needs you, and last on Home its link opens Rules with focus on
+// the budget's heading. On Rules the session cap's Change… opens the confirm
+// with focus in the amount (Remove this cap shown), Escape gives focus back,
+// then 6 and back to 5 are written, focus staying on the row's button; the
+// day cap is removed with Remove this cap (focus on its Set…) and set to 50
+// again; the warning point's Change…, the extra's End now and Turn off… each
+// open their confirm and Escape gives focus back to them; Tab reaches the
+// extra's session link; the budget is paused and resumed. The fixture's
+// budget ends as it started.
 //
 // An empty script, or a route with no steps, is a failure: the pass must not
 // report PASS for nothing.
@@ -57,6 +72,18 @@ const NODE = "button.node";
 const TRY_ANSWER = "#rules-try-result .rules-try-verdict, #rules-try-result .rules-try-none";
 const AUTOSTART = 'button.sw[aria-label="Start the dashboard with each Claude Code session"]';
 const INTENT_REMOVE = 'li.rule-row:has(.rule-intent) button[aria-label^="Remove: "]';
+// The fixture's budget sessions (scripts/fixture-sessions.py): S was stopped
+// at its cap, U's spend could not be counted in full.
+const BUDGET_S = 'li.home-need[data-id="budget:session:b5000000-0000-4000-8000-000000000001"]';
+const BUDGET_U = 'li.home-need[data-id="budget:unknown:b5000000-0000-4000-8000-000000000003"]';
+const BUDGET_SHEET = 'dialog.need-sheet[open][data-kind="budget"]';
+const CAP = 'li.budget-row[data-budget="session"] button';
+const DAY = 'li.budget-row[data-budget="day"] button';
+const WARN = 'li.budget-row[data-budget="warn"] button';
+const EXTRA_END = 'li.budget-row[data-budget^="extra:"] button';
+const OFF = 'li.budget-row[data-budget="off"] button';
+const PAUSE = 'li.budget-row[data-budget="state"] button';
+const TODAY = "a.home-today-link";
 
 export function keyRoutes(A) {
   return [
@@ -69,6 +96,7 @@ export function keyRoutes(A) {
         { name: "Tab: Sessions tab", press: "Tab", expect: 'a.tab[data-page="sessions"]' },
         { name: "Tab: Rules tab", press: "Tab", expect: 'a.tab[data-page="rules"]' },
         { name: "Tab: settings gear", press: "Tab", expect: 'a.tab.gear[data-page="settings"]' },
+        { name: "Tab to today's spend, before Needs you", press: "Tab", until: 20, expect: TODAY },
         { name: "Tab to the first Needs row's button", press: "Tab", until: 40, expect: DECIDE, remember: "decide" },
         { name: "Enter opens the sheet, focus on the For popup", press: "Enter", expect: "#need-for", visible: SHEET },
         { name: "Escape closes, focus back on the row's button", press: "Escape", expect: { same: "decide" }, hidden: SHEET },
@@ -81,6 +109,26 @@ export function keyRoutes(A) {
         { name: "start on a leak row's button", focus: LEAK_DECIDE, expect: LEAK_DECIDE, remember: "leak" },
         { name: "Enter opens its sheet with the timeline link", press: "Enter", visible: SHEET + ' a[href*="/timeline"]' },
         { name: "Escape closes, focus back on that button", press: "Escape", expect: { same: "leak" }, hidden: SHEET },
+        { name: "start on the stopped session's button", focus: BUDGET_S + " button.need-decide", expect: BUDGET_S + " button.need-decide", remember: "budget" },
+        { name: "Enter opens its sheet on This session, no Don't show this again", press: "Enter", expect: "#need-for", visible: BUDGET_SHEET + ' button.need-sheet-primary[data-choice="allow"]', hidden: BUDGET_SHEET + " button.need-sheet-never" },
+        { name: "For: An hour", select: "#need-for", value: "1h", expect: "#need-for", visible: BUDGET_SHEET },
+        { name: "Tab to the filled button: it pauses the budget for an hour", press: "Tab", until: 6, expect: { label: "Pause the budget for an hour" } },
+        { name: "Escape closes, focus back on the row's button", press: "Escape", expect: { same: "budget" }, hidden: SHEET },
+        { name: "Enter opens it again, For back on This session", press: "Enter", expect: "#need-for", visible: BUDGET_SHEET },
+        { name: "Tab to the filled button: it allows $5.00 more", press: "Tab", until: 6, expect: { label: "Allow $5.00 more for this session" } },
+        { name: "Enter allows it, the Undo toast holds focus", press: "Enter", expect: ".toast.home-undo .home-undo-btn", hidden: SHEET, timeout: 4000 },
+        { name: "Enter on Undo puts the item back, focus on the Needs heading", press: "Enter", expect: "#home-needs-h", visible: BUDGET_S, timeout: 6000 },
+        { name: "start on the uncounted spend's button", focus: BUDGET_U + " button.need-decide", expect: BUDGET_U + " button.need-decide", remember: "unknown" },
+        {
+          name: "Enter opens its sheet: Not now is the one answer",
+          press: "Enter",
+          expect: BUDGET_SHEET + ' button.need-sheet-primary[data-choice="ack"]',
+          hidden: BUDGET_SHEET + " button.need-sheet-ack, " + BUDGET_SHEET + " button.need-sheet-never, " + BUDGET_SHEET + " #need-for",
+        },
+        { name: "Escape closes, focus back on that button", press: "Escape", expect: { same: "unknown" }, hidden: SHEET },
+        // last on Home: the link leaves the page
+        { name: "start on today's spend", focus: TODAY, expect: TODAY },
+        { name: "Enter opens the budget on Rules, focus on its heading", press: "Enter", hash: "#/rules/budget", expect: "#rules-g-budget", timeout: 8000 },
       ],
     },
     {
@@ -106,6 +154,41 @@ export function keyRoutes(A) {
         { name: "start on the Remove of a rule that is part of an intent", focus: INTENT_REMOVE, expect: INTENT_REMOVE, remember: "intent" },
         { name: "Enter asks first: Cancel focused, Only this rule shown", press: "Enter", expect: "#confirm-cancel", visible: "dialog#confirm[open] #confirm-alt" },
         { name: "Escape closes, focus back on that Remove", press: "Escape", expect: { same: "intent" }, hidden: "dialog#confirm[open]" },
+        { name: "start on the session cap's Change…", focus: CAP, expect: CAP, remember: "cap" },
+        { name: "Enter asks for the amount: focus in the field, Remove this cap shown", press: "Enter", expect: "#budget-amount", visible: "dialog#confirm[open] #confirm-alt" },
+        { name: "Escape cancels, focus back on Change…", press: "Escape", expect: { same: "cap" }, hidden: "dialog#confirm[open]" },
+        { name: "Enter asks again, the amount selected", press: "Enter", expect: "#budget-amount", visible: "dialog#confirm[open]" },
+        { name: "type 6", type: "6", expect: "#budget-amount" },
+        { name: "Enter saves it, focus on the row's button at $6.00", press: "Enter", expect: { label: "$6.00" }, hidden: "dialog#confirm[open]", timeout: 4000 },
+        { name: "Enter asks again", press: "Enter", expect: "#budget-amount", visible: "dialog#confirm[open]" },
+        { name: "type 5", type: "5", expect: "#budget-amount" },
+        { name: "Enter saves it, focus on the row's button at $5.00", press: "Enter", expect: { label: "$5.00" }, hidden: "dialog#confirm[open]", timeout: 4000 },
+        { name: "Tab to the day cap's Change…", press: "Tab", expect: DAY, remember: "day" },
+        { name: "Enter asks for the amount, Remove this cap shown", press: "Enter", expect: "#budget-amount", visible: "dialog#confirm[open] #confirm-alt" },
+        { name: "Escape cancels, focus back on the day cap's Change…", press: "Escape", expect: { same: "day" }, hidden: "dialog#confirm[open]" },
+        { name: "Enter asks again", press: "Enter", expect: "#budget-amount", visible: "dialog#confirm[open]" },
+        { name: "Tab to Remove this cap", press: "Tab", until: 3, expect: "#confirm-alt" },
+        { name: "Enter removes the day cap, focus on its Set…", press: "Enter", expect: { label: "Set: Cap for all sessions a day" }, hidden: "dialog#confirm[open]", timeout: 4000 },
+        { name: "Enter asks for an amount, no Remove this cap", press: "Enter", expect: "#budget-amount", visible: "dialog#confirm[open]", hidden: "dialog#confirm[open] #confirm-alt" },
+        { name: "type 50", type: "50", expect: "#budget-amount" },
+        { name: "Enter saves it, focus on the day cap's Change… at $50.00", press: "Enter", expect: { label: "$50.00 a day" }, hidden: "dialog#confirm[open]", timeout: 4000 },
+        { name: "Tab to the warning point's Change…", press: "Tab", expect: WARN, remember: "warn" },
+        { name: "Enter asks for the percent, no Remove this cap", press: "Enter", expect: "#budget-amount", visible: "dialog#confirm[open]", hidden: "dialog#confirm[open] #confirm-alt" },
+        { name: "Escape cancels, focus back on the warning point's Change…", press: "Escape", expect: { same: "warn" }, hidden: "dialog#confirm[open]" },
+        { name: "Tab to the extra's session link", press: "Tab", expect: "a.budget-session" },
+        { name: "Tab to the extra's End now", press: "Tab", expect: EXTRA_END, remember: "end" },
+        { name: "Enter asks first, focus on Cancel", press: "Enter", expect: "#confirm-cancel", visible: "dialog#confirm[open]" },
+        { name: "Escape cancels, focus back on End now", press: "Escape", expect: { same: "end" }, hidden: "dialog#confirm[open]" },
+        { name: "Tab to Turn off…", press: "Tab", expect: OFF, remember: "off" },
+        { name: "Enter asks first, focus on Cancel", press: "Enter", expect: "#confirm-cancel", visible: "dialog#confirm[open]" },
+        { name: "Escape cancels, focus back on Turn off…", press: "Escape", expect: { same: "off" }, hidden: "dialog#confirm[open]" },
+        { name: "start on Pause for an hour", focus: PAUSE, expect: { label: "Pause for an hour" } },
+        { name: "Enter asks first, focus on Cancel", press: "Enter", expect: "#confirm-cancel", visible: "dialog#confirm[open]" },
+        { name: "Tab to the confirm button", press: "Tab", expect: "#confirm-ok" },
+        { name: "Enter pauses, focus on Resume", press: "Enter", expect: { label: "Resume" }, hidden: "dialog#confirm[open]", timeout: 4000 },
+        { name: "Enter asks to resume, focus on Cancel", press: "Enter", expect: "#confirm-cancel", visible: "dialog#confirm[open]" },
+        { name: "Tab to the confirm button", press: "Tab", expect: "#confirm-ok" },
+        { name: "Enter resumes, focus on Pause for an hour", press: "Enter", expect: { label: "Pause for an hour" }, hidden: "dialog#confirm[open]", timeout: 4000 },
       ],
     },
     {

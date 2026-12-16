@@ -2,7 +2,9 @@
 // machine, in the rulebook's five groups (GET /api/rules), with the
 // Recommended block on top while any recommended rule is missing, and two
 // drill-ins: "#/rules/skill/<name>" (skill-detail.js; "*" is the defaults
-// for every skill) and "#/rules/mcp/<name>" (read-only).
+// for every skill) and "#/rules/mcp/<name>" (read-only). "#/rules/budget"
+// (Home's link on today's spend) is the list with focus on the Spend budget
+// group once it shows.
 //
 // Controls per row: a native rule watchdeck added → Remove; a built-in pack
 // rule → an on/off switch; a policy-file regex rule and the first row of a
@@ -32,18 +34,38 @@
 // per mount and kept across list renders, so typing in the try box never
 // loses focus to a render.
 //
+// Plan 11 adds a Spend budget group after the five groups (GET /api/budget
+// with ?nonce=1, its own confirmation for the budget writes): a state row
+// (on, off or paused, and where it is checked) with Pause for an hour or
+// Resume, the cap for one session and for the day and the warning point,
+// each with Set or Change (an amount typed in the confirm dialog, sent as a
+// decimal string), the extras in force with their sessions and End now, and
+// Turn off. Budget temporaries are listed there, not in the Temporary notice.
+//
 // The server's kind words include ones the copy lint keeps out of string
 // literals, so they are derived from unquoted object keys ("_" → "-").
-import { api, registerPage, store, fmt, h, icon, toast, replace } from "./app.js";
-import { COPY, groupTitle, ownerLabel, enforcementLabel, scopeLabel, setHome, tildify } from "./copy.js";
+import { api, registerPage, store, fmt, h, el, icon, toast, replace } from "./app.js";
+import { COPY, groupTitle, ownerLabel, enforcementLabel, scopeLabel, setHome, tildify, dollars } from "./copy.js";
 import { writeWithConfirm, cancelled } from "./write.js";
 import { mountSkillDetail } from "./skill-detail.js";
 import { hasScripts, postRulePreview, postTry, skillHash } from "./shared.js";
 
 const C = COPY.rules;
+// pad2(n): two digits, for an hh:mm.
+const pad2 = (n) => String(n).padStart(2, "0");
 const RULES = "/api/rules";
 const RECOMMENDED = "/api/rules/recommended";
 const STATS = "/api/rules/stats";
+// The spend budget (Plan 11): GET with ?nonce=1 for a write's confirmation
+// (Home's poll asks without it), and the three write routes.
+const BUDGET = "/api/budget";
+// (The flag's name is the wire word, so it is an unquoted key: the copy
+// lint keeps it out of string literals.)
+const BUDGET_GET = BUDGET + "?" + new URLSearchParams({ nonce: 1 });
+const BUDGET_PAUSE = BUDGET + "/pause";
+// Temporaries the budget group lists (the Temporary notice leaves them out).
+const BUDGET_KINDS = new Set(["budget_extra", "budget_pause"]);
+const BUDGET_INPUT = "budget-amount";
 const BUILTIN = "$defaults";
 
 const WIRE = Object.freeze(
@@ -112,6 +134,9 @@ function rulesPage() {
   let shell = null; // {head, body, input, result}: the list view's kept head and the body renders fill
   let trySeq = 0; // bumps on every try; a late answer for an older one is dropped
   let hitTimer = null;
+  let budget = null; // GET /api/budget, or null (not loaded)
+  let budgetError = null;
+  let budgetAsked = false; // the route was #/rules/budget: focus the budget group once it shows
 
   // ------------------------------------------------------------ data
 
@@ -160,22 +185,229 @@ function rulesPage() {
     if (view === "list") renderList();
   }
 
-  /** write(opts): one confirmed write with the page's current token; reloads the rules afterwards. */
+  /**
+   * loadBudget(mint): the spend budget; with mint (the default) a fresh
+   * confirmation for the budget writes too. Returns that confirmation (""
+   * without one) for writeWithConfirm's retry.
+   */
+  async function loadBudget(mint = true) {
+    const g = gen;
+    try {
+      const b = await api.get(mint ? BUDGET_GET : BUDGET);
+      if (g !== gen) return "";
+      if (!mint && budget && budget.nonce) b.nonce = budget.nonce; // keep the one in hand
+      budget = b;
+      budgetError = null;
+    } catch (e) {
+      if (g !== gen) return "";
+      budgetError = e.message;
+    }
+    if (view === "list") renderList();
+    return budget ? budget.nonce || "" : "";
+  }
+
+  // The budget writes' confirmation and reload, for write()'s conf.
+  const BUDGET_CONF = {
+    ready: () => !!budget,
+    nonce: () => budget.nonce,
+    refetch: () => loadBudget(true),
+    after: async (r) => {
+      const fresh = r.ok && r.data && r.data.nonce;
+      if (fresh) budget.nonce = fresh;
+      await loadBudget(!fresh);
+    },
+  };
+
+  /**
+   * budgetWrite(opts, ...keys): one confirmed budget write (write() with the
+   * budget's confirmation), then the budget read again; focus goes to the
+   * control of the first row of keys still shown (the opener's row first,
+   * so a cancel lands back on it), else the group's heading; the route's
+   * warning about where the budget is checked is shown.
+   */
+  async function budgetWrite(opts, ...keys) {
+    const r = await write({ ...opts, conf: BUDGET_CONF });
+    focusBudget(...keys);
+    if (r !== cancelled() && r.ok && typeof r.data.warning === "string" && r.data.warning) toast(r.data.warning, "");
+    return r;
+  }
+
+  /** focusBudget(...keys): the control on the first budget row of keys that has one, else the group's heading. */
+  function focusBudget(...keys) {
+    if (!root) return;
+    for (const key of keys) {
+      for (const li of root.querySelectorAll("li.budget-row")) {
+        if (li.dataset.budget !== key) continue;
+        const b = li.querySelector("button");
+        if (b) {
+          b.focus();
+          return;
+        }
+      }
+    }
+    focusBudgetHead();
+  }
+
+  /** focusBudgetHead(): the Spend budget group's heading (focus scrolls it into view). */
+  function focusBudgetHead() {
+    const head = root && root.querySelector("#rules-g-budget");
+    if (!head) return;
+    head.setAttribute("tabindex", "-1");
+    head.focus();
+  }
+
+  // ------------------------------------------------------------ spend budget
+
+  /**
+   * amountField(value, label, help, onValue, whole): the confirm dialog's
+   * labelled input with its help line, prefilled with value; onValue gets
+   * the trimmed text on every change, and Enter confirms.
+   */
+  function amountField(value, label, help, onValue, whole) {
+    const input = h("input", {
+      type: "text",
+      id: BUDGET_INPUT,
+      inputmode: whole ? "numeric" : "decimal",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-describedby": BUDGET_INPUT + "-help",
+      value: value || "",
+      on: {
+        input: () => onValue(input.value.trim()),
+        keydown: (e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          const ok = el("confirm-ok");
+          if (ok) ok.click();
+        },
+      },
+    });
+    onValue(input.value.trim());
+    return { input, nodes: [h("p", { id: BUDGET_INPUT + "-help" }, help), h("div", { class: "field budget-field" }, h("label", { for: BUDGET_INPUT }, label), input)] };
+  }
+
+  /** setCap(which): set, change or remove the cap for one session ("session") or for the day ("day"). */
+  async function setCap(which) {
+    const B = C.budget;
+    const day = which === "day";
+    const cur = day ? budget.day_usd : budget.session_usd;
+    const other = day ? budget.session_micro : budget.day_micro;
+    // The amount goes as typed, a decimal string; the route says why one is refused.
+    const payload = {};
+    const f = amountField(cur, B.amountLabel, day ? B.dayHelp : B.sessionHelp, (v) => (payload[which] = v), false);
+    const r = await budgetWrite(
+      {
+        title: day ? B.dayTitle : B.sessionTitle,
+        body: f.nodes,
+        file: budget.file,
+        backup: !!budget.file,
+        confirmLabel: B.save,
+        path: BUDGET,
+        payload,
+        // Removing the last cap is Turn off's (the route refuses it).
+        alt: cur && other > 0 ? { label: B.removeCap, payload: { [which]: "off" } } : null,
+        field: f.input,
+      },
+      which,
+    );
+    if (r === cancelled() || !r.ok) return;
+    toast(r.choice === "alt" ? B.capRemoved : r.data.changed ? B.saved : B.unchanged, "ok");
+  }
+
+  /** setWarn(): the warning point, a whole percent; empty puts the default back. */
+  async function setWarn() {
+    const B = C.budget;
+    const payload = {};
+    // Whole digits go as a number, anything else as typed, so the route says
+    // why it is refused; empty is null, the default.
+    const f = amountField(String(budget.warn_percent || ""), B.percentLabel, B.warnHelp, (v) => (payload.warn = v === "" ? null : /^\d{1,2}$/.test(v) ? Number(v) : v), true);
+    const r = await budgetWrite({ title: B.warnTitle, body: f.nodes, file: budget.file, backup: !!budget.file, confirmLabel: B.save, path: BUDGET, payload, field: f.input }, "warn");
+    if (r === cancelled() || !r.ok) return;
+    toast(r.data.changed ? B.saved : B.unchanged, "ok");
+  }
+
+  /** pauseOrResume(resume): pause the budget for an hour, or end the pause now. */
+  async function pauseOrResume(resume) {
+    const B = C.budget;
+    const r = await budgetWrite(
+      {
+        title: resume ? B.resumeTitle : B.pauseTitle,
+        body: [resume ? B.resumeBody : B.pauseBody],
+        file: budget.file,
+        backup: !!budget.file,
+        confirmLabel: resume ? B.resumeConfirm : B.pauseConfirm,
+        path: BUDGET_PAUSE,
+        payload: resume ? { action: "resume" } : { action: "pause", for: "1h" },
+      },
+      "state",
+    );
+    if (r === cancelled() || !r.ok) return;
+    toast(resume ? B.resumed : B.pausedToast, "ok");
+  }
+
+  /** turnOff(): remove the budget (its caps and its warning point). */
+  async function turnOff() {
+    const B = C.budget;
+    const r = await budgetWrite(
+      { title: B.offTitle, body: [B.offBody], file: budget.file, backup: !!budget.file, confirmLabel: B.offConfirm, danger: true, path: BUDGET, payload: { off: true } },
+      // A cancel goes back to Turn off…; once the budget is off that row is
+      // gone, and the session cap's Set… takes focus.
+      "off",
+      "session",
+    );
+    if (r === cancelled() || !r.ok) return;
+    toast(B.turnedOff, "ok");
+  }
+
+  /** endExtra(t): end one session's extra now (a temporary, ended as the Temporary notice ends one). */
+  async function endExtra(t) {
+    const key = "extra:" + t.id;
+    const file = (budget && budget.file) || "";
+    const r = await write({ title: C.temp.endTitle, body: [t.sentence, C.budget.endExtraBody], file, backup: !!file, confirmLabel: C.temp.end, path: RULES, payload: { end_temporary: t.id } });
+    if (r !== cancelled()) await loadBudget(false);
+    focusBudget(key);
+    if (r !== cancelled() && r.ok) toast(C.temp.ended, "ok");
+  }
+
+  // The rules writes' confirmation and reload: write()'s default conf.
+  const RULES_CONF = {
+    ready: () => !!book,
+    nonce: () => book.nonce,
+    refetch: loadBook,
+    after: async (r) => {
+      if (r.ok && r.data && r.data.nonce) book.nonce = r.data.nonce;
+      await loadBook();
+      store.refreshStatus().catch(() => {});
+    },
+  };
+
+  /**
+   * write(opts): one confirmed write with the page's current token, and the
+   * reload afterwards; opts.conf names another token and reload (the
+   * budget's), opts.field an input in the dialog that takes focus once it
+   * is open.
+   */
   async function write(opts) {
-    if (busy || !book) return cancelled();
-    const r = await writeWithConfirm({
-      ...opts,
-      nonce: book.nonce,
-      refetchNonce: loadBook,
+    const { conf, field, ...rest } = opts;
+    const c = conf || RULES_CONF;
+    if (busy || !c.ready()) return cancelled();
+    const pending = writeWithConfirm({
+      ...rest,
+      nonce: c.nonce(),
+      refetchNonce: c.refetch,
       onStart: () => {
         busy = true;
       },
     });
+    // The dialog opened at once with focus on Cancel; a typed amount wants the field.
+    if (field && field.isConnected) {
+      field.focus();
+      field.select();
+    }
+    const r = await pending;
     busy = false;
     if (r === cancelled()) return r;
-    if (r.ok && r.data && r.data.nonce) book.nonce = r.data.nonce;
-    await loadBook();
-    store.refreshStatus().catch(() => {});
+    await c.after(r);
     return r;
   }
 
@@ -600,9 +832,101 @@ function rulesPage() {
     return h("p", { class: "src rules-window" }, parts.join(" "));
   }
 
+  // The spend budget group (Plan 11), after the five groups.
+
+  function budgetBtn(text, fn, label) {
+    return h("button", { type: "button", class: "btn ghost small", "aria-label": label || null, disabled: busy, on: { click: fn } }, text);
+  }
+
+  /** budgetRow(key, sentence, meta, hint, ctl): one row of the budget group, keyed for focus and the walk. */
+  function budgetRow(key, sentence, meta, hint, ctl) {
+    const metas = (Array.isArray(meta) ? meta : [meta]).filter(Boolean);
+    return h(
+      "li",
+      { class: "rule-row budget-row", dataset: { budget: key } },
+      h("div", { class: "rule-main" }, h("span", { class: "rule-sentence" }, sentence)),
+      metas.length ? h("div", { class: "rule-meta" }, metas) : null,
+      hint ? h("p", { class: "src rule-hint" }, hint) : null,
+      ctl ? h("div", { class: "rule-ctl" }, ctl) : null,
+    );
+  }
+
+  /** budgetWhere(): where the budget is checked and what to run about it, from GET /api/budget's checked and prompt_checked. */
+  function budgetWhere() {
+    const B = C.budget;
+    const c = has(B.where, budget.checked) ? budget.checked : "none";
+    const parts = [B.where[c]];
+    if (c !== "none") parts.push(" ", budget.prompt_checked ? B.prompt : B.noPrompt);
+    const how = c === "none" ? B.how.none : c === "plugin" ? B.how.plugin : c !== "every_call" || !budget.prompt_checked ? B.how.more : null;
+    if (how) parts.push(" ", ...how.map((p) => (p && typeof p === "object" ? h("code", { class: "mono" }, p.code) : p)));
+    return parts;
+  }
+
+  /** budgetToday(): today's figure for the state row, or the reason there is none (COPY.home.today). */
+  function budgetToday() {
+    const T = COPY.home.today;
+    const t = budget.today;
+    if (!budget.set) return null;
+    if (!t) return has(T.reason, budget.today_reason) ? h("span", null, T.reason[budget.today_reason]) : null;
+    const floor = (t.floor || []).length > 0;
+    const cap = budget.day_micro > 0 ? budget.day_usd : "";
+    return h("span", { title: T.title }, T.line(dollars(t.spent_micro, cap), cap, floor) + (t.incomplete ? T.incomplete : ""));
+  }
+
+  /** budgetBlock(): the Spend budget group: state, caps, warning point, extras in force, Turn off. */
+  function budgetBlock() {
+    const B = C.budget;
+    const hid = "rules-g-budget";
+    const wrap = (...kids) =>
+      h("section", { class: "rules-group rules-budget", "aria-labelledby": hid, dataset: { group: "budget" } }, h("h2", { class: "lbl", id: hid }, B.title), h("p", { class: "src" }, B.lead), ...kids);
+    if (!budget) return wrap(budgetError ? h("div", { class: "banner deny" }, B.loadFailed(budgetError)) : h("p", { class: "muted" }, B.loading));
+    // A file that does not parse: say so, and offer nothing to change.
+    if (budget.error) return wrap(h("div", { class: "banner deny" }, B.fileError(budget.error)));
+    const set = !!budget.set;
+    const paused = set && !!budget.paused_until;
+    const rows = [
+      budgetRow("state", paused ? B.paused(endTime(budget.paused_until)) : set ? B.on : B.off, budgetToday(), budgetWhere(), set ? budgetBtn(paused ? B.resume : B.pause, () => pauseOrResume(paused)) : null),
+      budgetRow(
+        "session",
+        budget.session_micro > 0 ? B.sessionCap(budget.session_usd) : B.sessionNone,
+        null,
+        set ? (budget.session_micro > 0 ? B.sessionProject : B.sessionProjectNone) : null,
+        budget.session_micro > 0 ? budgetBtn(B.change, () => setCap("session"), B.changeLabel(B.sessionCap(budget.session_usd))) : budgetBtn(B.set, () => setCap("session"), B.setLabel(B.sessionTitle)),
+      ),
+      budgetRow(
+        "day",
+        budget.day_micro > 0 ? B.dayCap(budget.day_usd) : B.dayNone,
+        null,
+        null,
+        budget.day_micro > 0 ? budgetBtn(B.change, () => setCap("day"), B.changeLabel(B.dayCap(budget.day_usd))) : budgetBtn(B.set, () => setCap("day"), B.setLabel(B.dayTitle)),
+      ),
+    ];
+    if (set) rows.push(budgetRow("warn", B.warn(budget.warn_percent), null, null, budgetBtn(B.change, setWarn, B.changeLabel(B.warn(budget.warn_percent)))));
+    for (const t of budget.temporaries || []) {
+      if (t.kind !== "budget_extra") continue;
+      const sid = String(t.session || "");
+      rows.push(
+        budgetRow(
+          "extra:" + t.id,
+          B.extra(t.extra_usd),
+          [
+            h("span", null, B.extraUntil(latestBy(t.until))),
+            // In a span: the meta line's separator dot goes before the span, not inside the link.
+            sid ? h("span", null, h("a", { class: "budget-session", href: "#/sessions/" + encodeURIComponent(sid), "aria-label": B.openSessionLabel(sid.slice(0, 8)) }, B.openSession)) : null,
+          ],
+          null,
+          budgetBtn(C.temp.end, () => endExtra(t), C.temp.endLabel(t.sentence)),
+        ),
+      );
+    }
+    if (set) rows.push(budgetRow("off", B.offRow, null, null, budgetBtn(B.turnOff, turnOff)));
+    return wrap(h("ul", { class: "rule-list card" }, rows));
+  }
+
   /** tempBlock(): the paused rules and timed grants in force, each with End now; null when there are none. */
   function tempBlock() {
-    const list = (book && book.temporaries) || [];
+    // The budget's extras and pause are in the budget group.
+    const list = ((book && book.temporaries) || []).filter((t) => !BUDGET_KINDS.has(t.kind));
     if (!list.length) return null;
     const T = C.temp;
     return h(
@@ -676,6 +1000,18 @@ function rulesPage() {
     }
   }
 
+  /**
+   * latestBy(ts): a budget extra's backstop for "or by … at the latest":
+   * the local date and hh:mm, always with the date, rounded up to the
+   * minute so it never reads earlier than the extra really ends.
+   */
+  function latestBy(ts) {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    const m = new Date(Math.ceil(d.getTime() / 60000) * 60000);
+    return C.temp.onDay(m.toLocaleDateString(undefined, { month: "short", day: "numeric" }), pad2(m.getHours()) + ":" + pad2(m.getMinutes()));
+  }
+
   /** endTime(ts): the local time, with the day in front when it is not today. */
   function endTime(ts) {
     const d = new Date(ts);
@@ -736,7 +1072,8 @@ function rulesPage() {
     if (d.rewritten) out.push(h("p", { class: "src" }, T.rewrite), h("code", { class: "mono rules-try-rewrite" }, d.rewritten));
     if (d.shadow && d.shadow.on) out.push(h("p", { class: "src" }, T.shadow(has(T.would, d.shadow.would) ? T.would[d.shadow.would] : d.shadow.would, d.shadow.would_reason)));
     if (d.project_scope && book && book.project_root) out.push(h("p", { class: "src" }, T.inProject(tildify(book.project_root))));
-    if (((book && book.temporaries) || []).some((t) => t.session)) out.push(h("p", { class: "src" }, T.sessionPauses));
+    // A budget extra has a session too, but it pauses no rule.
+    if (((book && book.temporaries) || []).some((t) => t.session && !BUDGET_KINDS.has(t.kind))) out.push(h("p", { class: "src" }, T.sessionPauses));
     return out;
   }
 
@@ -872,7 +1209,14 @@ function rulesPage() {
         rows.length ? h("ul", { class: "rule-list card" }, rows.map(ruleRow)) : h("p", { class: "src" }, C.emptyGroup),
       );
     });
-    replace(sh.body, statsCaption(), ...noticeBlock(), tempBlock(), recommendedBlock(), ...groups);
+    // The budget's heading keeps focus across a render (the page's loads land
+    // one by one); #/rules/budget gives it focus once the budget is in.
+    const headFocused = !!document.activeElement && document.activeElement.id === "rules-g-budget";
+    replace(sh.body, statsCaption(), ...noticeBlock(), tempBlock(), recommendedBlock(), ...groups, budgetBlock());
+    if (headFocused || (budgetAsked && (budget || budgetError))) {
+      budgetAsked = false;
+      focusBudgetHead();
+    }
   }
 
   // ------------------------------------------------------------ Add rule sheet
@@ -1416,6 +1760,7 @@ function rulesPage() {
     teardown();
     view = nextView;
     viewName = name || null;
+    budgetAsked = view === "list" && kind === "budget";
     if (view === "skill") {
       showSkill(name);
     } else if (view === "mcp") {
@@ -1426,6 +1771,7 @@ function rulesPage() {
       loadBook();
       loadMCP();
       loadStats();
+      loadBudget();
       if (!store.skills) store.refreshSkills().catch(() => {});
     }
   }
@@ -1462,6 +1808,9 @@ function rulesPage() {
       book = null;
       mcp = null;
       stats = null;
+      budget = null;
+      budgetError = null;
+      budgetAsked = false;
       shell = null;
       trySeq++;
       clearTimeout(hitTimer);

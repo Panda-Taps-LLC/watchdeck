@@ -148,6 +148,14 @@ type Input struct {
 	Effective   *claudesettings.Effective // nil: List reads it
 	Ledger      *claudesettings.Ledger    // nil: List loads it read-only
 	Policy      *policy.Policy            // nil: List loads user + project files
+	// Now and Loc are the clock and the zone of the budget writers
+	// (budget.go): the inbox they list under the lock, the local day a day
+	// item belongs to and the time their resolutions carry. The zero
+	// values are the current time and time.Local. The dashboard passes its
+	// own, so a budget item's date and today's figure come from one clock
+	// and one zone. Nothing else reads them.
+	Now time.Time
+	Loc *time.Location
 	// projectPolicyOnly is set by Undo for a resolution written at project
 	// scope: a policy row of an intent (whose id carries no scope) is then
 	// removed from the project policy file only, never from the user file,

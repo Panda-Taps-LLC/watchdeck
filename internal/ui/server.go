@@ -90,6 +90,11 @@ type Options struct {
 
 	Now      func() time.Time              // tests; default time.Now
 	Settings func() (user, project string) // tests; default ClaudeSettings() and the project root's .claude/settings.json ("" when no project)
+	// Local is the zone whose midnight starts the day of today's spend
+	// figure (budget_today.go) and of a day-scope budget item in the inbox
+	// (inboxItems, budgetInput): one zone for both, as Now is one clock
+	// for both. nil means time.Local. Tests set it.
+	Local *time.Location
 }
 
 // Server is the dashboard's HTTP server. Build it with New, bind with
@@ -139,6 +144,10 @@ type Server struct {
 	// set by New; tests swap in a slow one before serving (R15).
 	explain func(hook.Input, hook.Env) (*hook.Output, hook.Explanation)
 	tryGate chan struct{} // the try mutex: one slot, so a wait can time out
+
+	// today is GET /api/budget's day figure, kept for todayMaxAge
+	// (budget_today.go, Plan 11).
+	today todayCache
 }
 
 // route is one API handler and its mux pattern ("METHOD /api/...").
@@ -233,6 +242,9 @@ func New(o Options) (*Server, error) {
 	}
 	if m, ok := any(s).(tryRouter); ok {
 		routes = append(routes, m.tryRoutes()...)
+	}
+	if m, ok := any(s).(budgetRouter); ok {
+		routes = append(routes, m.budgetRoutes()...)
 	}
 	keys := make([]string, 0, len(o.Routes))
 	for k := range o.Routes {
@@ -352,6 +364,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	s.port.Store(int32(tcp.Port))
 	defer s.port.Store(0)
 	s.touch()
+	s.pruneSpend() // spend state older than eight days; a listing of one directory
 
 	srv := &http.Server{
 		Handler:           s.Handler(),

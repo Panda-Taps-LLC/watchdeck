@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mcpconfig"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 )
 
 // TestMCPWrapRollsBackWhenPolicySaveFails: the policy subject is saved
@@ -19,7 +19,7 @@ import (
 func TestMCPWrapRollsBackWhenPolicySaveFails(t *testing.T) {
 	e, cfg, golden, bin := mcpTestEnv(t)
 	old := savePolicy
-	savePolicy = func(string, policy.File) (string, error) { return "", errors.New("disk full (test)") }
+	savePolicy = func(string, manifest.PolicySubject) (string, error) { return "", errors.New("disk full (test)") }
 	defer func() { savePolicy = old }()
 	code, _, errs := call(t, mcpCmd, "wrap", "canary", "--yes", "--binary", bin)
 	if code != 2 || !strings.Contains(errs, "rolled back") {

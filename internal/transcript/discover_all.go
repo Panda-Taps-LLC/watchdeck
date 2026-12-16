@@ -10,7 +10,7 @@ import (
 
 // FileRef is one transcript file found by DiscoverAll, from Stat only.
 type FileRef struct {
-	Name     string    // file name as listed (<id>.jsonl or agent-<id>.jsonl)
+	Name     string    // file name as listed (<id>.jsonl, agent-<id>.jsonl or calls.jsonl.record)
 	Path     string    // as the caller's projects dir names it
 	Resolved string    // after EvalSymlinks; checked to sit under the projects dir. Open this one.
 	Size     int64     // of the resolved file
@@ -18,15 +18,29 @@ type FileRef struct {
 }
 
 // SessionFiles is one session found by DiscoverAll: the main file (as a
-// SessionRef with Source "all") and its subagent files.
+// SessionRef with Source "all"), its subagent files and its model-calls
+// record.
 type SessionFiles struct {
 	SessionRef
 	Main          FileRef
 	SubagentFiles []FileRef // agent-<id>.jsonl under <id>/subagents/, sorted by name
+	// Calls is <id>/subagents/model-calls/calls.jsonl.record, nil when the
+	// session has none. Claude Code records there the model calls that are
+	// not assistant rows of the session, such as a compaction's own call
+	// (testdata/b1-fork-compact). It is not a subagent and is not counted
+	// in Subagents.
+	Calls *FileRef
 }
 
+// The model-calls record of a session, under its subagents dir.
+const (
+	ModelCallsDir  = "model-calls"
+	ModelCallsFile = "calls.jsonl.record"
+)
+
 // DiscoverAll lists every session under projectsDir: <projects>/*/<id>.jsonl
-// plus each session's <id>/subagents/agent-<id>.jsonl. Unlike Discover it
+// plus each session's <id>/subagents/agent-<id>.jsonl and its model-calls
+// record. Unlike Discover it
 // walks the whole projects tree (M5.4, reversed decision 1, 2026-10-13); it
 // still opens no file, only directory listings and Stat.
 //
@@ -35,7 +49,7 @@ type SessionFiles struct {
 // elsewhere is skipped), a session file must pass resolveSessionPath (ValidID
 // stem before and after resolution, exactly <root>/<dir>/<id>.jsonl), and a
 // subagent dir and file must resolve under the projects dir with a ValidID
-// agent id. Two names that resolve to the same file yield one session.
+// agent id; the model-calls record must resolve under it too. Two names that resolve to the same file yield one session.
 // Results are newest first, then by id. A missing projects dir yields no
 // sessions and no error.
 func DiscoverAll(projectsDir string) ([]SessionFiles, error) {
@@ -101,7 +115,7 @@ func DiscoverAll(projectsDir string) ([]SessionFiles, error) {
 				},
 				Main: FileRef{Name: name, Path: p, Resolved: resolved, Size: st.Size(), ModTime: st.ModTime()},
 			}
-			sf.SubagentFiles = listSubagentFiles(root, filepath.Join(dir, id, "subagents"))
+			sf.SubagentFiles, sf.Calls = listSubagentFiles(root, filepath.Join(dir, id, "subagents"))
 			sf.Subagents = len(sf.SubagentFiles)
 			out = append(out, sf)
 		}
@@ -116,19 +130,22 @@ func DiscoverAll(projectsDir string) ([]SessionFiles, error) {
 }
 
 // listSubagentFiles returns the agent-<id>.jsonl files of one session whose
-// dir and file both resolve under root; nil when the dir is missing or leads
-// outside.
-func listSubagentFiles(root, dir string) []FileRef {
+// dir and file both resolve under root, and the session's model-calls record
+// when the dir lists one; nothing when the dir is missing or leads outside.
+func listSubagentFiles(root, dir string) (files []FileRef, calls *FileRef) {
 	rdir, ok := underRoot(root, dir)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(rdir)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	var out []FileRef
 	for _, e := range entries {
+		if e.Name() == ModelCallsDir {
+			calls = modelCallsFile(root, dir, rdir)
+			continue
+		}
 		if e.IsDir() {
 			continue
 		}
@@ -136,6 +153,16 @@ func listSubagentFiles(root, dir string) []FileRef {
 			continue
 		}
 		p := filepath.Join(dir, e.Name())
+		// rdir is resolved and under root, so an entry that is a plain
+		// file resolves to itself: one lstat instead of one for every
+		// component of its path. Anything else (a symlink, or an entry
+		// that changed since it was listed) takes the full resolution.
+		if e.Type().IsRegular() {
+			if st, err := e.Info(); err == nil && st.Mode().IsRegular() {
+				files = append(files, FileRef{Name: e.Name(), Path: p, Resolved: filepath.Join(rdir, e.Name()), Size: st.Size(), ModTime: st.ModTime()})
+				continue
+			}
+		}
 		r, ok := underRoot(root, filepath.Join(rdir, e.Name()))
 		if !ok {
 			continue
@@ -144,8 +171,23 @@ func listSubagentFiles(root, dir string) []FileRef {
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		out = append(out, FileRef{Name: e.Name(), Path: p, Resolved: r, Size: st.Size(), ModTime: st.ModTime()})
+		files = append(files, FileRef{Name: e.Name(), Path: p, Resolved: r, Size: st.Size(), ModTime: st.ModTime()})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return files, calls
+}
+
+// modelCallsFile returns the model-calls record under one session's
+// subagents dir (dir as the caller names it, rdir resolved) when it resolves
+// under root to a regular file, else nil.
+func modelCallsFile(root, dir, rdir string) *FileRef {
+	r, ok := underRoot(root, filepath.Join(rdir, ModelCallsDir, ModelCallsFile))
+	if !ok {
+		return nil
+	}
+	st, err := os.Stat(r)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	return &FileRef{Name: ModelCallsFile, Path: filepath.Join(dir, ModelCallsDir, ModelCallsFile), Resolved: r, Size: st.Size(), ModTime: st.ModTime()}
 }

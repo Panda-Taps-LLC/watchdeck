@@ -71,6 +71,12 @@
 /* ---- temporary (paused rules and timed grants): a cell like the others */
 .page-rules .rules-temp { display: grid; gap: 8px; }
 
+/* ---- spend budget (Plan 11): a group like the others, after them */
+.page-rules .rules-budget > p.src { margin: 0; }
+.page-rules .budget-row .rule-hint { margin: 0; }
+.page-rules .budget-row .rule-hint code { font-size: var(--fs-code); }
+.page-rules .budget-row .rule-meta { font-variant-numeric: tabular-nums; }
+
 /* ---- drill-ins */
 .page-rules .rules-back { justify-self: start; }
 .page-rules .rules-detail { position: static; flex: none; min-width: 0; max-width: 820px; }

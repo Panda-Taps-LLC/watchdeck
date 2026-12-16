@@ -73,6 +73,9 @@ func TestResolveXDG(t *testing.T) {
 	if got := p.ClaudeSettings(); got != "/x/claude/settings.json" {
 		t.Errorf("ClaudeSettings = %q", got)
 	}
+	if got := p.SpendDir(); got != "/x/state/watchdeck/spend" {
+		t.Errorf("SpendDir = %q", got)
+	}
 	// An empty variable means "unset", as for the shell.
 	if q := Resolve(home, map[string]string{"XDG_CONFIG_HOME": ""}); q.ConfigDir != filepath.Join(home, ".config", "watchdeck") {
 		t.Errorf("empty XDG_CONFIG_HOME should fall back, got %q", q.ConfigDir)

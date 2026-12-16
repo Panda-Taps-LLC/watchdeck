@@ -8,6 +8,11 @@ import (
 // Every cell of the "Model pricing" and "Fast mode pricing" tables of
 // Anthropic's pricing page as read on TableDate, in USD per million tokens:
 // input, 5-minute cache write, 1-hour cache write, cache read, output.
+//
+// Read again on 2026-12-14 (DESIGN section 21): every cell below equals the
+// page except that its fast mode table no longer lists claude-opus-4-8. That
+// row stays: usage from when it was offered was billed at it, and without a
+// price a session's spend would count nothing for it.
 func TestTableMatchesThePricingPage(t *testing.T) {
 	rows := []struct {
 		model, variant        string

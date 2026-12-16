@@ -32,7 +32,7 @@
 // Every on-screen string is COPY.home (copy.js). This file never imports
 // pages.js (the barrel).
 import { api, registerPage, h, replace, icon, toast, store, fmt, el, ApiError } from "./app.js";
-import { COPY, protectionWord, authorityLabel, authorityGlyph } from "./copy.js";
+import { COPY, protectionWord, authorityLabel, authorityGlyph, dollars } from "./copy.js";
 import { writeWithConfirm, cancelled } from "./write.js";
 import { liveCard } from "./sessions.js";
 import { timelineHash } from "./map.js";
@@ -47,6 +47,9 @@ const UNDO_MS = 8000;
 const LIVE_LIMIT = 12;
 const RECENT_LIMIT = 12;
 const NEEDS = "/api/needs";
+// Today's figure (Plan 11). Without ?nonce=1: a poll never takes one of the
+// budget writes' confirmations, so it cannot evict the Rules page's.
+const BUDGET = "/api/budget";
 
 // A recent row's outcome as a small coloured dot (decoration; the row's
 // text carries the meaning).
@@ -105,12 +108,61 @@ function choices(it) {
   const first = fixes[0] || null;
   const fix = first ? (first.request && first.request.action) || "deny" : "";
   const leak = it.kind === "leak";
+  const budget = it.kind === "budget";
   // The default verb: the first fix, else a while, else acknowledge.
   let verb = N.acknowledge;
   if (fix === "deny") verb = leak ? N.blockReading : N.keepStopping;
   else if (fix === "ask") verb = N.askNext;
   else if (allowFor.length) verb = N.letThrough;
-  return { fixes, allowFor, first, fix, leak, verb };
+  // A budget item says what its first answer does (Plan 11 R15).
+  if (budget) verb = budgetVerb(it, allowFor[0] || "");
+  return { fixes, allowFor, first, fix, leak, budget, verb };
+}
+
+/**
+ * budgetVerb(it, forWord): a spend budget item's answer for the choice:
+ * "session" allows budget.extra_usd more for its session, "1h" pauses the
+ * budget for an hour, anything else is Not now.
+ */
+function budgetVerb(it, forWord) {
+  const B = N.budget;
+  if (forWord === "session") return B.allowMore((it.budget && it.budget.extra_usd) || "");
+  if (forWord === "1h") return B.pauseHour;
+  return B.notNow;
+}
+
+/** budgetWhy(it): the sheet's reason box for a budget item: what was spent of which cap, why it is a floor, a held prompt. */
+function budgetWhy(it) {
+  const B = N.budget;
+  const b = it.budget || {};
+  const words = (b.floor || []).map((w) => (has(B.floorWords, w) ? B.floorWords[w] : B.floorWords.other));
+  const lines = [];
+  const spent = dollars(b.spent_micro, b.cap_usd);
+  if (b.event === "unknown") lines.push(B.counted(spent, b.cap_usd));
+  else lines.push((b.scope === "day" ? B.spentDay : B.spent)(spent, b.cap_usd, words.length > 0));
+  if (words.length) lines.push(B.floorLine([...new Set(words)]));
+  if (b.prompt) lines.push(B.prompt);
+  return lines.join(" ");
+}
+
+/** daySession(it): the session a day item's "allow more" raises (the one the item names), or "" for any other item. */
+function daySession(it) {
+  const b = it.budget || {};
+  return it.kind === "budget" && b.scope === "day" && it.session_id ? it.session_id : "";
+}
+
+/** richText(parts): COPY's rich text as nodes: strings, and {code} parts in a <code>. */
+function richText(parts) {
+  return parts.map((p) => (p && typeof p === "object" ? h("code", null, p.code) : p));
+}
+
+/** whatOf(it): the item's subject for a label ("Decide on …", "Undo for …"). */
+function whatOf(it) {
+  return it.kind === "budget" ? N.budget.what : it.what;
+}
+
+function has(obj, k) {
+  return !!obj && Object.prototype.hasOwnProperty.call(obj, k);
 }
 
 function homePage() {
@@ -121,7 +173,7 @@ function homePage() {
   let installing = false;
   let sheet = null; // the open decision sheet: {finish}
   const n = {}; // nodes
-  const seq = { needs: 0, live: 0, recent: 0 };
+  const seq = { needs: 0, live: 0, recent: 0, budget: 0 };
   const data = {
     needs: null, // GET /api/needs body
     needsError: null,
@@ -132,6 +184,7 @@ function homePage() {
     recent: null,
     recentError: null,
     recommended: 0, // recommended rules not installed and not declined
+    budget: null, // GET /api/budget body (today's figure), or null
     busy: new Set(), // item ids with a write in flight
     leaving: new Set(), // item ids fading out
   };
@@ -203,6 +256,21 @@ function homePage() {
     renderRecent();
   }
 
+  /** loadBudget(): today's figure, from GET /api/budget (no confirmation asked for). */
+  async function loadBudget() {
+    const my = ++seq.budget;
+    try {
+      const body = await api.get(BUDGET);
+      if (!root || my !== seq.budget) return;
+      data.budget = body || null;
+    } catch (e) {
+      if (!root || my !== seq.budget) return;
+      if (e instanceof ApiError && e.status === 401) return;
+      data.budget = null; // the figure is extra: a failure shows nothing
+    }
+    renderToday();
+  }
+
   /** loadRules(): once per mount; counts recommended rules still to add. */
   async function loadRules() {
     try {
@@ -219,6 +287,7 @@ function homePage() {
     loadNeeds();
     loadLive();
     loadRecent();
+    loadBudget();
   }
 
   /** nudge(fn): run fn once 300 ms after the last nudge; every function nudged meanwhile runs. */
@@ -289,13 +358,14 @@ function homePage() {
       done = C.added;
     } else if (action === "allow") {
       body = { action, for: arg };
-      done = C.allowed(arg);
+      done = item.kind === "budget" ? N.budget.done(arg, (item.budget && item.budget.extra_usd) || "") : C.allowed(arg);
     }
     const res = await postNeed(item.id, body, (msg) => msg, project);
     data.busy.delete(item.id);
     if (!res) return "";
     if (res.nonce) data.nonce = res.nonce;
     if (res.warning) toast(res.warning, "");
+    if (item.kind === "budget") loadBudget(); // a pause shows on today's line
     return done;
   }
 
@@ -394,7 +464,7 @@ function homePage() {
       {
         type: "button",
         class: "btn small ghost home-undo-btn",
-        "aria-label": C.undoLabel(item.what),
+        "aria-label": C.undoLabel(whatOf(item)),
         on: {
           click: () => {
             if (used) return;
@@ -438,6 +508,7 @@ function homePage() {
     if (res.nonce) data.nonce = res.nonce;
     toast(C.undone, "ok");
     if (root) loadNeeds();
+    if (root && item.kind === "budget") loadBudget();
   }
 
   /** install(): "Turn it on": watchdeck into the user settings, confirmed like the Settings page. */
@@ -533,6 +604,7 @@ function homePage() {
     const choice = () => (st.for === "always" && chosenFix() ? "rule" : st.for && ch.allowFor.includes(st.for) ? "allow" : "ack");
     const primaryLabel = () => {
       const c = choice();
+      if (ch.budget) return budgetVerb(it, c === "allow" ? st.for : "");
       if (c === "allow") return N.letThrough;
       if (c === "ack") return N.acknowledge;
       const f = chosenFix();
@@ -542,7 +614,9 @@ function homePage() {
     };
 
     // The lead: where and when, then the question.
-    const question = N.question({ fix: ch.fix, allow: ch.allowFor.length > 0, leak: ch.leak });
+    const question = ch.budget
+      ? N.budget.question(ch.allowFor.includes("session"), ch.allowFor.includes("1h"))
+      : N.question({ fix: ch.fix, allow: ch.allowFor.length > 0, leak: ch.leak });
     const links = [];
     const skill = it.kind === "skill_request" ? skillOf(it.what) : "";
     if (skill) links.push(h("a", { class: "need-sheet-link", href: skillHash(skill) }, N.openSkill));
@@ -553,14 +627,16 @@ function homePage() {
     let why = it.why || "";
     if (it.kind === "skill_request" && (it.ungranted || []).length) why = (it.ungranted || []).map((e) => C.grantWord(e.field, e.value)).join(", ");
     if (ch.leak) why = ""; // the sentence already says it
+    if (ch.budget) why = budgetWhy(it);
 
     const form = h("div", { class: "need-sheet-form" });
     const primary = h("button", { type: "button", class: "btn need-sheet-primary", on: { click: () => submit() } });
     const cancelBtn = h("button", { type: "button", class: "btn ghost", on: { click: () => finish(true) } }, COPY.common.cancel);
-    const ackBtn = h("button", { type: "button", class: "btn small need-sheet-ack", on: { click: () => lesser("acknowledge") } }, N.justAck);
+    const ackBtn = h("button", { type: "button", class: "btn small need-sheet-ack", on: { click: () => lesser("acknowledge") } }, ch.budget ? N.budget.notNow : N.justAck);
+    // A budget item is never hidden for good: its next warning or stop opens it again.
     const neverBtn = h(
       "button",
-      { type: "button", class: "btn small need-sheet-never", title: ch.leak ? N.neverAgainLeakTitle(!it.tool_use_id) : N.neverAgainTitle, on: { click: () => lesser("dismiss") } },
+      { type: "button", class: "btn small need-sheet-never", hidden: ch.budget, title: ch.leak ? N.neverAgainLeakTitle(!it.tool_use_id) : N.neverAgainTitle, on: { click: () => lesser("dismiss") } },
       N.neverAgain,
     );
 
@@ -618,7 +694,16 @@ function homePage() {
       } else if (choice() === "allow") {
         if (grid.length) kids.push(h("div", { class: "need-sheet-grid" }, grid));
         const lines = [];
-        if (it.kind === "ask") {
+        if (ch.budget) {
+          lines.push(st.for === "session" ? N.budget.allowSession((it.budget && it.budget.extra_usd) || "") : N.budget.allowHour);
+          // A day item raises one session: name it, and say what the others need.
+          const sid = st.for === "session" ? daySession(it) : "";
+          if (sid) {
+            const short = sid.slice(0, 8);
+            lines.push([N.budget.dayTo, " ", h("code", null, short), " ", h("a", { class: "need-sheet-link need-sheet-session", href: "#/sessions/" + encodeURIComponent(sid), "aria-label": N.budget.openSessionLabel(short) }, N.budget.openSession)]);
+            lines.push(richText(it.budget.event === "stop" ? N.budget.dayOthers.stop : N.budget.dayOthers.warn));
+          }
+        } else if (it.kind === "ask") {
           lines.push(C.allowRules(it.rule_ids || [], st.for));
         } else {
           const by = new Map();
@@ -628,7 +713,7 @@ function homePage() {
           }
           for (const [name, grants] of by) lines.push(C.allowSkill(name, grants));
         }
-        lines.push(C.allowStill);
+        if (!ch.budget) lines.push(C.allowStill);
         const file = (data.needs && data.needs.allow_file) || "";
         kids.push(h("div", { class: "need-sheet-allow" }, lines.map((l) => h("p", null, l))));
         if (file) kids.push(h("p", { class: "src need-sheet-backup" }, COPY.common.fileLabel, h("code", null, file), " ", N.backupIfAny(file)));
@@ -761,7 +846,7 @@ function homePage() {
     const protection = st ? protectionWord(st) : null;
     const counted = data.live !== null && data.needs !== null;
     if (!protection || ((protection === "protected" || protection === "observing") && !counted)) {
-      replace(n.sentence, h("p", { class: "home-sentence muted" }, C.checking));
+      replace(n.sentence, h("p", { class: "home-sentence muted" }, C.checking), n.today);
       return;
     }
     const kids = [h("p", { class: "home-sentence" }, C.sentence({ protection, live: data.liveTotal, needs: (data.needs && data.needs.count) || 0 }))];
@@ -772,7 +857,33 @@ function homePage() {
     } else if (protection !== "protected") {
       kids.push(h("a", { class: "btn ghost", href: "#/settings" }, C.seeSettings));
     }
+    kids.push(n.today); // today's spend (renderToday fills it)
     replace(n.sentence, kids);
+  }
+
+  /**
+   * renderToday(): today's spend under the lead, a link to the budget on the
+   * Rules page; with no figure, the reason's line; with no budget, nothing.
+   */
+  function renderToday() {
+    if (!n.today) return;
+    const T = C.today;
+    const b = data.budget;
+    if (!b || !b.set) {
+      replace(n.today, null);
+      return;
+    }
+    const t = b.today;
+    if (!t) {
+      replace(n.today, has(T.reason, b.today_reason) ? h("span", { class: "muted" }, T.reason[b.today_reason]) : null);
+      return;
+    }
+    const floor = (t.floor || []).length > 0;
+    const cap = b.day_micro > 0 ? b.day_usd : "";
+    const spent = dollars(t.spent_micro, cap);
+    const text = T.line(spent, cap, floor) + (t.incomplete ? T.incomplete : "") + (b.paused_until ? T.paused(fmt.time(b.paused_until)) : "");
+    // No aria-label: the link's name is the text shown, pause and all; the title describes it.
+    replace(n.today, h("a", { class: "home-today-link", href: "#/rules/budget", title: T.title }, text));
   }
 
   /** needRow(it): one sentence, one muted line, one button that opens the sheet. */
@@ -791,7 +902,7 @@ function homePage() {
         h("p", { class: "need-sentence" }, sentenceNodes(it)),
         h("p", { class: "need-meta", title: `${label} · ${fmt.time(it.ts)}` }, meta),
       ),
-      h("button", { type: "button", class: "btn small need-decide", disabled: busy, "aria-label": N.decideLabel(it.what, ch.verb), on: { click: () => openSheet(it) } }, N.decide(ch.verb)),
+      h("button", { type: "button", class: "btn small need-decide", disabled: busy, "aria-label": N.decideLabel(whatOf(it), ch.verb), on: { click: () => openSheet(it) } }, N.decide(ch.verb)),
     );
   }
 
@@ -922,6 +1033,7 @@ function homePage() {
 
   function build() {
     n.sentence = h("div", { class: "row home-lead", "aria-live": "polite" });
+    n.today = h("span", { class: "home-today" }); // kept across renderSentence's rebuilds
     n.needsCount = h("span", { class: "home-count", "aria-live": "polite" });
     n.needsLink = h("span", { class: "home-rec" });
     n.needsBody = h("div", { class: "home-body" });
@@ -937,6 +1049,7 @@ function homePage() {
     n.needsHead = root.querySelector("#home-needs-h");
     if (n.needsHead) n.needsHead.setAttribute("tabindex", "-1"); // focus lands here when the Undo toast closes
     renderSentence();
+    renderToday();
     renderNeeds();
     renderLive();
     renderRecent();
@@ -952,6 +1065,7 @@ function homePage() {
         else if (ev === "activity") {
           nudge(loadNeeds);
           nudge(loadRecent);
+          nudge(loadBudget); // a budget record: the figure moved
         } else if (ev === "event" && payload && payload.name === "session") nudge(loadLive);
         else if (ev === "event" && payload && payload.name === "index") nudge(loadNeeds); // leak watch
       });
@@ -973,6 +1087,7 @@ function homePage() {
       for (const k of Object.keys(n)) delete n[k];
       data.busy.clear();
       data.leaving.clear();
+      data.budget = null;
     },
   };
 }

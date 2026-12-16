@@ -172,13 +172,12 @@ func TestPausedMatchesSessionOrAny(t *testing.T) {
 	}
 }
 
-// TestPolicyCacheVersionIsThree: a version 2 cache doc (an older binary,
-// which held "unknown field temporary" for a file with temporaries) is
-// never read: the file is parsed again and the cache rewritten at 3.
-func TestPolicyCacheVersionIsThree(t *testing.T) {
-	if CacheVersion != 3 {
-		t.Fatalf("CacheVersion %d", CacheVersion)
-	}
+// TestPolicyCacheVersionTwoIsRebuilt: a version 2 cache doc (an older
+// binary, which held "unknown field temporary" for a file with
+// temporaries) is never read: the file is parsed again and the cache
+// rewritten at the current version (4 since Plan 11,
+// TestPolicyCacheVersionIsFour; this test was TestPolicyCacheVersionIsThree).
+func TestPolicyCacheVersionTwoIsRebuilt(t *testing.T) {
 	dir := t.TempDir()
 	up := filepath.Join(dir, "cfg", "overrides.yaml")
 	writeFile(t, up, "version: 2\ntemporary:\n  - {id: \"t-00000001\", kind: rule, rule: \"exfil/x\", until: \"2999-01-01T00:00:00Z\", added: \"2026-10-24T10:00:00Z\"}\n")
@@ -193,7 +192,7 @@ func TestPolicyCacheVersionIsThree(t *testing.T) {
 		t.Fatal("pause not in force")
 	}
 	got, err := os.ReadFile(cache)
-	if err != nil || !strings.Contains(string(got), `"v":3`) || strings.Contains(string(got), "user_err") {
+	if err != nil || !strings.Contains(string(got), `"v":4`) || strings.Contains(string(got), "user_err") {
 		t.Fatalf("cache after: %s %v", got, err)
 	}
 	// A cache hit re-applies the clock: the cached file still holds the

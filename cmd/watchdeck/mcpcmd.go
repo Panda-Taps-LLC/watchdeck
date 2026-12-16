@@ -89,8 +89,17 @@ func splitMCPArgs(args []string, valued ...string) (pos, flags []string) {
 	return pos, flags
 }
 
-// savePolicy is policy.Save; tests replace it to exercise the rollback.
-var savePolicy = policy.Save
+// savePolicy writes wrap's one subject into the user policy file: under
+// the file's lock (policy.Update) it loads the file again and puts the
+// subject into what it finds, so a change another watchdeck made after
+// wrap's preview (a budget extra, a grant) is kept. Tests replace it to
+// exercise the rollback.
+var savePolicy = func(path string, put manifest.PolicySubject) (backup string, err error) {
+	backup, _, err = policy.Update(path, func(f *policy.File) (bool, error) {
+		return policy.Apply(f, policy.Edit{Kind: put.Kind, Name: put.Name, Put: &put})
+	})
+	return backup, err
+}
 
 // mcpConsole builds the confirm console; tests replace it so a test run
 // from a terminal never blocks on a prompt.
@@ -354,7 +363,9 @@ func cmdMCPWrap(args []string, stdout, stderr io.Writer) int {
 	// Order: the unwrap record, then the config, then the policy subject. A
 	// failure undoes the earlier steps, so a wrapped entry never exists
 	// without its record, and a launch subject is never written for a config
-	// that was not wrapped.
+	// that was not wrapped. The policy file was loaded above for the
+	// preview, without its lock (a lock is not held across a question); the
+	// write loads it again under the lock (savePolicy).
 	st, err := mcpconfig.LoadState(me.statePath)
 	if err != nil {
 		return fail(2, "%v", err)
@@ -373,7 +384,7 @@ func cmdMCPWrap(args []string, stdout, stderr io.Writer) int {
 		return fail(2, "%v", err)
 	}
 	if polChanged {
-		if _, perr := savePolicy(polPath, pf); perr != nil {
+		if _, perr := savePolicy(polPath, put); perr != nil {
 			if _, rerr := mcpconfig.WriteConfig(real, next, data, me.backups); rerr != nil {
 				return fail(2, "policy: %v; restoring the config also failed (%v): restore it from %s", perr, rerr, backup)
 			}

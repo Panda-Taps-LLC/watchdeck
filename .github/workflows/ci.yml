@@ -86,6 +86,10 @@ jobs:
     # bubblewrap, else it skips. scripts/test-release-scripts.sh: fakes a
     # release from throwaway archives and stubs gh and cosign first on PATH;
     # thirteen cases over verify-release.sh and tap-formula.sh, about 5 s.
+    # scripts/test-budget-e2e.sh: budget-e2e.sh's refusal, flags and
+    # --check, with a claude stub first on PATH that no case may reach, then
+    # its real mode against a stand-in for claude that makes no API call;
+    # a temp HOME; thirteen cases, about 50 s. The real run is by hand only.
     strategy:
       fail-fast: false
       matrix:
@@ -108,6 +112,8 @@ jobs:
         run: sh scripts/test-install.sh
       - name: Release scripts test
         run: sh scripts/test-release-scripts.sh
+      - name: Budget e2e script test
+        run: sh scripts/test-budget-e2e.sh
 
   plugin:
     # `claude plugin validate --strict` and `claude plugin test` need no
@@ -139,9 +145,13 @@ jobs:
   fuzz:
     # 20 s per target. A crasher lands in <pkg>/testdata/fuzz/<Target>/<id>
     # and is uploaded; add it to the package's seed corpus with the fix.
-    # None of the three needs a sandbox binary: FuzzGatesNeverAllow skips
-    # Bash and asserts only "never allow", FuzzEval and FuzzParsePolicyFile
-    # are pure.
+    # None of the five needs a sandbox binary: FuzzGatesNeverAllow and
+    # FuzzBudgetNeverAllows skip Bash and assert only "never allow", FuzzEval
+    # and FuzzParsePolicyFile are pure, and FuzzSpendIncrementalEqualsCold
+    # reads and writes only under the test's temp dir. The spend target and
+    # the budget target write files (spend state under temp dirs), so an
+    # input that reaches new code would be minimized for the default 60 s
+    # each, past the end of the job: their minimization is bounded.
     strategy:
       fail-fast: false
       matrix:
@@ -150,8 +160,14 @@ jobs:
             pkg: ./internal/rules
           - target: FuzzGatesNeverAllow
             pkg: ./internal/hook
+          - target: FuzzBudgetNeverAllows
+            pkg: ./internal/hook
+            flags: -fuzzminimizetime=10x
           - target: FuzzParsePolicyFile
             pkg: ./internal/policy
+          - target: FuzzSpendIncrementalEqualsCold
+            pkg: ./internal/spend
+            flags: -fuzzminimizetime=10x
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -161,7 +177,7 @@ jobs:
           go-version: stable
           cache: true
       - name: Fuzz ${{ matrix.target }}
-        run: go test -run='^$' -fuzz='^${{ matrix.target }}$' -fuzztime=20s ${{ matrix.pkg }}
+        run: go test -run='^$' -fuzz='^${{ matrix.target }}$' -fuzztime=20s ${{ matrix.flags }} ${{ matrix.pkg }}
       - name: Upload the crasher
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

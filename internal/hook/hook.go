@@ -50,9 +50,22 @@ type Input struct {
 	Harness        string          `json:"-"`             // set by Run from Env.Harness
 }
 
-// Output is the hook's JSON response.
+// Output is the hook's JSON response. Every field is left out when unset,
+// so an answer without a budget part is the bytes it always was
+// (TestOutputShapes).
+//
+// The top-level fields are the spend budget's (Plan 11, budget.go), in the
+// shapes captured from Claude Code 2.1.346: a PreToolUse stop is Continue
+// false and StopReason beside a deny; a warning is SystemMessage, alone or
+// beside whatever the pipeline answered; a blocked prompt
+// (UserPromptSubmit) is Decision "block" and Reason and nothing else.
 type Output struct {
-	HookSpecificOutput Specific `json:"hookSpecificOutput"`
+	Continue           *bool    `json:"continue,omitempty"`
+	StopReason         string   `json:"stopReason,omitempty"`
+	SystemMessage      string   `json:"systemMessage,omitempty"`
+	Decision           string   `json:"decision,omitempty"`
+	Reason             string   `json:"reason,omitempty"`
+	HookSpecificOutput Specific `json:"hookSpecificOutput,omitzero"`
 }
 
 // Specific is the PreToolUse-specific part of the response.
@@ -74,14 +87,27 @@ type Env struct {
 	Lifecycle    lifecycle.Store // session lifecycle; the zero Store is off
 	Environ      map[string]string
 	// StateDir holds the policy cache (policy.CacheFile); "" parses the
-	// policy files on every call.
+	// policy files on every call. The spend budget keeps its figures and
+	// once-marks below it (spend.Dir); without it the budget stage has no
+	// opinion.
 	StateDir string
+	// ProjectsDir is Claude Code's projects dir (paths.Paths
+	// .ClaudeProjectsDir). The spend budget counts a session only from a
+	// transcript below it.
+	ProjectsDir string
 
 	loading *atomic.Bool // set by Run: this call is loading the skill index (slowindex.go)
 	// claudeManaged, when set (tests), is Claude Code's managed settings
 	// directory instead of this OS's (/Library/Application Support/ClaudeCode,
 	// /etc/claude-code); "" means none.
 	claudeManaged *string
+	// now and loc, when set (tests), are the budget stage's clock and zone
+	// instead of time.Now and time.Local.
+	now time.Time
+	loc *time.Location
+	// budgetWait, when set (tests), is the longest wait for the issuing row
+	// instead of issuingWait (budget.go).
+	budgetWait time.Duration
 }
 
 // meta is what a decision record needs beyond the Output.
@@ -102,6 +128,11 @@ type meta struct {
 	// Temporary is the sorted, comma-joined ids of the temporaries that
 	// paused a rule hit on this call (Plan 08).
 	Temporary string
+	// Budget are the budget records this call owes (Plan 11, budget.go).
+	// BudgetStop says the Output is the budget's stop or block: that call
+	// is recorded by its budget record alone, not as a decision.
+	Budget     []budgetNote
+	BudgetStop bool
 }
 
 // Decision names, as Claude Code expects them.
@@ -117,8 +148,11 @@ func Decide(in Input, env Env) *Output {
 	return out
 }
 
-// decide is the M6.3 pipeline (pipeline.go): policy, tool fast filter,
-// gate stage, then the sandbox stage for Bash.
+// decide is the M6.3 pipeline (pipeline.go): policy, the spend budget
+// (budget.go), tool fast filter, gate stage, then the sandbox stage for
+// Bash. A budget stop outranks every other answer: the later stages are
+// not run for a stopped call. A budget warning rides on whatever they
+// answer, including nothing.
 func decide(in Input, env Env) (*Output, meta) {
 	if in.HookEventName == EventPostToolUse {
 		return postDecide(in, env)
@@ -131,15 +165,24 @@ func decide(in Input, env Env) (*Output, meta) {
 	if cwd == "" {
 		cwd = env.Home
 	}
+	blank := false
 	if tool == "Bash" {
 		command, _ := in.ToolInput["command"].(string)
-		if strings.TrimSpace(command) == "" {
-			return nil, meta{}
+		blank = strings.TrimSpace(command) == ""
+		if blank && in.TranscriptPath == "" {
+			return nil, meta{} // nothing to run, and no session to count
 		}
 	}
 	lp := loadPolicy(env, cwd)
+	b := budgetStage(in, env, lp, false) // one check when the policy has no budget
+	if b.stop != nil {
+		return b.stop, meta{Budget: b.notes, BudgetStop: true}
+	}
+	if blank {
+		return b.ride(nil, meta{})
+	}
 	if tool != "Bash" && !lp.relevant(tool) {
-		return nil, meta{} // fast filter: no pack rule, gate or user rule for this tool
+		return b.ride(nil, meta{}) // fast filter: no pack rule, gate or user rule for this tool
 	}
 	g := gateStage(in, env, cwd, lp)
 	var out *Output
@@ -147,7 +190,7 @@ func decide(in Input, env Env) (*Output, meta) {
 	if tool == "Bash" {
 		out, m = sandboxStage(in, env, cwd, lp)
 	}
-	return combine(g, out, m, lp.shadow())
+	return b.ride(combine(g, out, m, lp.shadow()))
 }
 
 // sandboxStage is the Bash path: skills (since M2) and command subjects
@@ -201,6 +244,17 @@ func nativeAsk(out, no *Output, mode string) (merged *Output, dropped bool) {
 func sandboxRewrite(in Input, env Env, cwd string, lp loadedPolicy) (*Output, meta) {
 	command, _ := in.ToolInput["command"].(string)
 
+	// The spend budget is the person's to change (Plan 11, R12): a readable
+	// `watchdeck rules budget <word>` that the shell would run, anywhere in
+	// the command, is denied before the guards below can turn it into an
+	// ask. Text that only spells one goes on to them (runguard.go).
+	if typedBudgetChange(command) {
+		return &Output{HookSpecificOutput: Specific{
+			HookEventName: "PreToolUse", PermissionDecision: Deny,
+			PermissionDecisionReason: budgetGuardReason, AdditionalContext: budgetGuardContext,
+		}}, meta{}
+	}
+
 	// Recursion guard: a lone `watchdeck run ...` passes; anything wrapped
 	// around one is suspicious (the exclusion in Claude Code's sandbox may be
 	// a prefix match, so a trailing command would run unconfined).
@@ -218,7 +272,7 @@ func sandboxRewrite(in Input, env Env, cwd string, lp loadedPolicy) (*Output, me
 		if sub == "" {
 			what = "a watchdeck command"
 		}
-		return ask("watchdeck: "+what+" changes watchdeck or Claude Code settings; it always asks, so a change is never made without the person seeing it", nil, ""), meta{}
+		return ask("watchdeck: "+what+" changes watchdeck or Claude Code settings, so watchdeck asks before it runs", nil, ""), meta{}
 	}
 
 	roots := skills.Roots{Home: env.Home, Cwd: cwd, Env: map[string]string{}}
@@ -528,9 +582,11 @@ func firstLine(s string) string {
 // was seen the fallback is "ask", never silence.
 //
 // Dispatch: SessionStart, SessionEnd and UserPromptSubmit go to the
-// lifecycle store (lifecycle.go) and are never answered: their stdout would
-// become model context. Every other event first touches its session's live
-// marker. A PermissionDenied event and a Skill-tool PreToolUse are only
+// lifecycle store (lifecycle.go). The first two are never answered: their
+// stdout would become model context. A UserPromptSubmit is answered in
+// one case only: the session, or the day, is at or over its spend budget,
+// and the prompt is blocked (budget.go). Every other event first touches
+// its session's live marker. A PermissionDenied event and a Skill-tool PreToolUse are only
 // recorded (events.go), never answered. Everything else goes through Decide;
 // when it has an opinion the JSON goes to stdout FIRST and the decision record
 // is appended after, so a slow disk never delays Claude Code. Without an
@@ -567,27 +623,14 @@ func Run(stdin io.Reader, stdout io.Writer, env Env) int {
 	defer timer.Stop()
 	select {
 	case r := <-done:
-		if r.out == nil {
-			// A log-only rule hit is recorded although nothing is printed: a
-			// log hit counts as touching watchdeck's business (M6.4). So is a
-			// verdict shadow mode observed (Phase 6).
-			if env.ActivityPath != "" {
-				switch {
-				case r.m.Shadow:
-					safely(func() { _ = activity.Append(env.ActivityPath, shadowRecord(in, r.m, env.Home)) })
-				case r.m.LogOnly:
-					safely(func() { _ = activity.Append(env.ActivityPath, ruleLogRecord(in, r.m, env.Home)) })
-				}
-			}
-			return 0
+		if r.out != nil {
+			_ = json.NewEncoder(stdout).Encode(r.out)
 		}
-		enc := json.NewEncoder(stdout)
-		_ = enc.Encode(r.out)
 		if env.ActivityPath != "" {
-			if r.out.HookSpecificOutput.HookEventName == EventPostToolUse {
-				safely(func() { _ = activity.Append(env.ActivityPath, ruleLogRecord(in, r.m, env.Home)) })
-			} else {
-				safely(func() { _ = activity.Append(env.ActivityPath, decisionRecord(in, r.out, r.m, env.Home)) })
+			var recs []activity.Record
+			safely(func() { recs = callRecords(in, r.out, r.m, env.Home) })
+			for _, rec := range recs {
+				safely(func() { _ = activity.Append(env.ActivityPath, rec) })
 			}
 		}
 	case <-timer.C:
@@ -602,6 +645,39 @@ func Run(stdin io.Reader, stdout io.Writer, env Env) int {
 		}
 	}
 	return 0
+}
+
+// callRecords are the activity lines one finished call owes, in the order
+// they are written: the pipeline's own record, then the budget's.
+//
+// The pipeline's: a decision record for an answer it printed (a rule_log
+// record for a PostToolUse warning); when it printed nothing, a record for
+// a verdict shadow mode observed (Phase 6) or for a log-only rule hit,
+// which counts as touching watchdeck's business although nothing is
+// printed (M6.4). An Output that holds only the budget's warning is the
+// pipeline printing nothing. A budget stop or a blocked prompt has no
+// pipeline record: the budget record is the whole account of it (R13).
+// With neither kind of record the activity file is never opened.
+func callRecords(in Input, out *Output, m meta, home string) []activity.Record {
+	var recs []activity.Record
+	switch {
+	case m.BudgetStop:
+	case out == nil || out.HookSpecificOutput.HookEventName == "":
+		switch {
+		case m.Shadow:
+			recs = append(recs, shadowRecord(in, m, home))
+		case m.LogOnly:
+			recs = append(recs, ruleLogRecord(in, m, home))
+		}
+	case out.HookSpecificOutput.HookEventName == EventPostToolUse:
+		recs = append(recs, ruleLogRecord(in, m, home))
+	default:
+		recs = append(recs, decisionRecord(in, out, m, home))
+	}
+	for _, n := range m.Budget {
+		recs = append(recs, budgetRecord(in, n, home))
+	}
+	return recs
 }
 
 // onTimeout runs when the watchdog fires (set by slowIndex.go: finish a
@@ -622,7 +698,8 @@ var testDelay func()
 var testDelayEnv func(Env)
 
 // handle does the work of one hook call: lifecycle and denied/skill records
-// return no output; a Bash PreToolUse goes through decide.
+// return no output, except a prompt the spend budget blocks; a PreToolUse
+// goes through decide.
 func handle(in Input, env Env) (*Output, meta) {
 	if testDelay != nil {
 		testDelay()
@@ -633,6 +710,9 @@ func handle(in Input, env Env) (*Output, meta) {
 	switch in.HookEventName {
 	case EventSessionStart, EventSessionEnd, EventUserPromptSubmit:
 		safely(func() { recordLifecycle(in, env) })
+		if in.HookEventName == EventUserPromptSubmit {
+			return promptBudget(in, env)
+		}
 		return nil, meta{}
 	}
 	if in.SessionID != "" {

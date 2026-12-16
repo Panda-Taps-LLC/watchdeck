@@ -20,9 +20,10 @@ import (
 const statusUsage = `usage: watchdeck status [--json] [--plugin] [--exit-zero]
 
 One screen: whether this machine is protected, how many Claude Code
-sessions are live, how many items need you, whether the dashboard is
-running, and the install checks (the same checks "watchdeck doctor" runs),
-with one line per warning or failure.
+sessions are live, how many items need you, the spend budget when one is
+set (its caps, what is counted for today so far, and a pause), whether the
+dashboard is running, and the install checks (the same checks "watchdeck
+doctor" runs), with one line per warning or failure.
 
 Protected means the user settings carry everything watchdeck needs (with
 the plugin: the sandbox exclusion; the plugin carries the rest). Partly
@@ -59,6 +60,7 @@ type statusReport struct {
 
 	liveText, needsText string // the text lines' values
 	shadow              bool   // shadow mode is on (text only: the JSON carries it in doctor.checks)
+	budget              string // the Budget line, "" without a budget (text only, as shadow)
 }
 
 func cmdStatus(args []string, stdout, stderr io.Writer) int {
@@ -161,6 +163,7 @@ func buildStatus(hp paths.Paths, forcePlugin bool) statusReport {
 	}
 
 	rep.shadow, _ = policy.ShadowOn(hp.OverridesFile()) // an error reads as off; doctor warns
+	rep.budget = budgetStatusLine(hp, budgetClock())    // reads the day ledger, never a transcript
 	rep.Doctor = runDoctor(forcePlugin)
 	return rep
 }
@@ -179,6 +182,9 @@ func printStatus(w io.Writer, rep statusReport) {
 	fmt.Fprintf(w, "%s %s · %s\n", paths.BinaryName, rep.Version, prot)
 	fmt.Fprintf(w, "Live sessions: %s\n", rep.liveText)
 	fmt.Fprintf(w, "Needs you: %s\n", rep.needsText)
+	if rep.budget != "" {
+		fmt.Fprintln(w, rep.budget)
+	}
 	if rep.Dashboard.Running {
 		fmt.Fprintf(w, "Dashboard: running at http://127.0.0.1:%d\n", rep.Dashboard.Port)
 	} else {

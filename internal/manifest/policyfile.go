@@ -77,7 +77,11 @@ type PolicyFile struct {
 	Version int
 	// Mode is "" (enforce, the default) | ModeShadow; user file only;
 	// never from a v1 file.
-	Mode          string
+	Mode string
+	// Budget is the budget: block (Plan 11, budget.go); nil = no budget;
+	// never from a v1 file. A project file may carry one: internal/policy
+	// decides what of it applies.
+	Budget        *Budget
 	Packs         map[string]Toggle // pack name → toggle (internal/rules.Config.Packs)
 	RuleOverrides map[string]Toggle // "<pack>/<rule id>" → toggle (internal/rules.Config.Rules)
 	Rules         []PolicyRule
@@ -86,6 +90,13 @@ type PolicyFile struct {
 	// Temporary is the temporary: list (Plan 08, temporary.go); user file
 	// only, file order, expired entries included until the next save.
 	Temporary []Temporary
+	// Project is true for a file read under a project's rules
+	// (ParseProjectPolicyFile; policy.LoadProjectFile, an absent file
+	// included): internal/policy checks a write to it with those rules (a
+	// budget block needs no cap, a temporary: list is refused). It is not
+	// part of the file's text, and the policy cache does not store it (the
+	// cache's project layer says which file it holds).
+	Project bool `json:"-"`
 }
 
 // Toggle is an entry under packs or rule_overrides, the shape of
@@ -193,7 +204,7 @@ func EmptyOverride(o Override) bool { return emptyOverride(o) }
 
 // Clone deep-copies a PolicyFile.
 func (f PolicyFile) Clone() PolicyFile {
-	out := PolicyFile{Version: f.Version, Mode: f.Mode, Defaults: f.Defaults.clone()}
+	out := PolicyFile{Version: f.Version, Mode: f.Mode, Budget: f.Budget.clone(), Defaults: f.Defaults.clone(), Project: f.Project}
 	out.Packs = cloneToggles(f.Packs)
 	out.RuleOverrides = cloneToggles(f.RuleOverrides)
 	for _, r := range f.Rules {
@@ -273,6 +284,7 @@ func (g *GateLists) clone() *GateLists {
 type rawPolicyV2 struct {
 	Version       *int                 `yaml:"version"`
 	Mode          string               `yaml:"mode"`
+	Budget        *rawBudget           `yaml:"budget"`
 	Packs         map[string]rawToggle `yaml:"packs"`
 	RuleOverrides map[string]rawToggle `yaml:"rule_overrides"`
 	Rules         []rawRule            `yaml:"rules"`
@@ -448,13 +460,17 @@ func precheck(b []byte) (int, error) {
 // ParsePolicyFile parses an overrides file of version 1 or 2 strictly
 // (unknown fields and duplicate keys are errors). A v1 file goes through
 // ParseOverrides unchanged and converts (PolicyFromOverrides).
-func ParsePolicyFile(b []byte) (PolicyFile, error) {
+func ParsePolicyFile(b []byte) (PolicyFile, error) { return parsePolicyFile(b, false) }
+
+// parsePolicyFile is ParsePolicyFile; project is the project file's
+// budget rule (convertBudget).
+func parsePolicyFile(b []byte, project bool) (PolicyFile, error) {
 	v, err := precheck(b)
 	if err != nil {
 		return PolicyFile{}, err
 	}
 	if v == 2 {
-		return parsePolicyV2(b)
+		return parsePolicyV2(b, project)
 	}
 	o, err := parseOverridesV1(b)
 	if err != nil {
@@ -463,7 +479,7 @@ func ParsePolicyFile(b []byte) (PolicyFile, error) {
 	return PolicyFromOverrides(o), nil
 }
 
-func parsePolicyV2(b []byte) (PolicyFile, error) {
+func parsePolicyV2(b []byte, project bool) (PolicyFile, error) {
 	var raw rawPolicyV2
 	if err := safeUnmarshal(b, &raw, yaml.Strict()); err != nil {
 		return PolicyFile{}, fmt.Errorf("invalid overrides: %s", valueFreeYAMLErr(err))
@@ -483,6 +499,9 @@ func parsePolicyV2(b []byte) (PolicyFile, error) {
 		return PolicyFile{}, errors.New("mode: must be enforce or shadow")
 	}
 	var err error
+	if f.Budget, err = convertBudget(raw.Budget, project); err != nil {
+		return PolicyFile{}, err
+	}
 
 	// packs
 	if len(raw.Packs) > 0 {

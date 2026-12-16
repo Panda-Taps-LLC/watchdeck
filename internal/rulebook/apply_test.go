@@ -1197,6 +1197,36 @@ func TestProjectScopeIntentWritesProjectFiles(t *testing.T) {
 	}
 }
 
+// TestProjectScopeWriteKeepsACaplessBudget (fix wave R47 b): a project's
+// .watchdeck.yaml whose budget block has only warn or day (it parses; the
+// keys are ignored and reported) takes a project-scope write, and the
+// write keeps the block, and removing it again works too.
+func TestProjectScopeWriteKeepsACaplessBudget(t *testing.T) {
+	for block, want := range map[string]manifest.Budget{
+		"budget: {warn: 50}\n": {WarnPercent: 50},
+		"budget: {day: 9}\n":   {DayMicro: 9_000_000},
+	} {
+		in, _ := applyEnv(t)
+		projPolicy := filepath.Join(in.ProjectRoot, manifest.ProjectOverridesFile)
+		writeFile(t, projPolicy, "version: 2\n"+block)
+		req := AddRequest{Action: "deny", What: WhatPath, Value: "config/.fake-env", Scope: claudesettings.ScopeProject, Everywhere: true}
+		if _, err := Apply(in, mustPropose(t, in, req)); err != nil {
+			t.Errorf("%q: project write: %v", block, err)
+			continue
+		}
+		f, _, err := policy.LoadProjectFile(projPolicy)
+		if err != nil || f.Budget == nil || *f.Budget != want || len(f.Rules) != 1 || len(f.Subjects) != 1 {
+			t.Errorf("%q: after the write: budget %+v, %d rules, %d subjects, err %v", block, f.Budget, len(f.Rules), len(f.Subjects), err)
+		}
+		if _, err := RemoveIntent(in, IntentFor(req)); err != nil {
+			t.Errorf("%q: removal: %v", block, err)
+		}
+		if f, _, err := policy.LoadProjectFile(projPolicy); err != nil || f.Budget == nil || *f.Budget != want || len(f.Rules)+len(f.Subjects) != 0 {
+			t.Errorf("%q: after the removal: budget %+v, %d rules, %d subjects, err %v", block, f.Budget, len(f.Rules), len(f.Subjects), err)
+		}
+	}
+}
+
 func policyHasIntentProject(t *testing.T, path string) bool {
 	t.Helper()
 	f, _, err := policy.LoadProjectFile(path)

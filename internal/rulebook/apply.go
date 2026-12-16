@@ -440,7 +440,26 @@ func loadPolicy(path string, project bool) (policy.File, bool, error) {
 // editPolicyFile is editPolicy for the user policy file or, with project,
 // a project's policy file. It is the one place rulebook writes a policy
 // file: policy.Apply (in fn) then policy.Save.
+//
+// The user file is written through policy.Update, under the lock every
+// writer of that file holds from its load to its save (the budget writers,
+// `allow`, the dashboard's grant route, `mcp wrap`), so two of them at once
+// never lose a change; policy.ErrPolicyBusy comes back when the lock stays
+// held for 2 s. fn must not write the same file itself (a second Update
+// inside fn would wait for its own lock). The lock is taken after the
+// settings lock (claudesettings.Transact) where a caller holds both, never
+// before it. A project's file is written without a lock: the lock file
+// would be left in the person's repository, and no budget writer writes a
+// project file.
 func editPolicyFile(path string, project bool, res *Result, fn func(f *policy.File) (bool, error)) error {
+	if !project {
+		backup, changed, err := policy.Update(path, fn)
+		if err != nil || !changed {
+			return err
+		}
+		res.wrote(path, backup)
+		return nil
+	}
 	f, _, err := loadPolicy(path, project)
 	if err != nil {
 		return err

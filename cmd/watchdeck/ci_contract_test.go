@@ -41,10 +41,20 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 		"claude plugin test plugin",
 		"sh scripts/test-install.sh",
 		"sh scripts/test-release-scripts.sh",
+		"sh scripts/test-budget-e2e.sh",
 		"- target: FuzzEval",
 		"- target: FuzzGatesNeverAllow",
+		"- target: FuzzBudgetNeverAllows",
 		"- target: FuzzParsePolicyFile",
+		"- target: FuzzSpendIncrementalEqualsCold",
 		"-fuzztime=20s",
+		// without a bound on minimization the spend target runs a dozen
+		// inputs in its 20 s (see internal/spend/fuzz_test.go)
+		"            pkg: ./internal/spend\n            flags: -fuzzminimizetime=10x\n",
+		// the budget target keeps spend state on disk too, so it is bounded
+		// the same way
+		"          - target: FuzzBudgetNeverAllows\n            pkg: ./internal/hook\n            flags: -fuzzminimizetime=10x\n",
+		"-fuzztime=20s ${{ matrix.flags }} ${{ matrix.pkg }}",
 		`CHECK: "1"`,
 		"continue-on-error: true",
 		"args: build --snapshot --clean",

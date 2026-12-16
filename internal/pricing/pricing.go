@@ -14,7 +14,7 @@ package pricing
 const TableDate = "2026-11-26"
 
 // Variants of a model's usage that the page prices differently; they are
-// the session index's (sessionindex.VariantLong, VariantFast).
+// the counting's (tally.VariantLong, tally.VariantFast).
 const (
 	variantLong = "long" // a prompt over 100,000 tokens
 	variantFast = "fast" // fast mode

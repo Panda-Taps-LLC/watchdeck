@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
@@ -13,8 +14,9 @@ const inboxUsage = `usage: ` + paths.BinaryName + ` inbox [--json]
        ` + paths.BinaryName + ` inbox resolve <id> (add | ack | dismiss | undo) [--yes]
 
 What needs you since install (else the last seven days), newest first:
-auto-mode denials, the hook's gate denies and asks, sandbox refusals and
-skills asking past their grant. One line per item:
+auto-mode denials, the hook's gate denies and asks, sandbox refusals,
+skills asking past their grant, and the spend budget's warnings and stops
+(one item per session, or per day for the day's cap). One line per item:
 <id>  <kind>  <when>  <what>  <why>, then the suggested fix as a
 "` + paths.BinaryName + ` rules add" line. A Bash program gets an ask, never a
 block, with the path rule to use instead when a file was the target.
@@ -27,11 +29,17 @@ With the activity log off only transcript rejections can be listed.
                          skill asking past its grant or a sandbox refusal
                          has no rule to add: widen the grant with
                          "` + paths.BinaryName + ` rules grant <skill> …", then ack)
-  resolve <id> dismiss   close it and every item like it
+  resolve <id> dismiss   close it and every item like it (a spend budget
+                         item is only closed: its next warning or stop
+                         opens it again)
   resolve <id> undo      reopen an item you resolved: after an add, the
                          rules it wrote are removed first (asks; --yes
                          skips the question); prints each rule removed
                          and "reopened <id>"
+
+A spend budget item has no rule to add, and nothing here raises a cap:
+its fix line names "` + paths.BinaryName + ` rules budget extend" and "` + paths.BinaryName + ` rules
+budget pause", which ask first.
 
 Exit 0 ok, 1 declined or not confirmed, 2 error, 3 usage.
 `
@@ -102,6 +110,9 @@ func fixLine(it rulebook.Item) string {
 		}
 	}
 	ack := paths.BinaryName + " inbox resolve " + it.ID + " ack"
+	if it.Kind == rulebook.ItemBudget {
+		return budgetFixLine(it, ack)
+	}
 	if it.Kind == rulebook.ItemSkillRequest {
 		skill := "<skill>"
 		if _, target, ok := strings.Cut(it.What, " · "); ok && target != "" {
@@ -195,13 +206,29 @@ func inboxResolve(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "resolved %s (%s)\n", id, r.Action)
 		return 0
 	}
-	switch verb {
-	case "ack":
-		return resolved(rulebook.Resolution{ID: id, Action: rulebook.ResolveAcknowledge})
-	case "dismiss":
+	// A budget item is closed by an acknowledge stamped no earlier than the
+	// record it answers (rulebook.ResolutionTS), and never dismissed for
+	// good: every budget stop reads the same, so a signature would silence
+	// the budget. Nothing here raises a cap.
+	budget := item.Kind == rulebook.ItemBudget
+	switch {
+	case verb == "ack" || (verb == "dismiss" && budget):
+		code := resolved(rulebook.Resolution{ID: id, Action: rulebook.ResolveAcknowledge, TS: rulebook.ResolutionTS(*item, time.Now())})
+		if code == 0 && verb == "dismiss" {
+			fmt.Fprintln(stdout, "(a budget item cannot be dismissed for good: its next warning or stop opens it again)")
+		}
+		return code
+	case verb == "dismiss":
 		return resolved(rulebook.Resolution{ID: id, Action: rulebook.ResolveDismiss, Signature: rulebook.Signature(*item)})
 	}
 	if len(item.Fix) == 0 {
+		if budget {
+			fmt.Fprintln(stdout, "this item has no rule to add; use ack")
+			if ways := budgetWays(*item); ways != "" {
+				fmt.Fprintf(stdout, "(raise the budget with: %s)\n", ways)
+			}
+			return 1
+		}
 		fmt.Fprintln(stdout, "this item has no rule to add; use ack or dismiss")
 		if item.Kind == rulebook.ItemSkillRequest {
 			fmt.Fprintf(stdout, "(widen the skill's grant with %s, then ack)\n", fixLine(*item))

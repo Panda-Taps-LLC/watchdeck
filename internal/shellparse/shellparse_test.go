@@ -472,3 +472,75 @@ func TestUnquoteReversesQuote(t *testing.T) {
 		}
 	}
 }
+
+// TestCommandsListsEverySimpleCommand: Commands gives the words of every
+// simple command at any depth, with a redirection never a word, a quoted
+// word as its value and a word that holds an expansion as its source text.
+func TestCommandsListsEverySimpleCommand(t *testing.T) {
+	type cmd = []string
+	for _, tc := range []struct {
+		in   string
+		want []cmd
+	}{
+		{"tool a b", []cmd{{"tool", "a", "b"}}},
+		// a redirection is not a word, wherever it is written
+		{"tool a 2>/dev/null b", []cmd{{"tool", "a", "b"}}},
+		{"tool >/dev/null a b", []cmd{{"tool", "a", "b"}}},
+		{"tool>/dev/null a b", []cmd{{"tool", "a", "b"}}},
+		{"2>&1 tool a > out b <<< in", []cmd{{"tool", "a", "b"}}},
+		// quotes and escapes are removed from a literal word
+		{`'to'ol "a b" $'c\x64' e\ f ''`, []cmd{{"tool", "a b", "cd", "e f", ""}}},
+		{"tool \\\na b", []cmd{{"tool", "a", "b"}}},
+		// assignments are not words; the time keyword is not one either
+		{"X=1 Y=2 tool a", []cmd{{"tool", "a"}}},
+		{"time tool a", []cmd{{"tool", "a"}}},
+		{"X=1", nil},
+		// lists, pipes, subshells, control flow, functions
+		{"one a && two b || three; four | five &", []cmd{{"one", "a"}, {"two", "b"}, {"three"}, {"four"}, {"five"}}},
+		{"(one; { two; }); ! three", []cmd{{"one"}, {"two"}, {"three"}}},
+		{"if one; then two; else three; fi; for i in x; do four; done; while five; do six; done", []cmd{{"one"}, {"two"}, {"three"}, {"four"}, {"five"}, {"six"}}},
+		{"f() { one a; }; case x in x) two;; esac", []cmd{{"one", "a"}, {"two"}}},
+		// a substitution wherever it stands
+		{"echo `one a`", []cmd{{"echo", "`one a`"}, {"one", "a"}}},
+		{"x=$(one a)", []cmd{{"one", "a"}}},
+		{"[[ $(one a) ]]", []cmd{{"one", "a"}}},
+		{"echo $(( $(one a) ))", []cmd{{"echo", "$(( $(one a) ))"}, {"one", "a"}}},
+		{"echo ${x:-$(one a)}", []cmd{{"echo", "${x:-$(one a)}"}, {"one", "a"}}},
+		{"cat <<EOF\n$(one a)\nEOF", []cmd{{"cat"}, {"one", "a"}}},
+		{"cat <<'EOF'\n$(one a)\nEOF", []cmd{{"cat"}}},
+		{"diff <(one a) >(two)", []cmd{{"diff", "<(one a)", ">(two)"}, {"one", "a"}, {"two"}}},
+		// nothing is expanded, and a string for sh -c is one word
+		{`a=tool; $a b "$c" ~/d`, []cmd{{"$a", "b", `"$c"`, "~/d"}}},
+		{"sh -c 'one a; two'", []cmd{{"sh", "-c", "one a; two"}}},
+	} {
+		got, err := Commands(tc.in)
+		if err != nil {
+			t.Errorf("Commands(%q): %v", tc.in, err)
+			continue
+		}
+		var words []cmd
+		for _, c := range got {
+			if len(c.Literal) != len(c.Words) {
+				t.Errorf("Commands(%q): %d words, %d literal flags", tc.in, len(c.Words), len(c.Literal))
+			}
+			words = append(words, c.Words)
+		}
+		if !reflect.DeepEqual(words, tc.want) {
+			t.Errorf("Commands(%q)\n got %q\nwant %q", tc.in, words, tc.want)
+		}
+	}
+	// Literal tells a value from source text
+	got, err := Commands(`tool 'a' "$b" c$(d) ~/e "f"`)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if want := []bool{true, true, false, false, false, true}; !reflect.DeepEqual(got[0].Literal, want) {
+		t.Errorf("Literal %v, want %v (words %q)", got[0].Literal, want, got[0].Words)
+	}
+	// a text that does not parse has no list
+	for _, bad := range []string{"tool 'a", "tool )", "if x; then"} {
+		if got, err := Commands(bad); err == nil || got != nil {
+			t.Errorf("Commands(%q) = %+v, %v; want an error and no list", bad, got, err)
+		}
+	}
+}

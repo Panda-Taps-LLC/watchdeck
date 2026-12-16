@@ -17,6 +17,12 @@
 // back to it, and a shorter or missing one rebuilds the entry, so text is
 // never duplicated.
 //
+// Tokens are counted by internal/tally, each API message once, from the main
+// file, the subagent files and the session's model-calls record
+// (<id>/subagents/model-calls/calls.jsonl.record, where a compaction's own
+// model call is written). That record is read for tokens only: none of its
+// text is indexed.
+//
 // Bounds: lines over transcript.DefaultMaxLine (2 MiB) are skipped; a file
 // over Options.MaxRead (32 MiB) is read as head metadata plus its last 32
 // MiB (TailRead); a session's text stops at Options.TextCap (16 MiB,
@@ -39,6 +45,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
 
@@ -52,7 +59,7 @@ const (
 	metaFile    = "meta.json"
 	textDir     = "text"
 	lockFile    = ".lock"
-	metaVersion = 5 // 5: token usage per model; 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
+	metaVersion = 6 // 6: the model-calls record is counted; 5: token usage per model; 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
 	titleLen    = 240
 )
 
@@ -88,44 +95,35 @@ type FileState struct {
 	Last MsgUsage `json:"last_msg,omitzero"`
 }
 
-// ModelUsage is the tokens one model used in a session, each API message
-// counted once (DESIGN section 18). CacheWrite5m and CacheWrite1h are cache
-// writes by lifetime; a row without the split counts as a 5-minute write.
-type ModelUsage struct {
-	Model string `json:"model"`
-	// Variant is "" or one of the Variant constants: messages that may be
-	// priced differently are counted apart.
-	Variant      string `json:"variant,omitempty"`
-	Input        int64  `json:"input"`
-	Output       int64  `json:"output"`
-	CacheRead    int64  `json:"cache_read"`
-	CacheWrite5m int64  `json:"cache_write_5m"`
-	CacheWrite1h int64  `json:"cache_write_1h"`
-	Messages     int64  `json:"messages"`
+// CallsState is the resume state of a session's model-calls record
+// (transcript.SessionFiles.Calls): the file's FileState, whose Last is the
+// request being counted, and the rows a later "came" row may still reach.
+// TailRead is set when the record was larger than Options.MaxRead and only
+// its tail was read: calls in the unread head are not counted. It marks the
+// totals a floor and leaves Entry.TailRead, which is about the transcript's
+// text, alone.
+type CallsState struct {
+	FileState
+	TailRead bool        `json:"tail_read,omitempty"`
+	Pairing  tally.Calls `json:"pairing,omitzero"`
 }
 
-// Variants of a model's usage. A message sent in fast mode is VariantFast;
-// else one whose prompt (input, cache reads and cache writes together) is
-// over LongPromptTokens is VariantLong.
-const (
-	VariantLong = "long"
-	VariantFast = "fast"
+// ModelUsage is the tokens one model used in a session, each API message
+// counted once (DESIGN section 18). The type and the counting live in
+// internal/tally; the alias keeps the stored shape.
+type ModelUsage = tally.ModelUsage
 
-	LongPromptTokens = 100_000
+// Variants of a model's usage (tally.VariantLong, tally.VariantFast).
+const (
+	VariantLong = tally.VariantLong
+	VariantFast = tally.VariantFast
+
+	LongPromptTokens = tally.LongPromptTokens
 )
 
 // MsgUsage is what has been counted so far for one message id: the largest
 // value each field reached over its rows.
-type MsgUsage struct {
-	ID           string `json:"id,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Variant      string `json:"variant,omitempty"`
-	Input        int64  `json:"input,omitempty"`
-	Output       int64  `json:"output,omitempty"`
-	CacheRead    int64  `json:"cache_read,omitempty"`
-	CacheWrite5m int64  `json:"cache_write_5m,omitempty"`
-	CacheWrite1h int64  `json:"cache_write_1h,omitempty"`
-}
+type MsgUsage = tally.MsgUsage
 
 // Entry is one session in the index.
 type Entry struct {
@@ -160,15 +158,24 @@ type Entry struct {
 	// set when more were found. A finding never holds the matched text.
 	Findings       []Finding `json:"findings,omitempty"`
 	FindingsCapped bool      `json:"findings_capped,omitempty"`
-	// Usage is the tokens per model, main file and subagent files together,
-	// in first-seen order. UsagePartial is set when the index did not read
-	// every row (a tail read or a skipped line): the totals are then a floor.
+	// Usage is the tokens per model, main file, subagent files
+	// and the model-calls record together, in first-seen order. UsagePartial
+	// is set when the index did not read every row (a tail read of a
+	// transcript file or of the model-calls record, a skipped line, an
+	// unread model-calls record): the totals are then a floor.
 	// LastMsg is the main file's FileState.Last.
 	Usage        []ModelUsage `json:"usage,omitempty"`
 	UsagePartial bool         `json:"usage_partial,omitempty"`
 	// UsageSkipped counts usage blocks that could not be counted.
 	UsageSkipped int      `json:"usage_skipped,omitempty"`
 	LastMsg      MsgUsage `json:"last_msg,omitzero"`
+	// Calls is the session's model-calls record, where Claude Code writes
+	// the model calls that are no assistant row (a compaction's own call);
+	// nil when the session has none. Its tokens are in Usage, one count per
+	// request id. CallsUnread is set while the record is listed and could
+	// not be read: the totals are then a floor.
+	Calls       *CallsState `json:"calls,omitempty"`
+	CallsUnread bool        `json:"calls_unread,omitempty"`
 }
 
 // MaxFindings is the most findings one entry keeps.
@@ -449,6 +456,8 @@ func (ix *Index) sync(ref *transcript.SessionFiles) action {
 	if unchanged(e, ref) {
 		return actUnchanged
 	}
+	// nothing to do but try a record again that could not be read
+	retry := e.CallsUnread && sameTranscripts(e, ref)
 	if err := ix.appendTo(e, ref); err != nil {
 		if errors.Is(err, errShrunk) {
 			if ix.rebuild(ref) == nil {
@@ -458,6 +467,9 @@ func (ix *Index) sync(ref *transcript.SessionFiles) action {
 		delete(ix.m.Sessions, ref.ID)
 		os.Remove(ix.textPath(ref.ID))
 		return actError
+	}
+	if retry && e.CallsUnread {
+		return actUnchanged // still unreadable: nothing was read, the entry is as it was
 	}
 	return actAppended
 }
@@ -476,10 +488,30 @@ func needsRebuild(e *Entry, ref *transcript.SessionFiles) bool {
 			return true
 		}
 	}
+	if c := e.Calls; c != nil {
+		f := ref.Calls
+		if f == nil || f.Size < c.Size || f.ModTime.Before(c.Mtime) || c.Offset > f.Size {
+			return true
+		}
+	}
 	return false
 }
 
 func unchanged(e *Entry, ref *transcript.SessionFiles) bool {
+	// a record that could not be read is tried again
+	if e.CallsUnread || (e.Calls == nil) != (ref.Calls == nil) {
+		return false
+	}
+	if c := e.Calls; c != nil && (ref.Calls.Size != c.Size || !ref.Calls.ModTime.Equal(c.Mtime)) {
+		return false
+	}
+	return sameTranscripts(e, ref)
+}
+
+// sameTranscripts reports that the main file and the subagent files are the
+// ones the entry was read from, by size and mtime. It says nothing about
+// the model-calls record.
+func sameTranscripts(e *Entry, ref *transcript.SessionFiles) bool {
 	if ref.Main.Size != e.Size || !ref.Main.ModTime.Equal(e.Mtime) || len(ref.SubagentFiles) != len(e.SubagentFiles) {
 		return false
 	}
@@ -557,6 +589,11 @@ func (ix *Index) rebuild(ref *transcript.SessionFiles) error {
 			continue         // a subagent file that vanished between listing and reading
 		}
 		e.SubagentFiles = append(e.SubagentFiles, FileState{Name: f.Name, Size: f.Size, Mtime: f.ModTime, Offset: off, Last: last})
+	}
+	if ref.Calls != nil {
+		// a record that cannot be read counts nothing and is tried again
+		cs, err := b.readCalls(ref.Calls, nil)
+		e.Calls, e.CallsUnread = cs, err != nil
 	}
 	ix.finishEntry(e, s)
 	if err := w.Flush(); err != nil {
@@ -639,6 +676,18 @@ func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
 		}
 		ne.SubagentFiles = append(ne.SubagentFiles, FileState{Name: sf.Name, Size: sf.Size, Mtime: sf.ModTime, Offset: off, Last: last})
 	}
+	ne.CallsUnread = false
+	if c := ref.Calls; c != nil && (e.Calls == nil || e.Calls.Size != c.Size || !e.Calls.Mtime.Equal(c.ModTime)) {
+		cs, err := b.readCalls(c, e.Calls)
+		switch {
+		case err == nil:
+			ne.Calls = cs
+		case errors.Is(err, errShrunk):
+			return fail(err)
+		default:
+			ne.CallsUnread = true // what was counted before stays; tried again next time
+		}
+	}
 	ix.finishEntry(&ne, s)
 	if err := w.Flush(); err != nil {
 		return fail(err)
@@ -655,7 +704,7 @@ func (ix *Index) finishEntry(e *Entry, s *sink) {
 	e.TextCapped = s.capped
 	e.Subagents = len(e.SubagentFiles)
 	e.Truncated = e.TailRead || e.TextCapped
-	e.UsagePartial = e.TailRead || e.SkippedLines > 0 || e.UsageSkipped > 0
+	e.UsagePartial = e.TailRead || e.SkippedLines > 0 || e.UsageSkipped > 0 || e.CallsUnread || (e.Calls != nil && e.Calls.TailRead)
 	if e.Models == nil {
 		e.Models = []string{}
 	}

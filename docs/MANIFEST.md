@@ -111,6 +111,7 @@ subjects:
   - {kind: tool,    name: files, match: {tools: [Write, Edit]}, paths: {deny: ['~/.zshrc', '~/Library/LaunchAgents/**']}}
   - {kind: tool,    name: web,   match: {tools: [WebFetch]}, domains: {deny: ['*.pastebin.com']}}
   - {kind: agent,   name: researcher, match: {agent_type: researcher}, tools: {deny: [Bash]}, skills: {allow: [pdf]}}
+budget: {session: 5.00, day: 20, warn: 80}             # spend budget (see "Spend budget" below)
 scope: {}   # reserved; must be empty ("not supported yet")
 ```
 
@@ -205,6 +206,34 @@ Tests: `TestMCPNeedsExactLaunchSubject`, `TestMCPNetworkDeniedUnlessGranted`, `T
 
 `mode: enforce` (the default; the line is omitted when watchdeck writes the file) or `mode: shadow`. In shadow mode every deny or ask from a pack, a rule or a gate is recorded (`shadow: true`, `would: deny|ask`, `would_reason`) and not printed. It changes nothing about skill grants, command subjects, MCP launch, the Claude Code rules watchdeck mirrors, or the hook's own asks. Any other value makes the file invalid (`mode: must be enforce or shadow`). Only the user file may set it (see below). Written by `watchdeck rules shadow on|off`.
 
+### Spend budget
+
+Added for the next release (on `main`, unreleased). The `budget:` block caps what one session, and one local day across every session, may spend, in dollars at API list prices. It applies only to Claude Code sessions whose hook can see it (design of record: [DESIGN.md](DESIGN.md) section 21; how to use it: [GUIDE.md](GUIDE.md#budgets)):
+
+```yaml
+budget:
+  session: 5.00   # dollars one session may spend; optional
+  day: 20         # dollars one local day may spend, across sessions; optional
+  warn: 80        # percent of a cap at which a session is warned once; 1 to 99, default 80
+```
+
+- In your own file at least one of `session` and `day` is required. In a project's `.watchdeck.yaml` a block with only `day` or `warn`, or with no key, is accepted; those keys are ignored, `watchdeck policy check` names them, and `watchdeck rules add --project` still writes the file (`TestBudgetProjectFileParses`, `TestProjectScopeWriteKeepsACaplessBudget`). There is no `off` key: no block means no budget (`watchdeck rules budget off` removes it).
+- An amount is a plain decimal number of dollars with at most four decimals, from 0.0001 to 100000. It is read as the text in the file, never through a float, so a sign, an exponent (`1e3`), a quoted string, a hexadecimal or octal spelling, a digit separator and a tagged value are all refused, and with them the whole file (`TestBudgetParse`, `TestBudgetHostileYAML`). Errors name the key and the rule, never the value.
+- `watchdeck rules budget set|off|extend|pause|resume` and the dashboard write this block and the temporaries below. `watchdeck allow`, the rules commands and the dashboard rewrite the file as described under "Migration and backups", so comments in it are dropped.
+- **An older binary refuses the whole file.** A binary from before budgets reads `budget:` as an unknown field, so every tool call its hook sees asks until the file is fixed. Before going back to an older version, remove the block (`watchdeck rules budget off`).
+
+Two kinds of entry under `temporary:` (the list of section 14's temporary allows, user file only) belong to the budget:
+
+```yaml
+temporary:
+  - {id: t-1a2b3c4d, kind: budget_extra, session: 3f2b8c1e-7d4a-4e6b-9c0d-5a1e2f3b4c5d, extra: 5, until: "2026-12-14T20:00:00Z", added: "2026-12-14T12:00:00Z"}
+  - {id: t-5e6f7a8b, kind: budget_pause, until: "2026-12-14T13:00:00Z", added: "2026-12-14T12:00:00Z"}
+```
+
+- `budget_extra` raises both caps by `extra` dollars for the one session it names. A session's extras add up. It ends with its `until`, at most eight hours after it was added.
+- `budget_pause` turns the budget off for every session until its `until`, at most eight hours after it was added. A new pause replaces the old one.
+- Ended entries are ignored on every read and dropped by the next save.
+
 ### Precedence
 
 - **Skills**: unchanged from version 1. Default → project `defaults` → project `*` → project skill → user `defaults` → user `*` → user skill. Every step only widens, and the project layer is clipped. The v2 `defaults:` block is the v1 `defaults:` block, and a `kind: skill, name: "*"` subject is the v1 `skills: {"*": …}` key, applied after `defaults`.
@@ -220,7 +249,9 @@ The project file arrives with a cloned repository. Besides the version 1 rules f
 - launch an MCP server (`launch` is dropped);
 - disable or weaken a pack or a rule. A toggle is kept only when it leaves the pack or rule enabled and its action, if any, is at least the default action of every rule it covers. A rule override must also be at least the user file's action for its pack. An unknown pack or rule is ignored;
 - re-enable a pack or rule the user file turned off, directly or through a rule override in that pack: the user's `off` wins;
-- set `mode` (ignored, reported as `project policy ignored: mode (only the user file can set the mode)`; the user file decides whether rules are enforced).
+- set `mode` (ignored, reported as `project policy ignored: mode (only the user file can set the mode)`; the user file decides whether rules are enforced);
+- raise a spend cap, or set `budget.day` or `budget.warn`. Only `budget.session` is read. It applies when it is lower than your session cap, or when your own budget has a day cap only. It is ignored when your file sets no budget (`TestBudgetProjectLowersSessionCap`, `TestPolicyCheckBudget`). Each ignored key is reported, for example `project policy ignored: budget.session (higher than yours; a project file can only lower it)`;
+- hold `temporary:` entries (the whole project file is refused).
 
 Each ignored entry is reported as `project policy ignored: <field> (<reason>)`; clipped grant entries keep the version 1 wording `project override ignored: …`. Gates, agent `skills.allow` lists, strengthening toggles and `rules` (deny, ask or log) only add restrictions, so the project file keeps them.
 

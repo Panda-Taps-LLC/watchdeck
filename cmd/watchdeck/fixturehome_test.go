@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -10,6 +11,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/spend"
 )
 
 // The fixture-home tests drive scripts/fixture-home.sh (and through it
@@ -112,8 +117,8 @@ func TestFixtureHomeMany(t *testing.T) {
 	env := buildFixtureHome(t, fixtureOutDir(t), "--many", "40", "--live", "3", "--seed", "1", "--now", "2026-10-20T00:00:00Z")
 
 	all := fixtureSessions(t, bin, env)
-	if len(all) != 47 {
-		t.Fatalf("%d sessions, want 47 (A, 3 live derivatives, B, C, L, 40 synthetic)", len(all))
+	if len(all) != 50 {
+		t.Fatalf("%d sessions, want 50 (A, 3 live derivatives, B, C, L, the budget's S, W and U, 40 synthetic)", len(all))
 	}
 	ids := map[string]bool{}
 	projects := map[string]bool{}
@@ -178,8 +183,8 @@ func TestFixtureHomeMany(t *testing.T) {
 			synthDenials++
 		}
 	}
-	if len(ended) != 43 || !endedIDs[fixtureSessionB] || !endedIDs[fixtureSessionC] || !endedIDs[fixtureSessionL] {
-		t.Errorf("%d ended sessions (B %v, C %v, L %v), want 43 with B, C and L", len(ended), endedIDs[fixtureSessionB], endedIDs[fixtureSessionC], endedIDs[fixtureSessionL])
+	if len(ended) != 46 || !endedIDs[fixtureSessionB] || !endedIDs[fixtureSessionC] || !endedIDs[fixtureSessionL] || !endedIDs[fixtureBudgetS] {
+		t.Errorf("%d ended sessions (B %v, C %v, L %v, S %v), want 46 with B, C, L and S", len(ended), endedIDs[fixtureSessionB], endedIDs[fixtureSessionC], endedIDs[fixtureSessionL], endedIDs[fixtureBudgetS])
 	}
 	if synthDenials == 0 {
 		t.Error("no synthetic ended session has a denial")
@@ -486,3 +491,156 @@ func TestFixtureHomePlan08(t *testing.T) {
 }
 
 type sessionindexFinding struct{ Pattern, Where, Tool string }
+
+// The spend budget's sessions (Plan 11), written by fixture-sessions.py
+// into every home: S stopped at its session cap, W warned, U not counted
+// (a model with no list price).
+const (
+	fixtureBudgetS = "b5000000-0000-4000-8000-000000000001"
+	fixtureBudgetW = "b5000000-0000-4000-8000-000000000002"
+	fixtureBudgetU = "b5000000-0000-4000-8000-000000000003"
+)
+
+// TestFixtureHomePlan11: every home holds what the walk's budget rows and
+// screenshots need: a user budget (5.00 a session, 50.00 a day, warn 80),
+// a budget extra for session A, a stopped session, a warned one and one
+// whose spend could not be counted, each with a valid budget record and
+// an item in the inbox, and a day figure that counts them.
+func TestFixtureHomePlan11(t *testing.T) {
+	fixtureTools(t)
+	bin := testBinary(t)
+	env := buildFixtureHome(t, fixtureOutDir(t)) // as of now: today's figure counts the budget sessions
+
+	var doc struct {
+		Set          bool  `json:"set"`
+		SessionMicro int64 `json:"session_micro"`
+		DayMicro     int64 `json:"day_micro"`
+		WarnPercent  int   `json:"warn_percent"`
+		Temporaries  []struct {
+			Kind       string `json:"kind"`
+			Session    string `json:"session"`
+			ExtraMicro int64  `json:"extra_micro"`
+		} `json:"temporaries"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(fixtureRun(t, bin, env, "rules", "budget", "--json"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !doc.Set || doc.SessionMicro != 5_000_000 || doc.DayMicro != 50_000_000 || doc.WarnPercent != 80 || doc.Error != "" {
+		t.Errorf("budget %+v, want 5.00 a session, 50.00 a day, warn 80", doc)
+	}
+	if len(doc.Temporaries) != 1 || doc.Temporaries[0].Kind != "budget_extra" || doc.Temporaries[0].Session != fixtureSessionA || doc.Temporaries[0].ExtraMicro != 2_500_000 {
+		t.Errorf("temporaries %+v, want one extra of 2.50 for session A", doc.Temporaries)
+	}
+
+	// Each budget session costs what its records say: every message of S
+	// and W is 0.420024, U's third and fourth are from a model with no
+	// list price.
+	const msg = 420_024
+	projects := filepath.Join(env["CLAUDE_CONFIG_DIR"], "projects")
+	opts := spend.Options{StateDir: t.TempDir(), ProjectsDir: projects}
+	for id, c := range map[string]struct {
+		dir      string
+		micro    int64
+		unpriced bool
+	}{
+		fixtureBudgetS: {"-Users-you-work-api", 12 * msg, false},
+		fixtureBudgetW: {"-Users-you-work-web", 11 * msg, false},
+		fixtureBudgetU: {"-Users-you-work-data", 2 * msg, true},
+	} {
+		fig, err := spend.Fold(opts, filepath.Join(projects, c.dir, id+".jsonl"))
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if int64(fig.Session) != c.micro || (fig.SessionFloor&spend.Unpriced != 0) != c.unpriced {
+			t.Errorf("%s: %d micro-dollars (floor %v), want %d (unpriced %v)", id, fig.Session, fig.SessionFloor.Words(), c.micro, c.unpriced)
+		}
+	}
+	// The day figure, as the dashboard sweeps it (GET /api/budget), in a
+	// zone where the home's last twelve hours are all today: it counts the
+	// three budget sessions and session L.
+	now := time.Now()
+	u := now.UTC()
+	noon := time.FixedZone("fixture-noon", 12*3600-(u.Hour()*3600+u.Minute()*60+u.Second())) // now is noon there
+	day, err := spend.Today(spend.Options{StateDir: t.TempDir(), ProjectsDir: projects, Now: now, Loc: noon, Sweep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(day.Day) < 25*msg || day.Floor&spend.Unpriced == 0 {
+		t.Errorf("today's figure %d micro-dollars (floor %v), want at least the budget sessions' %d and the unpriced floor", day.Day, day.Floor.Words(), 25*msg)
+	}
+
+	// the records the hook would have written, each valid
+	b, err := os.ReadFile(env["WATCHDECK_ACTIVITY"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := map[string][]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var r activity.Record
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		if r.Kind != activity.KindBudget {
+			continue
+		}
+		if err := activity.ValidBudget(r); err != nil {
+			t.Errorf("%v: %s", err, line)
+		}
+		events[r.SessionID] = append(events[r.SessionID], r.Event+"/"+r.Scope)
+	}
+	want := map[string][]string{
+		fixtureBudgetS: {"warn/session", "stop/session"},
+		fixtureBudgetW: {"warn/session"},
+		fixtureBudgetU: {"unknown/session"},
+	}
+	if len(events) != len(want) {
+		t.Errorf("budget records by session %v, want %v", events, want)
+	}
+	for id, w := range want {
+		if strings.Join(events[id], " ") != strings.Join(w, " ") {
+			t.Errorf("%s: records %v, want %v", id, events[id], w)
+		}
+	}
+
+	// one Home item each
+	var items []struct {
+		ID     string `json:"id"`
+		Kind   string `json:"kind"`
+		Budget *struct {
+			Event      string   `json:"event"`
+			SpentMicro int64    `json:"spent_micro"`
+			CapMicro   int64    `json:"cap_micro"`
+			Floor      []string `json:"floor"`
+			ExtraMicro int64    `json:"extra_micro"`
+		} `json:"budget"`
+	}
+	if err := json.Unmarshal(fixtureRun(t, bin, env, "inbox", "--json"), &items); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, it := range items {
+		if it.Kind != "budget" || it.Budget == nil {
+			continue
+		}
+		got[it.ID] = fmt.Sprintf("%s %d/%d %v +%d", it.Budget.Event, it.Budget.SpentMicro, it.Budget.CapMicro, it.Budget.Floor, it.Budget.ExtraMicro)
+	}
+	wantItems := map[string]string{
+		"budget:session:" + fixtureBudgetS: "stop 5040288/5000000 [] +5000000",
+		"budget:session:" + fixtureBudgetW: "warn 4200240/5000000 [] +5000000",
+		"budget:unknown:" + fixtureBudgetU: "unknown 840048/5000000 [unpriced] +0",
+	}
+	if len(got) != len(wantItems) {
+		t.Errorf("budget items %v, want %v", got, wantItems)
+	}
+	for id, w := range wantItems {
+		if got[id] != w {
+			t.Errorf("%s: %q, want %q", id, got[id], w)
+		}
+	}
+	// the budget items are older than the two records Home's first row is
+	// made of, so Needs you still starts with the pack ask
+	if len(items) == 0 || items[0].Kind == "budget" {
+		t.Errorf("the first item is a budget item: %+v", items)
+	}
+}

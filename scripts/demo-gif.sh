@@ -13,7 +13,9 @@
 # while a Needs you row gets its rule added. ffmpeg trims both to one length,
 # joins them side by side and writes a GIF with a palette made from the clip.
 # The GIF is removed, exit 1, unless it is exactly 1280x640, at most 4 MiB and
-# 10-14 s long. Exit 2 for a setup problem.
+# 10-14 s long. Exit 2 for a setup problem, among them a fixture env that
+# does not point every location the binary reads inside the fixture
+# (scripts/fixture-env-check.sh): the dashboard is never started then.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -57,9 +59,12 @@ fixture="$tmp/fixture"
 envfile="$tmp/env.sh"
 bin="$fixture/bin/watchdeck"
 cleanup() {
-  # The fixture's env, in a subshell, so the stop reaches the fixture's server.
+  # The fixture's env, in a subshell, so the stop reaches the fixture's server
+  # and never one of yours: only once the env points every location inside
+  # the fixture (fixture-env-check.sh).
   if [ -s "$envfile" ] && [ -x "$bin" ]; then
-    ( set -a; . "$envfile" >/dev/null 2>&1; "$bin" ui --stop >/dev/null 2>&1 ) || true
+    ( set -a; . "$envfile" >/dev/null 2>&1 && "$repo/scripts/fixture-env-check.sh" "$fixture" 2>/dev/null &&
+      "$bin" ui --stop >/dev/null 2>&1 ) || true
   fi
   if [ -n "${DEMO_GIF_KEEP:-}" ]; then
     # Keep the two recordings for tuning the ffmpeg step; the fixture goes.
@@ -74,11 +79,15 @@ node scripts/demo/terminal.mjs --out "$tmp"
 
 # Right: the dashboard from the fixture home. --installed builds the binary
 # into the fixture's bin/ and installs the hooks and the recommended rules
-# there, so Home says Protected.
-scripts/fixture-home.sh "$fixture" --many 400 --live 3 --installed --seed 7 > "$envfile"
+# there, so Home says Protected. The env file is written only once the whole
+# build succeeded.
+scripts/fixture-home.sh "$fixture" --many 400 --live 3 --installed --seed 7 --env "$envfile"
 (
   set -e
   . "$envfile"
+  # The binary never starts against your own dirs: every location it reads
+  # must be inside the fixture.
+  "$repo/scripts/fixture-env-check.sh" "$fixture" || exit 2
   state="$XDG_STATE_HOME/watchdeck"
   "$bin" ui --no-open --idle 1 --detach >/dev/null
   for _ in $(seq 1 100); do

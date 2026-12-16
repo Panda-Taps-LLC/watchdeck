@@ -9,6 +9,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/claudesettings"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 )
 
@@ -222,6 +223,17 @@ func refusalReason(err error) string {
 // the settings lock.
 const lockBusyMessage = "another watchdeck command holds the settings lock; try again"
 
+// policyBusyMessage is the 409 text when another watchdeck holds the user
+// policy file's lock (policy.ErrPolicyBusy) for the whole deadline.
+const policyBusyMessage = "another watchdeck command is writing your policy file; try again"
+
+// lockBusy reports whether err is one of the two locks held elsewhere: the
+// settings lock or the policy file's. Nothing was written under that lock
+// and the same request can be sent again.
+func lockBusy(err error) bool {
+	return errors.Is(err, claudesettings.ErrLockTimeout) || errors.Is(err, policy.ErrPolicyBusy)
+}
+
 // rulesWrite is the POST /api/rules body: exactly one of Add, Remove,
 // EndTemporary,
 // RemoveIntent, Set. Remove takes one row, even a row of an everywhere
@@ -293,14 +305,16 @@ func (s *Server) spendAndRenew(w http.ResponseWriter, n, purpose string) (string
 	return fresh, true
 }
 
-// writeStatus maps a write error to its status: the settings lock held
-// elsewhere and a rule watchdeck did not add are 409, a scope or value
+// writeStatus maps a write error to its status: the settings lock or the
+// policy file's lock held elsewhere and a rule watchdeck did not add are 409, a scope or value
 // rulebook refuses is 400, anything else 500. The lock gets a fixed
 // message the page can show as is.
 func writeStatus(err error) (int, string) {
 	switch {
 	case errors.Is(err, claudesettings.ErrLockTimeout):
 		return http.StatusConflict, lockBusyMessage
+	case errors.Is(err, policy.ErrPolicyBusy):
+		return http.StatusConflict, policyBusyMessage
 	case errors.Is(err, rulebook.ErrNotOwned):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, rulebook.ErrScope), errors.Is(err, rulebook.ErrValue):
@@ -480,7 +494,7 @@ func (s *Server) handleRulesWrite(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err != nil {
-			if removeRefused(row) && !errors.Is(err, claudesettings.ErrLockTimeout) {
+			if removeRefused(row) && !lockBusy(err) {
 				writeJSON(w, http.StatusBadRequest, writeErrBody{Error: err.Error(), Nonce: fresh})
 				return
 			}
@@ -491,7 +505,7 @@ func (s *Server) handleRulesWrite(w http.ResponseWriter, r *http.Request) {
 		// An intent id that is not one, or names nothing left, is the
 		// page's mistake (400); the lock and ownership keep their codes.
 		if res, err = rulebook.RemoveIntent(in, body.RemoveIntent); err != nil {
-			if len(res.Written) == 0 && !errors.Is(err, claudesettings.ErrLockTimeout) && !errors.Is(err, rulebook.ErrNotOwned) {
+			if len(res.Written) == 0 && !lockBusy(err) && !errors.Is(err, rulebook.ErrNotOwned) {
 				writeJSON(w, http.StatusBadRequest, writeErrBody{Error: err.Error(), Nonce: fresh})
 				return
 			}

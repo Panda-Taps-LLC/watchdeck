@@ -15,6 +15,8 @@
 
 const yesNo = (on) => (on ? "yes" : "no");
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+// The command that raises one named session's budget, in a sentence.
+const extendCmd = "watchdeck rules budget extend <dollars> --session <id>";
 
 export const COPY = {
   nav: {
@@ -73,6 +75,21 @@ export const COPY = {
     turnOn: "Turn it on",
     seeSettings: "See what is missing in Settings",
     installed: "watchdeck is on in your user settings.",
+    // Today's spend under the lead (Plan 11), only with a spend budget:
+    // GET /api/budget's figure, "≥" when it is a floor, "of" the day's cap;
+    // on Home a link to the budget on Rules, named by its own text. With no
+    // figure, the reason's line; with no budget, nothing.
+    today: {
+      line: (usd, cap, floor) => `Today ${floor ? "≥" : "≈"} $${usd}${cap ? ` of $${cap}` : ""}`,
+      title: "Every session's spend today, estimated at API list prices; a subscription is billed differently, and the caps are in these list-price dollars",
+      incomplete: " so far",
+      paused: (until) => ` · paused until ${until}`,
+      reason: {
+        // Only the dashboard skips the figure: sessions are still counted and stopped.
+        no_transcripts: "Today's spend is not shown here: the dashboard was started without reading transcripts. watchdeck still counts it as sessions run, and stops them at the caps.",
+        unavailable: "Today's spend could not be counted.",
+      },
+    },
     // Needs you: inbox items from the activity log.
     needsHeading: "Needs you",
     needsCount: (n) => `${n} open`,
@@ -108,6 +125,14 @@ export const COPY = {
             return ["You said no to ", W, where];
           case "leak":
             return it.what && it.what !== "Reply" ? [it.why || "A secret was seen", " of ", W, whereComma] : [it.why || "A secret was seen", whereComma];
+          case "budget": {
+            // A spend budget item (Plan 11): its numbers, no tool in mono.
+            const b = it.budget || {};
+            const day = b.scope === "day";
+            if (b.event === "stop") return day ? [`Today's $${b.cap_usd} budget was reached; sessions are stopped.`] : [`A session reached its $${b.cap_usd} budget and was stopped`, whereComma];
+            if (b.event === "warn") return day ? [`Most of today's $${b.cap_usd} budget is used.`] : [`A session has used most of its $${b.cap_usd} budget`, whereComma];
+            return ["The spend of a session could not be counted in full", whereComma];
+          }
           default:
             return [W, " needs a decision", whereComma];
         }
@@ -160,6 +185,52 @@ export const COPY = {
       // has no target, so one dismiss hides that kind of secret in every reply.
       neverAgainLeakTitle: (reply) =>
         reply ? "Hide it, and this kind of secret in every later reply, in any session" : "Hide it, and this kind of secret from the same tool and target, in any session",
+      // A spend budget item (Plan 11): its row button and sheet. "This
+      // session" raises the session's budget by extra_usd, "An hour" pauses
+      // the budget for everyone, "Not now" leaves it; there is no rule to add
+      // and nothing to hide for good.
+      budget: {
+        what: "the spend budget",
+        allowMore: (usd) => `Allow $${usd} more for this session`,
+        pauseHour: "Pause the budget for an hour",
+        notNow: "Not now",
+        question: (session, hour) =>
+          session ? "Allow more for this session, or pause the budget?" : hour ? "Pause the budget for an hour, or leave it?" : "Nothing can be raised for this one: leave it for now.",
+        spent: (spent, cap, floor) => `${floor ? "At least" : "About"} $${spent} of its $${cap} budget is spent, at API list prices.`,
+        spentDay: (spent, cap, floor) => `${floor ? "At least" : "About"} $${spent} of today's $${cap} budget is spent across every session, at API list prices.`,
+        // An uncounted item names a cap only when its record has one (a
+        // day-only budget gives it none).
+        counted: (spent, cap) => (cap ? `Only $${spent} of its $${cap} budget could be counted.` : `Only $${spent} of this session's spend could be counted.`),
+        // Why a figure is only a floor, by the item's floor words.
+        floorWords: {
+          unpriced: "a model with no list price",
+          skipped_line: "a transcript line that could not be read",
+          skipped_usage: "a usage figure that could not be read",
+          deadline: "counting ran out of time",
+          no_transcript: "no transcript was found",
+          unreadable: "a transcript could not be read",
+          day_incomplete: "not every session of the day is counted yet",
+          outside: "a transcript outside Claude Code's projects folder",
+          other: "another reason",
+        },
+        floorLine: (words) => `Not counted in full: ${words.join("; ")}.`,
+        prompt: "Its next prompt was held back.",
+        // No second notice is promised: a session is warned once per cap.
+        allowSession: (usd) => `This session may spend $${usd} more until it ends (8 hours at most); it is stopped again at the new cap.`,
+        allowHour: "No session is warned or stopped for the next hour; the budget comes back by itself.",
+        done: (forWord, usd) => (forWord === "session" ? `Raised by $${usd} for this session.` : "Budget paused for an hour."),
+        // A day item's allow raises one session, the one the item names
+        // (its oldest open stop, else its oldest warning), shown by a short
+        // id and a link; every other session stays at today's cap. Rich
+        // text: strings and {code} parts.
+        dayTo: "The extra goes to one session only:",
+        openSession: "Open the session",
+        openSessionLabel: (id) => `Open the session ${id}`,
+        dayOthers: {
+          stop: ["Every other session that today's cap stopped stays stopped: raise it when it shows here again, or run ", { code: extendCmd }, " in a terminal."],
+          warn: ["Every other session that reaches today's cap is stopped as before: raise it when it shows here, or run ", { code: extendCmd }, " in a terminal."],
+        },
+      },
     },
     // Allow for a while (Plan 08 D9), the sheet's lines when For is a while:
     // watchdeck's own rules paused, or a skill's grant widened.
@@ -675,6 +746,91 @@ export const COPY = {
       endBody: "It ends now instead of at its time: a paused rule asks or blocks again, and a skill loses its extra grant.",
       ended: "Ended.",
     },
+    // The spend budget (Plan 11): the user file's caps and warning point,
+    // where it is checked (GET /api/budget's checked word), and the extras
+    // in force, each change confirmed. Amounts arrive as decimal strings
+    // ("5.00") and are typed as dollars.
+    budget: {
+      title: "Spend budget",
+      lead: "What Claude Code sessions may spend, estimated at API list prices; a subscription is billed differently, and the caps are in these list-price dollars. A session gets a notice at the warning point and is stopped at a cap until you allow more.",
+      loading: "Loading the budget…",
+      loadFailed: (msg) => `The budget could not be read: ${msg}`,
+      fileError: (err) => `Your overrides file does not parse, so no budget is enforced until it does: ${err}`,
+      // The state row: on, off or paused, then where it is checked.
+      on: "The budget is on.",
+      off: "No spend budget is set, so no session is stopped for what it costs.",
+      paused: (until) => `The budget is paused until ${until}: no session is warned or stopped until then.`,
+      // By GET /api/budget's checked word, then whether a prompt is checked.
+      where: {
+        every_call: "Checked on every tool call.",
+        plugin: "Checked on the plugin's tools only, a known limit of the plugin.",
+        project_only: "Checked on every tool call in this project only, not in other projects.",
+        partial: "Checked on the tools already watched only, not on every tool call.",
+        none: "Not checked: nothing watches Claude Code's tools yet, so no session is warned or stopped.",
+      },
+      prompt: "Each prompt is checked too.",
+      noPrompt: "A prompt is not checked, so a stopped session's next prompt is still sent.",
+      // What to run about it: rich text, strings and {code} parts.
+      how: {
+        none: ["Set it up with ", { code: "watchdeck setup" }, "."],
+        plugin: [{ code: "watchdeck enforce install" }, " would add every tool, but beside the plugin each Bash call is then decided twice."],
+        more: ["Cover every tool and each prompt with ", { code: "watchdeck enforce install" }, "."],
+      },
+      // The rows and their controls.
+      sessionCap: (usd) => `Each session is stopped at $${usd}.`,
+      sessionNone: "No cap for one session.",
+      // The session row's hint while a budget is set: the cap shown is the
+      // user file's; a project's own file may lower it for its sessions, or
+      // set one beside a day-only budget (policy.Budget).
+      sessionProject: "This is the cap in your overrides file; a project's own policy file can set a lower one for its sessions.",
+      sessionProjectNone: "A project's own policy file can still set one for its sessions.",
+      dayCap: (usd) => `All sessions together are stopped at $${usd} a day.`,
+      dayNone: "No cap for the day.",
+      warn: (pct) => `A notice comes at ${pct}% of a cap.`,
+      extra: (usd) => `One session may spend $${usd} more.`,
+      // When an extra ends: with its session, or at its 8 h backstop (a
+      // date and hh:mm, never earlier than the real end) at the latest.
+      extraUntil: (when) => `ends with its session, or by ${when} at the latest`,
+      openSession: "Open the session",
+      // The link's name begins with its visible text (WCAG 2.5.3).
+      openSessionLabel: (id) => `Open the session ${id}`,
+      offRow: "Turn the budget off: the caps go, and no session is stopped for what it spends.",
+      set: "Set…",
+      change: "Change…",
+      changeLabel: (what) => `Change: ${what}`,
+      setLabel: (what) => `Set: ${what}`,
+      pause: "Pause for an hour",
+      resume: "Resume",
+      turnOff: "Turn off…",
+      // The confirm dialogs. Each names the file; an amount is typed in the dialog.
+      sessionTitle: "Cap for one session",
+      dayTitle: "Cap for all sessions a day",
+      warnTitle: "Warning point",
+      amountLabel: "Dollars",
+      sessionHelp: "A dollar amount at API list prices, such as 5 or 2.50. A session is stopped when its estimate reaches it.",
+      dayHelp: "A dollar amount at API list prices, such as 50. Every session is stopped once today's estimate reaches it.",
+      percentLabel: "Percent of a cap",
+      warnHelp: "A whole percent from 1 to 99, or empty for the default, 80. A session gets one notice when its estimate passes it.",
+      endExtraBody: "The session goes back to its cap, so its next tool call is stopped if it has spent that much already.",
+      save: "Save",
+      removeCap: "Remove this cap",
+      offTitle: "Turn the budget off?",
+      offBody: "The caps and the warning point are removed from your overrides file. No session is warned or stopped for what it spends until you set a cap again.",
+      offConfirm: "Turn off",
+      pauseTitle: "Pause the budget for an hour?",
+      pauseBody: "No session is warned or stopped for the next hour. The budget comes back by itself.",
+      pauseConfirm: "Pause",
+      resumeTitle: "Resume the budget now?",
+      resumeBody: "Sessions are warned and stopped at their caps again.",
+      resumeConfirm: "Resume",
+      // Toasts after a write.
+      saved: "Budget saved.",
+      capRemoved: "Cap removed.",
+      turnedOff: "Budget turned off.",
+      pausedToast: "Budget paused for an hour.",
+      resumed: "Budget resumed.",
+      unchanged: "Nothing changed: the budget already says that.",
+    },
     // The Add rule sheet (rules.js): the server builds the plan; the sheet
     // shows it before anything is written.
     sheet: {
@@ -1113,4 +1269,24 @@ export function scopeLabel(scope, file, home = homeDir) {
   let dir = String(file || "").replace(/\/[^/]*$/, "");
   if (dir.endsWith("/.claude")) dir = dir.slice(0, -"/.claude".length);
   return tildify(dir || "/", home);
+}
+
+/**
+ * dollars(micro, cap): micro-dollars as the dollars a sentence shows after
+ * its "$", for a spend figure shown beside cap, the route's *_usd text of
+ * that cap ("" when there is none). As many decimals as the cap has, at
+ * least two and at most four, so a spend is never "0.00" of a "0.001" cap;
+ * cut down and never rounded up (a spend that is only a floor must not
+ * read higher); and no thousands commas, the way the caps are written
+ * (money.FormatUSD): 15440397 → "15.44", 1200 beside "0.001" → "0.001",
+ * 1234567890 beside "2000.00" → "1234.56". "" for anything that is not a
+ * non-negative number. Caps keep the user file's own text.
+ */
+export function dollars(micro, cap = "") {
+  if (typeof micro !== "number" || !Number.isFinite(micro) || micro < 0) return "";
+  const frac = /\.(\d+)$/.exec(String(cap || ""));
+  const digits = Math.min(4, Math.max(2, frac ? frac[1].length : 0));
+  const unit = 10 ** (6 - digits); // micro-dollars in the last digit shown
+  const s = String(Math.floor(micro / unit)).padStart(digits + 1, "0");
+  return s.slice(0, -digits) + "." + s.slice(-digits);
 }

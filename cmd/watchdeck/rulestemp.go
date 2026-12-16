@@ -129,7 +129,7 @@ func rulesResume(args []string, stdout, stderr io.Writer) int {
 		return rulesErr(stderr, err)
 	}
 	if id == "all" {
-		fmt.Fprintln(stdout, "End every temporary now: paused rules block and ask again, timed grants end.")
+		fmt.Fprintln(stdout, "End every temporary now: paused rules block and ask again, timed grants end, budget extras end and a budget pause ends.")
 	} else {
 		fmt.Fprintf(stdout, "End %s now.\n", id)
 	}
