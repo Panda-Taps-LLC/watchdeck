@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
 - Spend budgets: a cap per session, per local day, or both, in dollars at API list prices, set in a `budget:` block of `~/.config/watchdeck/overrides.yaml` (a project's `.watchdeck.yaml` may only lower the session cap; a project block with only `day` or `warn` is accepted and those keys are ignored and reported). A session gets one warning at a share of a cap (80% by default). When it reaches the cap, the tool call that found it over is refused and the turn ends. Its next prompts are refused before any model call until the cap is raised or the budget is paused or turned off. The hook refuses a budget change the model types in a form it can read; other spellings get an ask or no answer, and a model with unsandboxed shell access can edit the policy file, so the budget stops runaway spend and is not a lock. Nothing is set by default. Details: `docs/GUIDE.md`, "Budgets"; `docs/DESIGN.md`, section 21.
@@ -20,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The session index reads a compaction's model call from `<session id>/subagents/model-calls/calls.jsonl.record`, where Claude Code records it and nowhere else, so a compacted session's tokens and cost now match Claude Code's own figure. The index version is 6, so the first run rebuilds the index once. `watchdeck sessions --json` gains `calls` and `calls_unread`.
 - Every write of `~/.config/watchdeck/overrides.yaml` now holds a lock file beside it (`.overrides.yaml.lock`, 0600), so two writers no longer lose each other's change; a writer that waits more than 2 s writes nothing and says so.
 - With a spend budget set, `watchdeck enforce install` and `watchdeck setup` register the PreToolUse hook for every tool, and the hook reads token counts from transcripts. The spend state lives in `<state dir>/spend` (0700, files 0600).
+- The shell parser is mvdan.cc/sh 3.15.0. A here-document with no closing line now ends where the command ends, as it does in bash, where the old parser failed. So a command that names `watchdeck rules budget` only inside such a here-document, as text given to a program such as `cat`, gets the hook's ask instead of a refusal. The answer for a here-document that a shell reads is unchanged. Details: `docs/DESIGN.md`, section 21, "Shell parser 3.15.0".
 
 ### Fixed
 
