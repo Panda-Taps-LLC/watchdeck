@@ -2897,3 +2897,12 @@ The hook reads commands with `mvdan.cc/sh/v3`, moved from 3.14.1 to 3.15.0 after
   - axe runs on routes only, so the confirm dialog with the amount field and the budget sheet were not checked by it (the key pass covers their focus).
   - Today's figure across midnight in a real browser; the recount on a new day is tested in Go only.
 - Safari and a screen reader (unchanged), for the budget's pages too.
+
+## 22. The v0.3.0 release (2026-12-17)
+
+Section 21 is what the release adds, with the shell parser update in its "Shell parser 3.15.0". The annotated tag `v0.3.0` was pushed on 2026-12-17 UTC at the dated commit, after the `ci` run on that commit was green (run 50150281769, 17 jobs). The release workflow ran green (run 50150749390) and left a draft with ten assets (four archives, four SBOMs, `checksums.txt`, `checksums.txt.sigstore.json`). `scripts/verify-release.sh v0.3.0 --draft` on this Mac: PASS, the bundle verifying `checksums.txt` under the identity `release.yml@refs/tags/v0.3.0` (cosign 3.1.4), the four attestations verifying with the signer workflow, eight sha256 lines, four archives unpacked, `watchdeck version` from the darwin_arm64 archive printing 0.3.0. The draft was published on 2026-12-17 at 21:43 UTC and is the latest release. `verify-release.sh v0.3.0 --keep` repeated the check against the published release (PASS) and `scripts/tap-formula.sh` filled the formula from the kept `checksums.txt` (`ruby -c` OK, each of its four sha256 lines found in the kept file); it was committed to the tap, and `brew upgrade Panda-Taps-LLC/tap/watchdeck` on this Mac went from 0.2.0 to 0.3.0, `watchdeck version` printing `watchdeck 0.3.0`. The installer line from CONTRIBUTING step 10, run in a throwaway `HOME` with no GitHub token, exited 0 with `signature ok (cosign bundle)` and `sha256 ok`, and the installed binary printed `watchdeck 0.3.0`; the installer's `gh` route has still run against stubs only. The marketplace line was checked through the CLI equivalents under a temporary `CLAUDE_CONFIG_DIR` with Claude Code 2.1.347: the marketplace added and the plugin installed, enabled, version 0.1.1. The plugin is unchanged since 0.1.1.
+
+### Not verified at this release
+
+- **`watchdeck doctor --prove` on the owner's real install** for this release (checklist step 3).
+- Section 21's list is unchanged: above all, what an interactive session shows when a budget stops or blocks it, and Linux on a real machine.
