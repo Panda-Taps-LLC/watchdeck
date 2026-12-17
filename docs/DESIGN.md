@@ -2771,6 +2771,23 @@ The fix wave after the whole-branch review (2026-12-14 and 2026-12-15) ran `CHEC
 
 Every run passed the acceptance (+1 ms median, +2 ms p95). The stripped binary grew from 11,787,874 bytes, the size of the v0.2.0 release binary, to 12,173,138 (+385,264). No module package has init work. So a call that waits for its issuing row takes about 0.1 s more than one that does not.
 
+**For the 0.3.0 tag (2026-12-17).** Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at the v0.2.0 tag and AFTER at the commit before this paragraph (the budgets and the shell parser 3.15.0 below; darwin arm64, go1.27.2, 200 spawns a row, 50 for budget-wait, a load average of 10 to 12). Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.2.0 → now | 6.69 → 6.62 (−0.07) | 6.62 → 6.37 (−0.25) | 6.48 → 6.30 (−0.18) |
+| No-opinion p95, v0.2.0 → now | 7.83 → 7.95 (+0.12) | 7.36 → 7.46 (+0.10) | 7.35 → 7.25 (−0.10) |
+| budget-idle, median | 6.45 | 6.75 | 6.61 |
+| budget-warm, median | 7.80 | 7.81 | 7.82 |
+| budget-prompt, median | 6.54 | 6.43 | 6.54 |
+| budget-wait, median / p95 | 103.01 / 106.73 | 104.05 / 112.49 | 102.96 / 109.23 |
+
+Every run is under the 8 ms gate and inside the acceptance. The stripped binary is 12,240,146 bytes, 452,272 more than the v0.2.0 release binary. No module package has init work; the parser's `syntax` package now has some (two string replacers, 0.013 ms, 288 bytes, in one traced spawn).
+
+### Shell parser 3.15.0 (2026-12-17)
+
+The hook reads commands with `mvdan.cc/sh/v3`, moved from 3.14.1 to 3.15.0 after this section's work was merged. One change in it alters the hook's answers: a here-document with no closing line now ends where the command ends, as it does in bash, where 3.14.1 refused the command with a parse error. The hook's answer was compared for 68,940 commands on both versions (the budget corpus of `TestBudgetGuardNeverWeakerThanTheMutatingGuard` widened with skill scripts, pack rules and syntax shapes, in a throwaway test). 902 answers differ and none is stricter. 543 asks stay asks with a new reason (for example "interpreter reads script from stdin" in place of the parse error). 357 refusals of a budget change became the mutating guard's ask: in every one the text sits in an unclosed here-document given to `cat`, `echo`, `ls`, an assignment, or `ssh` to another host, so no local shell runs it, and "The hook stage" above gives the ask to text that only mentions a budget command in another program's input (a heredoc among them). Two refusals became no answer: each is a lone `watchdeck run -c '…'` that names no skill and no command, which `run` itself refuses. A here-document that a local shell reads (`sh <<EOF`, `cat <<'EOF' | sh`, `bash -s <<<`) gets the same answer on both versions. The suite, the four fuzz targets that reach the parser (`FuzzBudgetNeverAllows`, `FuzzGatesNeverAllow`, `FuzzEval`, `FuzzParsePolicyFile`, 45 s each) and one `CHECK=1` run (median +0.05 ms) passed on the new version before it was merged.
+
 ### Verified (2026-12-14, this Mac, darwin arm64)
 
 - **Suites.** Each task's suite and `go vet ./...` passed on its branch. `-race` passed on `internal/hook`, `internal/spend`, `internal/policy` and `internal/activity`, and `staticcheck` was clean on `internal/hook` for both GOOS.
