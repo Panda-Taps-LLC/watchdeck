@@ -285,8 +285,15 @@ func writeTrailer(w io.Writer, pol *Policy, code int) {
 	}
 	if !pol.Effective.ExecAny {
 		// Dogfood 2026-10-12: a pyenv shim on PATH is not on the manifest's exec
-		// list, the run dies with "bad interpreter", and allow has no exec flag.
-		fmt.Fprintln(w, paths.Trailer+"exec is an allow-list here: \"bad interpreter\" or \"Operation not permitted\" on a program means it is not listed. Add it to the skill's PERMISSIONS.yaml exec list (a version-manager shim such as pyenv needs the shim and the real interpreter); watchdeck allow has no exec flag in v0.1.")
+		// list and the run dies with "bad interpreter". The skill name passed
+		// ValidSkillName, so it is safe on a command line. With several skills
+		// the list is their intersection, so each one that restricts exec
+		// needs the program.
+		who := pol.Skills[0]
+		if len(pol.Skills) > 1 {
+			who = "<each skill named>"
+		}
+		fmt.Fprintln(w, paths.Trailer+"exec is an allow-list here: \"bad interpreter\" or \"Operation not permitted\" on a program means it is not listed. Add it: watchdeck allow "+who+" --exec <absolute path> (a version-manager shim such as pyenv needs the shim, the program its first line names and the real interpreter).")
 	}
 }
 

@@ -319,3 +319,43 @@ func TestGrantForTwiceInOneSecond(t *testing.T) {
 	}
 	t.Skip("no two grants landed in one second in five tries")
 }
+
+// TestGrantForExec: a timed grant may add a program to a skill's exec list
+// (allow --exec --for); its sentence names the program, and a relative name
+// is refused with nothing written.
+func TestGrantForExec(t *testing.T) {
+	in := Input{Paths: testEnv(t)}
+	tmp, err := GrantFor(in, "web", []UngrantedEdit{{Skill: "web", Field: "exec", Value: "/opt/shim"}}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tmp.Grant == nil || !reflect.DeepEqual(tmp.Grant.Exec, []string{"/opt/shim"}) || tmp.Grant.AutoAllow != nil {
+		t.Fatalf("temporary %+v", tmp.Grant)
+	}
+	user, _, err := manifest.LoadOverrides(in.Paths.ConfigDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eff, _ := manifest.Grant("web", user, manifest.Overrides{}); !reflect.DeepEqual(eff.ExecExtra, []string{"/opt/shim"}) {
+		t.Fatalf("ExecExtra %q", eff.ExecExtra)
+	}
+	found := false
+	for _, v := range ListTemporaries(in) {
+		if v.ID == tmp.ID {
+			found = true
+			if v.Sentence != "Skill web also gets program /opt/shim" {
+				t.Errorf("sentence %q", v.Sentence)
+			}
+		}
+	}
+	if !found {
+		t.Error("the timed grant is not listed")
+	}
+	before := readBytes(t, in.Paths.OverridesFile())
+	if _, err := GrantFor(in, "web", []UngrantedEdit{{Skill: "web", Field: "exec", Value: "shim"}}, time.Hour); err == nil {
+		t.Error("a relative program accepted")
+	}
+	if got := readBytes(t, in.Paths.OverridesFile()); string(got) != string(before) {
+		t.Fatalf("file changed:\n%s", got)
+	}
+}

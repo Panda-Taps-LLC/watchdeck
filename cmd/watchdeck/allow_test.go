@@ -66,3 +66,70 @@ func TestAllowRewritesV1AsV2WithBackup(t *testing.T) {
 		t.Error("refused edit changed the file")
 	}
 }
+
+// TestAllowExec: allow --exec adds programs to a skill's block in the v2
+// file, --remove-exec takes one back, and a name that is not an absolute
+// path or one under ~/ is a usage error that writes nothing.
+func TestAllowExec(t *testing.T) {
+	e := newTestEnv(t)
+	dir := filepath.Join(e.cfg, "watchdeck")
+	path := filepath.Join(dir, "overrides.yaml")
+	if code := cmdAllow([]string{"pdf", "--exec", "/usr/bin/env", "--exec", "~/.pyenv/shims/python3"}); code != 0 {
+		t.Fatalf("allow --exec exit %d", code)
+	}
+	text, _ := os.ReadFile(path)
+	if !strings.Contains(string(text), `exec: ["/usr/bin/env", "~/.pyenv/shims/python3"]`) {
+		t.Fatalf("file lacks the exec list:\n%s", text)
+	}
+	user, _, err := manifest.LoadOverrides(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff, _ := manifest.Grant("pdf", user, manifest.Overrides{})
+	if got := strings.Join(eff.ExecExtra, ","); got != "/usr/bin/env,~/.pyenv/shims/python3" {
+		t.Errorf("ExecExtra = %q", got)
+	}
+	if other, _ := manifest.Grant("docx", user, manifest.Overrides{}); len(other.ExecExtra) != 0 {
+		t.Errorf("another skill got the programs: %q", other.ExecExtra)
+	}
+	if code := cmdAllow([]string{"--remove-exec", "/usr/bin/env", "pdf"}); code != 0 {
+		t.Fatalf("allow --remove-exec exit %d", code)
+	}
+	user, _, _ = manifest.LoadOverrides(dir, "")
+	if got := user.Skills["pdf"].Exec; len(got) != 1 || got[0] != "~/.pyenv/shims/python3" {
+		t.Errorf("after remove: %q", got)
+	}
+	before, _ := os.ReadFile(path)
+	for _, bad := range []string{"python3", "./tool", "${CWD}/tool", "~", "/"} {
+		if code := cmdAllow([]string{"pdf", "--exec", bad}); code != 3 {
+			t.Errorf("allow --exec %q exit %d, want 3", bad, code)
+		}
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("a refused --exec changed the file:\n%s", after)
+	}
+}
+
+// TestAllowExecFor: --exec with --for is a timed grant; --remove-exec with
+// --for is refused (a timed grant only widens).
+func TestAllowExecFor(t *testing.T) {
+	e := newTestEnv(t)
+	dir := filepath.Join(e.cfg, "watchdeck")
+	if code := cmdAllow([]string{"pdf", "--exec", "/opt/shim", "--for", "1h"}); code != 0 {
+		t.Fatalf("allow --exec --for exit %d", code)
+	}
+	text, _ := os.ReadFile(filepath.Join(dir, "overrides.yaml"))
+	if !strings.Contains(string(text), "temporary:") || !strings.Contains(string(text), `exec: ["/opt/shim"]`) || strings.Contains(string(text), "subjects:") {
+		t.Fatalf("not a timed grant only:\n%s", text)
+	}
+	user, _, err := manifest.LoadOverrides(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eff, _ := manifest.Grant("pdf", user, manifest.Overrides{}); strings.Join(eff.ExecExtra, ",") != "/opt/shim" {
+		t.Errorf("ExecExtra = %q", eff.ExecExtra)
+	}
+	if code := cmdAllow([]string{"pdf", "--remove-exec", "/opt/shim", "--for", "1h"}); code != 3 {
+		t.Errorf("--remove-exec --for exit %d, want 3", code)
+	}
+}

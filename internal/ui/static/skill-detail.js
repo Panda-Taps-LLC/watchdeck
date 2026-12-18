@@ -231,6 +231,20 @@ export function mountSkillDetail(root, name) {
         })()
       : null;
 
+    // Programs added with `watchdeck allow --exec`: shown only when there
+    // are some, each with a remove button. Adding one is the CLI's.
+    const execTags = (ov.exec || []).map((p) =>
+      h(
+        "span",
+        { class: "tag", title: D.yourOverride },
+        p,
+        h("button", { type: "button", class: "x", "aria-label": D.removeExec(p), dataset: { k: `rmx:${p}` }, on: { click: () => grant(n, { removeExec: [p] }, D.execRemoved) } }, icon("x", 11)),
+      ),
+    );
+    const execRow = execTags.length
+      ? h("div", { class: "grant-row" }, h("span", { class: "k" }, D.exec), h("span", { class: "tags" }, execTags), h("span", { class: "src" }, D.execText))
+      : null;
+
     const cachesOn = ov.caches === true;
     const autoOn = grantView.autoAllow === true;
 
@@ -277,6 +291,7 @@ export function mountSkillDetail(root, name) {
         ),
       ),
       addRow,
+      execRow,
       h(
         "div",
         { class: "grant-row" },
@@ -383,7 +398,7 @@ export function mountSkillDetail(root, name) {
       return;
     }
     const d = detail.defaults || {};
-    const empty = !d.network && !(d.write && d.write.length) && !d.caches && d.autoAllow === undefined;
+    const empty = !d.network && !(d.write && d.write.length) && !(d.exec && d.exec.length) && !d.caches && d.autoAllow === undefined;
     const grantView = { network: d.network || "none", write: d.write || [], autoAllow: d.autoAllow === true };
     replace(
       body,

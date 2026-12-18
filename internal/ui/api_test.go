@@ -663,3 +663,66 @@ func checkStatus(t *testing.T, st statusView, o Options, home string) {
 		}
 	}
 }
+
+// TestGrantPostExec: the grant route takes addExec and removeExec (the
+// skill page's remove button, and the same edit `watchdeck allow --exec`
+// makes); the skill's detail shows the programs in its override; a relative
+// name is a 400 that leaves the file alone.
+func TestGrantPostExec(t *testing.T) {
+	o := fixtureOptions(t)
+	ts := startServer(t, o)
+	tok := ts.s.Token()
+	file := o.Paths.OverridesFile()
+	grant := func(body string) (int, []byte) {
+		resp, b := ts.do(t, req{Method: "POST", Path: "/api/skills/canary-exec/grant", Origin: "auto", Token: tok, Body: body, Header: jsonCT()})
+		return resp.StatusCode, b
+	}
+	type result struct {
+		Changed      bool    `json:"changed"`
+		AllowCommand *string `json:"allowCommand"`
+	}
+	code, b := grant(`{"addExec":["/bin/ls","~/.pyenv/shims/python3"]}`)
+	if code != 200 {
+		t.Fatalf("grant = %d %s", code, b)
+	}
+	var r result
+	decode(t, b, &r)
+	if !r.Changed || r.AllowCommand == nil || *r.AllowCommand != "watchdeck allow canary-exec --exec /bin/ls --exec '~/.pyenv/shims/python3'" {
+		t.Errorf("changed=%v allowCommand=%v", r.Changed, r.AllowCommand)
+	}
+	text, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov, err := manifest.ParseOverrides(text)
+	if err != nil || strings.Join(ov.Skills["canary-exec"].Exec, ",") != "/bin/ls,~/.pyenv/shims/python3" {
+		t.Fatalf("file: %v\n%s", err, text)
+	}
+	resp, b := ts.do(t, req{Path: "/api/skills/canary-exec", Token: tok})
+	if resp.StatusCode != 200 {
+		t.Fatalf("detail = %d %s", resp.StatusCode, b)
+	}
+	var d struct {
+		Override *struct {
+			Exec []string `json:"exec"`
+		} `json:"override"`
+	}
+	decode(t, b, &d)
+	if d.Override == nil || strings.Join(d.Override.Exec, ",") != "/bin/ls,~/.pyenv/shims/python3" {
+		t.Errorf("detail override = %+v (%s)", d.Override, b)
+	}
+	for _, body := range []string{`{"addExec":["python3"]}`, `{"addExec":["${CWD}/tool"]}`, `{"addExec":"/bin/ls"}`} {
+		if code, b := grant(body); code != 400 {
+			t.Errorf("%s = %d %s, want 400", body, code, b)
+		}
+		if after, _ := os.ReadFile(file); !bytes.Equal(after, text) {
+			t.Fatalf("%s changed the file:\n%s", body, after)
+		}
+	}
+	code, b = grant(`{"removeExec":["/bin/ls"]}`)
+	r = result{}
+	decode(t, b, &r)
+	if code != 200 || !r.Changed || r.AllowCommand == nil || *r.AllowCommand != "watchdeck allow canary-exec --remove-exec /bin/ls" {
+		t.Errorf("remove = %d changed=%v allowCommand=%v", code, r.Changed, r.AllowCommand)
+	}
+}

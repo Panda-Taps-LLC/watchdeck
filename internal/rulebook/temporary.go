@@ -206,9 +206,10 @@ func Pause(in Input, rowIDs []string, forSpec string) ([]manifest.Temporary, err
 }
 
 // UngrantedEdit is one thing a skill asked for and was not granted, in a
-// form GrantFor takes: Field network | write | read | env | caches, Value
-// the request's value ("all", a path as the grant spells it, an env name;
-// "true" for caches).
+// form GrantFor takes: Field network | write | read | env | exec | caches,
+// Value the request's value ("all", a path as the grant spells it, an env
+// name; "true" for caches). exec comes only from `watchdeck allow --exec
+// --for`: an inbox item never carries one (parseUngranted).
 type UngrantedEdit struct {
 	Skill string `json:"skill"`
 	Field string `json:"field"`
@@ -270,13 +271,15 @@ func GrantFor(in Input, skill string, edits []UngrantedEdit, d time.Duration) (m
 			e.AddRead = append(e.AddRead, ed.Value)
 		case "env":
 			e.AddEnv = append(e.AddEnv, ed.Value)
+		case "exec":
+			e.AddExec = append(e.AddExec, ed.Value)
 		case "caches":
 			yes := true
 			e.Caches = &yes
 		case "auto_allow":
 			return manifest.Temporary{}, errors.New("rulebook: auto_allow cannot be granted for a while (a timed grant never runs a script without asking)")
 		default:
-			return manifest.Temporary{}, errors.New("rulebook: a timed grant widens network, write, read, env or caches")
+			return manifest.Temporary{}, errors.New("rulebook: a timed grant widens network, write, read, env, exec or caches")
 		}
 	}
 	// manifest.Apply on an empty file normalises and checks the block the
@@ -393,6 +396,9 @@ func temporarySentence(t manifest.Temporary) string {
 			}
 			for _, e := range g.Env {
 				parts = append(parts, "env "+e)
+			}
+			for _, p := range g.Exec {
+				parts = append(parts, "program "+manifest.DisplayPath(p))
 			}
 			if g.Caches {
 				parts = append(parts, "cache folders")

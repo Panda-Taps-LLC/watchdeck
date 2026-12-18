@@ -81,6 +81,8 @@ export function predictCommand(name, edit) {
   if (edit.network !== undefined) parts.push("--network", edit.network);
   for (const p of edit.addWrite || []) parts.push("--write", shellArg(p));
   for (const p of edit.removeWrite || []) parts.push("--remove-write", shellArg(p));
+  for (const p of edit.addExec || []) parts.push("--exec", shellArg(p));
+  for (const p of edit.removeExec || []) parts.push("--remove-exec", shellArg(p));
   if (edit.caches !== undefined) parts.push(edit.caches ? "--caches" : "--no-caches");
   if (edit.autoAllow !== undefined) parts.push(edit.autoAllow ? "--auto" : "--no-auto");
   return parts.length ? `watchdeck allow ${who} ${parts.join(" ")}` : null;

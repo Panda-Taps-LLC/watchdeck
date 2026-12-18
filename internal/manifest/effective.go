@@ -13,8 +13,13 @@ type Effective struct {
 	Network                                  Network
 	ExecAny                                  bool
 	Exec                                     []string
-	Env                                      []string
-	AutoAllow                                bool
+	// ExecExtra lists programs the user override adds to a skill's exec
+	// allow-list (`watchdeck allow <skill> --exec`). It changes nothing
+	// while ExecAny holds; when a manifest narrows exec to a list, Clip adds
+	// these to it. Only the user file can set it (Widen).
+	ExecExtra []string
+	Env       []string
+	AutoAllow bool
 	// ProjectScoped lists Read/Write entries that came from the untrusted
 	// project override. They passed a lexical ${CWD}/${TMP} check; the
 	// resolver must re-check them on real paths (ResolveProjectScoped) so a
@@ -55,6 +60,7 @@ func (e Effective) clone() Effective {
 	e.Deny = cloneStrings(e.Deny)
 	e.DenyPatterns = cloneStrings(e.DenyPatterns)
 	e.Exec = cloneStrings(e.Exec)
+	e.ExecExtra = cloneStrings(e.ExecExtra)
 	e.Env = cloneStrings(e.Env)
 	e.ProjectScoped = cloneStrings(e.ProjectScoped)
 	e.RequestScoped = cloneStrings(e.RequestScoped)
@@ -64,9 +70,12 @@ func (e Effective) clone() Effective {
 // Summary is the one-line policy string used by the audit table and the run
 // trailer. Format, stable and in insertion order:
 //
-//	network=<none|localhost|all> write=<p1,p2,...> env=<N1,N2,...>[ exec=<p1,p2,...>]
+//	network=<none|localhost|all> write=<p1,p2,...> env=<N1,N2,...>[ exec=<p1,p2,...>][ exec+=<p1,p2,...>]
 //
-// The exec part appears only when exec is restricted to a list. An empty
+// The exec part appears only when exec is restricted to a list (the list
+// then already holds the user's extra programs). The exec+ part appears
+// only while exec is unrestricted and the user override names extra
+// programs: they would join a list a manifest sets. An empty
 // list prints as "-". Default().Summary() is
 // "network=none write=${CWD},${TMP} env=PATH,HOME,LANG,TMPDIR".
 //
@@ -81,6 +90,8 @@ func (e Effective) Summary() string {
 	fmt.Fprintf(&b, "network=%s write=%s env=%s", e.Network, joinPathsOrDash(e.Write), joinOrDash(e.Env))
 	if !e.ExecAny {
 		fmt.Fprintf(&b, " exec=%s", joinPathsOrDash(e.Exec))
+	} else if len(e.ExecExtra) > 0 {
+		fmt.Fprintf(&b, " exec+=%s", joinPathsOrDash(e.ExecExtra))
 	}
 	return b.String()
 }
@@ -211,11 +222,18 @@ func Clip(request Manifest, grant Effective) (eff Effective, ungranted []string)
 		eff.Exec = []string{}
 		for _, p := range request.Exec {
 			n := normPath(p)
-			if containsPath(grant.Exec, n) {
+			if containsPath(grant.Exec, n) || containsPath(grant.ExecExtra, n) {
 				eff.Exec = appendUnique(eff.Exec, n)
 			} else {
 				ungranted = append(ungranted, "exec: "+n)
 			}
+		}
+	}
+	// The user's extra programs join a restricted list, whoever restricted
+	// it; with exec unrestricted they already run.
+	if !eff.ExecAny {
+		for _, p := range grant.ExecExtra {
+			eff.Exec = appendUnique(eff.Exec, normPath(p))
 		}
 	}
 

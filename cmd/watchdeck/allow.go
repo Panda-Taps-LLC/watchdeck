@@ -13,13 +13,19 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 )
 
-const allowUsage = `usage: watchdeck allow <skill|*> [--network none|localhost|all] [--write PATH]... [--remove-write PATH]... [--caches|--no-caches] [--auto|--no-auto] [--reset] [--show] [--for DURATION]
+const allowUsage = `usage: watchdeck allow <skill|*> [--network none|localhost|all] [--write PATH]... [--remove-write PATH]... [--exec PATH]... [--remove-exec PATH]... [--caches|--no-caches] [--auto|--no-auto] [--reset] [--show] [--for DURATION]
 
 Edits the grant for a skill ("*" = every skill) in the user overrides file
 (~/.config/watchdeck/overrides.yaml). --network all|localhost, --write,
---caches and --auto widen; --network none, --remove-write, --no-caches,
---no-auto take back; --reset deletes the skill's whole block. Only the user
-file can grant beyond the project; a project .watchdeck.yaml is clipped.
+--exec, --caches and --auto widen; --network none, --remove-write,
+--remove-exec, --no-caches, --no-auto take back; --reset deletes the skill's
+whole block. Only the user file can grant beyond the project; a project
+.watchdeck.yaml is clipped.
+--exec PATH adds one program (an absolute path, or one under ~/) to the
+exec list of a skill whose PERMISSIONS.yaml restricts exec; it changes
+nothing for a skill that may run anything. A version-manager shim (pyenv,
+asdf, mise) needs the shim, the program its first line names and the real
+interpreter, each with its own --exec. Enforced on macOS only.
 --show prints the file. --for 1h (at most 8h) widens the grant for that
 long only: it is written as a timed entry that ends by itself (watchdeck
 rules pause --list shows it, rules resume ends it early), never with
@@ -42,6 +48,9 @@ func cmdAllow(args []string) int {
 	var writes, removeWrites multiFlag
 	fs.Var(&writes, "write", "extra writable path (repeatable)")
 	fs.Var(&removeWrites, "remove-write", "take a writable path back (repeatable)")
+	var execs, removeExecs multiFlag
+	fs.Var(&execs, "exec", "extra program for a skill's exec list: absolute or under ~/ (repeatable)")
+	fs.Var(&removeExecs, "remove-exec", "take a program back (repeatable)")
 	caches := fs.Bool("caches", false, "allow interpreter cache dirs (~/Library/Caches, ~/.cache, ~/.npm/_cacache)")
 	noCaches := fs.Bool("no-caches", false, "take the cache dirs back")
 	auto := fs.Bool("auto", false, "run this skill's scripts without asking")
@@ -97,6 +106,16 @@ func cmdAllow(args []string) int {
 	}
 	e.AddWrite = []string(writes)
 	e.RemoveWrite = []string(removeWrites)
+	for _, p := range execs {
+		// The parser's own rule, said here with the flag's name; the value
+		// is the person's own typing, so it may be repeated.
+		if !manifest.ValidExecPath(p) {
+			fmt.Fprintf(os.Stderr, "watchdeck allow: --exec %q: name the program by an absolute path or one under ~/ (find it with: command -v NAME)\n", p)
+			return 3
+		}
+	}
+	e.AddExec = []string(execs)
+	e.RemoveExec = []string(removeExecs)
 	if *caches || *noCaches {
 		v := *caches
 		e.Caches = &v
@@ -161,7 +180,7 @@ func allowTakesValue(arg string) bool {
 		return false // --network=all carries its value
 	}
 	switch name {
-	case "network", "write", "remove-write", "for":
+	case "network", "write", "remove-write", "exec", "remove-exec", "for":
 		return true
 	}
 	return false
@@ -192,7 +211,7 @@ func splitAllowArgs(args []string) (pos, flagArgs []string) {
 }
 
 // allowFor is allow --for: the widening flags of e become a timed grant
-// (rulebook.GrantFor). Anything that narrows, auto_allow and "*" are
+// (rulebook.GrantFor; --exec included). Anything that narrows, auto_allow and "*" are
 // usage errors (exit 3); nothing is written then.
 func allowFor(skill, spec string, e manifest.Edit, hp paths.Paths) int {
 	d, err := time.ParseDuration(spec)
@@ -207,8 +226,8 @@ func allowFor(skill, spec string, e manifest.Edit, hp paths.Paths) int {
 	case e.AutoAllow != nil || e.ClearAutoAllow:
 		fmt.Fprintln(os.Stderr, "watchdeck allow: --for never sets auto_allow (a timed grant still asks)")
 		return 3
-	case e.Reset || len(e.RemoveWrite) > 0 || e.ClearNetwork || (e.Caches != nil && !*e.Caches) || (e.Network != nil && *e.Network == manifest.NetNone):
-		fmt.Fprintln(os.Stderr, "watchdeck allow: --for only widens (--network localhost|all, --write, --caches)")
+	case e.Reset || len(e.RemoveWrite) > 0 || len(e.RemoveExec) > 0 || e.ClearNetwork || (e.Caches != nil && !*e.Caches) || (e.Network != nil && *e.Network == manifest.NetNone):
+		fmt.Fprintln(os.Stderr, "watchdeck allow: --for only widens (--network localhost|all, --write, --exec, --caches)")
 		return 3
 	}
 	var edits []rulebook.UngrantedEdit
@@ -217,6 +236,9 @@ func allowFor(skill, spec string, e manifest.Edit, hp paths.Paths) int {
 	}
 	for _, w := range e.AddWrite {
 		edits = append(edits, rulebook.UngrantedEdit{Skill: skill, Field: "write", Value: w})
+	}
+	for _, x := range e.AddExec {
+		edits = append(edits, rulebook.UngrantedEdit{Skill: skill, Field: "exec", Value: x})
 	}
 	if e.Caches != nil && *e.Caches {
 		edits = append(edits, rulebook.UngrantedEdit{Skill: skill, Field: "caches", Value: "true"})

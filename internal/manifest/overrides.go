@@ -54,10 +54,13 @@ func (s Source) String() string {
 
 // Override is one widening block from an overrides file. nil pointers and
 // empty slices mean "not set". Relative write/read entries ("build",
-// "./build") are stored as ${CWD}/build.
+// "./build") are stored as ${CWD}/build. Exec entries are programs added to
+// a skill's exec allow-list (Effective.ExecExtra): absolute or under ~, never
+// relative.
 type Override struct {
 	Network          *Network
 	Write, Read, Env []string
+	Exec             []string
 	Caches           bool
 	AutoAllow        *bool
 }
@@ -84,6 +87,7 @@ type rawOverride struct {
 	Write     []string `yaml:"write"`
 	Read      []string `yaml:"read"`
 	Env       []string `yaml:"env"`
+	Exec      []string `yaml:"exec"`
 	Caches    *bool    `yaml:"caches"`
 	AutoAllow *bool    `yaml:"auto_allow"`
 }
@@ -216,7 +220,48 @@ func convertOverride(field string, r *rawOverride) (Override, error) {
 			return Override{}, fmt.Errorf("%s.env[%d]: invalid name (must match ^[A-Z_][A-Z0-9_]*$)", field, i)
 		}
 	}
+	if o.Exec, err = convertOverrideExec(field+".exec", r.Exec); err != nil {
+		return Override{}, err
+	}
 	return o, nil
+}
+
+// execPathRule is the rule an exec entry of an override must meet.
+const execPathRule = "must be an absolute path or start with ~/"
+
+// convertOverrideExec validates the exec entries of an override block: each
+// names one program by an absolute path or one under the home directory
+// (~/ or ${HOME}/), with no glob and no other variable. A relative name is
+// refused rather than rooted at ${CWD}: a program in the project is the
+// project's to change. The error names the field and the rule, never the
+// value.
+func convertOverrideExec(field string, ps []string) ([]string, error) {
+	if ps == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(ps))
+	for i, p := range ps {
+		f := fmt.Sprintf("%s[%d]", field, i)
+		if !ValidExecPath(p) {
+			return nil, errors.New(f + ": " + execPathRule)
+		}
+		if err := validatePath(f, p, false); err != nil {
+			return nil, withoutValue(err, f)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// ValidExecPath reports whether p has the form an override's exec entry
+// takes: /…, ~/… or ${HOME}/…, with something after the root.
+func ValidExecPath(p string) bool {
+	for _, root := range []string{"/", "~/", "${HOME}/"} {
+		if rest, ok := strings.CutPrefix(p, root); ok {
+			return strings.Trim(rest, "/") != ""
+		}
+	}
+	return false
 }
 
 // convertOverridePaths roots relative entries at ${CWD}, then validates
@@ -452,11 +497,14 @@ func withinProject(np string) bool {
 // network takes the max, write/env entries are appended (deduped after
 // normalisation), caches adds CacheDirs to Write, auto_allow is set when
 // given. Read is appended only when the base restricts reads; a nil Read
-// already means everything except deny and stays nil.
+// already means everything except deny and stays nil. Exec entries go to
+// ExecExtra, which Clip adds to a skill's exec list when its manifest
+// restricts exec.
 //
 // With SourceProject the block is clipped: only write/read paths under
 // ${CWD} or ${TMP} and network up to localhost are honoured. Everything else
-// is dropped and returned in ignored as "project override ignored: …".
+// (exec included: which programs may run is the user's to say) is dropped
+// and returned in ignored as "project override ignored: …".
 func Widen(base Effective, o Override, src Source) (Effective, []string) {
 	out := base.clone()
 	var ignored []string
@@ -509,6 +557,14 @@ func Widen(base Effective, o Override, src Source) (Effective, []string) {
 			continue
 		}
 		out.Env = appendUnique(out.Env, e)
+	}
+	for _, p := range o.Exec {
+		np := normPath(p)
+		if src == SourceProject {
+			skip("exec: " + DisplayPath(np) + " (only the user override can grant this)")
+			continue
+		}
+		out.ExecExtra = appendUnique(out.ExecExtra, np)
 	}
 	if o.AutoAllow != nil {
 		if src == SourceProject {

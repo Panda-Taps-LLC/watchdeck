@@ -324,7 +324,14 @@ func toResolved(eff manifest.Effective, skillDirs []string, home, realCWD, realT
 	}
 	if !eff.ExecAny {
 		for _, e := range eff.Exec {
-			res.ExecAllow = append(res.ExecAllow, realPath(e))
+			// A manifest's entries are absolute; one from the user override
+			// (allow --exec) may be under ~ (normPath spells ${HOME} as ~).
+			if e == "~" || strings.HasPrefix(e, "~/") {
+				e = home + strings.TrimPrefix(e, "~")
+			}
+			if x := realPath(e); !slices.Contains(res.ExecAllow, x) {
+				res.ExecAllow = append(res.ExecAllow, x)
+			}
 		}
 		sort.Strings(res.ExecAllow)
 	}

@@ -471,3 +471,23 @@ func TestRulesWiresStatsTryIntents(t *testing.T) {
 		}
 	}
 }
+
+// TestPredictCommandMirrorsExecFlags: shared.js predictCommand writes the
+// line manifest.AllowCommand answers with, so the exec flags sit where
+// AllowCommand puts them: after --remove-write and before --caches.
+func TestPredictCommandMirrorsExecFlags(t *testing.T) {
+	b, err := StaticFS.ReadFile("static/shared.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	order := []string{`parts.push("--remove-write", shellArg(p))`, `parts.push("--exec", shellArg(p))`, `parts.push("--remove-exec", shellArg(p))`, `"--caches" : "--no-caches"`}
+	at := -1
+	for _, s := range order {
+		i := strings.Index(src, s)
+		if i < 0 || i < at {
+			t.Fatalf("shared.js predictCommand: %q missing or out of order", s)
+		}
+		at = i
+	}
+}

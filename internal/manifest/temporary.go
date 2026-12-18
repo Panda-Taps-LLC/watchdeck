@@ -176,7 +176,7 @@ func convertTemporaries(raw []rawTemporary) ([]Temporary, error) {
 				return nil, errors.New(field + ".extra: not allowed for kind grant")
 			}
 			if r.Grant == nil {
-				return nil, errors.New(field + ".grant: required for kind grant (network, write, read, env or caches)")
+				return nil, errors.New(field + ".grant: required for kind grant (network, write, read, env, exec or caches)")
 			}
 			if r.Grant.AutoAllow != nil {
 				return nil, errors.New(field + ".grant.auto_allow: not allowed in a temporary (a timed grant never runs a script without asking)")
@@ -186,7 +186,7 @@ func convertTemporaries(raw []rawTemporary) ([]Temporary, error) {
 				return nil, err
 			}
 			if emptyOverride(g) {
-				return nil, errors.New(field + ".grant: required for kind grant (network, write, read, env or caches)")
+				return nil, errors.New(field + ".grant: required for kind grant (network, write, read, env, exec or caches)")
 			}
 			t.Skill, t.Grant = r.Skill, &g
 		case TempBudgetExtra, TempBudgetPause:
@@ -312,7 +312,7 @@ func SkillOverridesAt(now time.Time, f *PolicyFile) Overrides {
 func (f PolicyFile) SkillOverrides() Overrides { return SkillOverridesAt(time.Now(), &f) }
 
 // widenOverride returns a widened by b: the larger network, b's write,
-// read and env entries appended (deduped), caches or'ed. AutoAllow stays
+// read, env and exec entries appended (deduped), caches or'ed. AutoAllow stays
 // a's.
 func widenOverride(a, b Override) Override {
 	out := a.clone()
@@ -331,6 +331,9 @@ func widenOverride(a, b Override) Override {
 	}
 	for _, e := range b.Env {
 		out.Env = appendUnique(out.Env, e)
+	}
+	for _, p := range b.Exec {
+		out.Exec = appendUnique(out.Exec, p)
 	}
 	out.Caches = out.Caches || b.Caches
 	return out

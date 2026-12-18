@@ -1,7 +1,9 @@
 package runner
 
 import (
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -55,5 +57,52 @@ func TestToResolvedDropsCaseVariants(t *testing.T) {
 		if strings.HasPrefix(l, strings.ToLower(home)+"/.ssh/") || l == strings.ToLower(home)+"/.ssh" || strings.HasSuffix(l, "/.env") {
 			t.Errorf("protected path kept as a write allow: %q", w)
 		}
+	}
+}
+
+// TestToResolvedExecList: a restricted exec list reaches the profile as real
+// absolute paths: an entry under ~ (from `watchdeck allow --exec`) is
+// expanded against home, symlinks are resolved, and two spellings of one
+// program are listed once. With exec unrestricted no list is built.
+func TestToResolvedExecList(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	shims := filepath.Join(home, ".pyenv", "shims")
+	if err := os.MkdirAll(shims, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(shims, "python3")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "py")
+	if err := os.Symlink(shim, link); err != nil {
+		t.Fatal(err)
+	}
+	eff := manifest.Default()
+	eff.ExecAny = false
+	eff.Exec = []string{"/bin/ls", "~/.pyenv/shims/python3", link, "~/not/there"}
+	res, _, _, err := toResolved(eff, nil, home, filepath.Join(root, "proj"), filepath.Join(root, "tmp"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{realPath("/bin/ls"), filepath.Join(home, "not", "there"), shim}
+	sort.Strings(want)
+	if strings.Join(res.ExecAllow, "|") != strings.Join(want, "|") {
+		t.Errorf("ExecAllow = %q, want %q", res.ExecAllow, want)
+	}
+	for _, x := range res.ExecAllow {
+		if !filepath.IsAbs(x) {
+			t.Errorf("ExecAllow entry %q is not absolute", x)
+		}
+	}
+	any := manifest.Default()
+	any.ExecExtra = []string{"~/.pyenv/shims/python3"}
+	res, _, _, err = toResolved(any, nil, home, filepath.Join(root, "proj"), filepath.Join(root, "tmp"), nil)
+	if err != nil || !res.ExecAny || len(res.ExecAllow) != 0 {
+		t.Errorf("exec any: ExecAny=%v ExecAllow=%q err=%v", res.ExecAny, res.ExecAllow, err)
 	}
 }

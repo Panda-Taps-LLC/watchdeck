@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `watchdeck allow <skill> --exec PATH` and `--remove-exec PATH`: add a program to the exec list of a skill whose `PERMISSIONS.yaml` restricts `exec`, or take it back. It is for a machine where `python3` on PATH is a pyenv, asdf or mise shim and a manifest lists only `/usr/bin/python3`: the run died with "bad interpreter" and exit 126, and the only fixes were to edit the skill's manifest or drop its list. The programs are stored as `exec:` in the skill's block of `~/.config/watchdeck/overrides.yaml` (an absolute path or one under `~/`; a bare name exits 3) and change nothing for a skill that may run anything. A project's `.watchdeck.yaml` cannot add one (ignored and reported), and a `command` subject or an MCP `launch` grant refuses the key. `--for 1h` adds them for that long only. The run trailer names the command, the skill's page in the dashboard lists the programs with a remove button, and `POST /api/skills/{name}/grant` takes `addExec` and `removeExec`. Exec lists are enforced on macOS only. The macOS run under Seatbelt is written into `TestRunExecAllowlist` and, as of 2026-12-18, has not been run on a Mac. Details: `docs/MANIFEST.md`, "`watchdeck allow`".
+
+### Fixed
+
+- `go test ./...` on a Linux machine without bubblewrap: `TestRunSubjectFlag` failed with exit 3 where it wanted 125, because the runner refuses to run unsandboxed before it looks a name up. Its two cases that reach the runner are now checked only where a sandbox is available.
+- `SECURITY.md` said there was no release yet and that the installer's verify step was untested against a real release; it now names v0.3.x as supported and the 2026-11-05 cosign run. `docs/GUIDE.md` no longer says "in v0.1" for the network limit, and `docs/DESIGN.md` section 3 no longer reads as if Windows had three working commands (the binary does not compile for Windows).
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
