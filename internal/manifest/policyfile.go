@@ -649,6 +649,9 @@ func convertSubject(i int, r rawSubject) (PolicySubject, error) {
 		}
 		return nil
 	}
+	// A command subject and an MCP launch have no manifest, so nothing ever
+	// narrows their exec to a list: an exec key there would do nothing.
+	const execSkillOnly = "only a skill's grant takes exec (nothing restricts exec for a command or an MCP server)"
 	convGrant := func(sub string, g *rawOverride) (*Override, error) {
 		if g == nil {
 			return nil, nil
@@ -692,6 +695,9 @@ func convertSubject(i int, r rawSubject) (PolicySubject, error) {
 		if s.Grant, err = convGrant("grant", r.Grant); err != nil {
 			return PolicySubject{}, err
 		}
+		if s.Grant != nil && len(s.Grant.Exec) > 0 {
+			return PolicySubject{}, errors.New(field + ".grant.exec: " + execSkillOnly)
+		}
 	case KindMCP:
 		if err := allowed("tools", "launch"); err != nil {
 			return PolicySubject{}, err
@@ -723,6 +729,9 @@ func convertSubject(i int, r rawSubject) (PolicySubject, error) {
 			}
 			if l.Grant, err = convGrant("launch.grant", r.Launch.Grant); err != nil {
 				return PolicySubject{}, err
+			}
+			if l.Grant != nil && len(l.Grant.Exec) > 0 {
+				return PolicySubject{}, errors.New(field + ".launch.grant.exec: " + execSkillOnly)
 			}
 			s.Launch = l
 		}

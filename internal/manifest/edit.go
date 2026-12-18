@@ -26,6 +26,7 @@ type Edit struct {
 	AddWrite, RemoveWrite []string // write paths; relative entries are rooted at ${CWD}
 	AddRead, RemoveRead   []string // accepted by the API, not exposed in the UI or CLI
 	AddEnv, RemoveEnv     []string // same
+	AddExec, RemoveExec   []string // exec programs: absolute or under ~, never rooted at ${CWD}
 	Caches                *bool    // caches: true | false
 	AutoAllow             *bool    // auto_allow: true | false
 	ClearAutoAllow        bool     // remove the auto_allow key
@@ -44,6 +45,7 @@ func (e Edit) Empty() bool {
 		len(e.AddWrite) == 0 && len(e.RemoveWrite) == 0 &&
 		len(e.AddRead) == 0 && len(e.RemoveRead) == 0 &&
 		len(e.AddEnv) == 0 && len(e.RemoveEnv) == 0 &&
+		len(e.AddExec) == 0 && len(e.RemoveExec) == 0 &&
 		e.Caches == nil && e.AutoAllow == nil && !e.ClearAutoAllow && !e.Reset
 }
 
@@ -138,6 +140,8 @@ func Apply(o Overrides, skill string, e Edit) (out Overrides, changed bool, err 
 	if len(blk.Env) == 0 {
 		blk.Env = nil
 	}
+	blk.Exec, changed = addExec(blk.Exec, e.AddExec, changed)
+	blk.Exec, changed = removeExec(blk.Exec, e.RemoveExec, changed)
 	if e.Caches != nil && blk.Caches != *e.Caches {
 		blk.Caches = *e.Caches
 		changed = true
@@ -262,6 +266,40 @@ func addPaths(list, add []string, changed bool) ([]string, bool) {
 	return list, changed
 }
 
+// addExec appends each new program unless an equal path, compared after
+// normalisation, is already present. Nothing is rooted at ${CWD}: the strict
+// parse in Apply refuses a relative entry.
+func addExec(list, add []string, changed bool) ([]string, bool) {
+	for _, p := range add {
+		if !containsPath(list, p) {
+			list = append(list, p)
+			changed = true
+		}
+	}
+	return list, changed
+}
+
+// removeExec drops every entry equal to one of rm after normalisation. An
+// emptied list becomes nil.
+func removeExec(list, rm []string, changed bool) ([]string, bool) {
+	for _, p := range rm {
+		n := normPath(p)
+		kept := list[:0:0]
+		for _, x := range list {
+			if normPath(x) == n {
+				changed = true
+				continue
+			}
+			kept = append(kept, x)
+		}
+		list = kept
+	}
+	if len(list) == 0 {
+		return nil, changed
+	}
+	return list, changed
+}
+
 // removePaths drops every entry equal to one of rm after normalisation. An
 // emptied list becomes nil.
 func removePaths(list, rm []string, changed bool) ([]string, bool) {
@@ -299,6 +337,7 @@ func (o Override) clone() Override {
 	o.Write = cloneStrings(o.Write)
 	o.Read = cloneStrings(o.Read)
 	o.Env = cloneStrings(o.Env)
+	o.Exec = cloneStrings(o.Exec)
 	if o.Network != nil {
 		n := *o.Network
 		o.Network = &n
@@ -312,7 +351,7 @@ func (o Override) clone() Override {
 
 // emptyOverride reports whether a block has nothing set.
 func emptyOverride(o Override) bool {
-	return o.Network == nil && len(o.Write) == 0 && len(o.Read) == 0 && len(o.Env) == 0 && !o.Caches && o.AutoAllow == nil
+	return o.Network == nil && len(o.Write) == 0 && len(o.Read) == 0 && len(o.Env) == 0 && len(o.Exec) == 0 && !o.Caches && o.AutoAllow == nil
 }
 
 // RenderOverrides writes an Overrides as the YAML `watchdeck allow`
@@ -355,6 +394,9 @@ func renderOverride(b *strings.Builder, o Override) {
 	}
 	if len(o.Env) > 0 {
 		fmt.Fprintf(b, "%senv: [%s]\n", indent, quoteList(dedupe(o.Env)))
+	}
+	if len(o.Exec) > 0 {
+		fmt.Fprintf(b, "%sexec: [%s]\n", indent, quoteList(dedupe(o.Exec)))
 	}
 	if o.Caches {
 		fmt.Fprintf(b, "%scaches: true\n", indent)
@@ -449,8 +491,8 @@ func LoadProjectOverridesFile(path string) (o Overrides, exists bool, err error)
 }
 
 // AllowCommand renders e as the one `watchdeck allow` line that applies it,
-// flags in the order network, --write, --remove-write, --caches/--no-caches,
-// --auto/--no-auto, --reset; "*" renders as '*'. ok is false when the edit
+// flags in the order network, --write, --remove-write, --exec, --remove-exec,
+// --caches/--no-caches, --auto/--no-auto, --reset; "*" renders as '*'. ok is false when the edit
 // has no CLI form: ClearNetwork, ClearAutoAllow, read or env changes (edit
 // overrides.yaml by hand), an empty edit, or an invalid skill name.
 func AllowCommand(skill string, e Edit) (cmd string, ok bool) {
@@ -469,6 +511,12 @@ func AllowCommand(skill string, e Edit) (cmd string, ok bool) {
 	}
 	for _, p := range e.RemoveWrite {
 		args = append(args, "--remove-write", shellArg(p))
+	}
+	for _, p := range e.AddExec {
+		args = append(args, "--exec", shellArg(p))
+	}
+	for _, p := range e.RemoveExec {
+		args = append(args, "--remove-exec", shellArg(p))
 	}
 	if e.Caches != nil {
 		if *e.Caches {

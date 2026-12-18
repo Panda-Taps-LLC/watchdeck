@@ -834,6 +834,9 @@ func renderGrant(b *strings.Builder, in string, o manifest.Override) {
 	if len(o.Env) > 0 {
 		fmt.Fprintf(b, "%senv: [%s]\n", in, quoteList(dedupe(o.Env)))
 	}
+	if len(o.Exec) > 0 {
+		fmt.Fprintf(b, "%sexec: [%s]\n", in, quoteList(dedupe(o.Exec)))
+	}
 	if o.Caches {
 		fmt.Fprintf(b, "%scaches: true\n", in)
 	}

@@ -248,6 +248,15 @@ func TestRunExecAllowlist(t *testing.T) {
 	if !strings.Contains(out, "subprocess: DENIED(1)") {
 		t.Fatalf("subprocess under exec allow-list: out=%q err=%q code=%d", out, errb, code)
 	}
+	// The user adds the one program the probe runs, as `watchdeck allow
+	// canary-exec --exec /bin/ls` writes it: the same command may now exec
+	// it. The manifest is unchanged, so this is the user's list joining it.
+	os.WriteFile(filepath.Join(f.cfg, "overrides.yaml"), []byte("version: 1\nskills:\n  canary-exec:\n    exec: [\"/bin/ls\"]\n"), 0o644)
+	var out2, err2 bytes.Buffer
+	code = Run(context.Background(), Options{Skills: []string{"canary-exec"}, Command: rp + " " + script + " subprocess", Env: f.env, Environ: f.environ, Stdout: &out2, Stderr: &err2})
+	if !strings.Contains(out2.String(), "subprocess: ALLOWED") {
+		t.Fatalf("subprocess after allow --exec /bin/ls: out=%q err=%q code=%d", out2.String(), err2.String(), code)
+	}
 	out, _, _ = f.probe(t, "canary-basic", "subprocess")
 	if !strings.Contains(out, "subprocess: ALLOWED") {
 		t.Fatalf("subprocess under exec any: %q", out)
