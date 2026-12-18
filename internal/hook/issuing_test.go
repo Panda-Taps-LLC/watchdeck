@@ -23,6 +23,18 @@ import (
 // lateRow is how long after the hook starts the tests' issuing row lands.
 const lateRow = 80 * time.Millisecond
 
+// longWait is the wait the tests give the stage (waitFx), far longer than
+// lateRow, and quick the bound for a call that should not wait it out. A
+// call that ends on its row or does not wait at all is a second apart from
+// one that waits the whole wait, so a slow runner (the hook's own work is
+// timed too; on ubuntu-24.04 it once added 238 ms) cannot fail the test.
+// The built wait, 250 ms, is pinned by TestBudgetIssuingWaitBounds and
+// waited out by TestBudgetWaitEndsWithoutTheRow.
+const (
+	longWait = 2 * time.Second
+	quick    = time.Second
+)
+
 // promptRow is the user row of a prompt, which carries no usage.
 func promptRow(session string) string {
 	line, _ := json.Marshal(map[string]any{"type": "user", "timestamp": "2026-12-13T21:00:00.000Z", "sessionId": session,
@@ -76,12 +88,13 @@ func appendLater(t *testing.T, path, content string, d time.Duration) <-chan str
 	return done
 }
 
-// waitFx is a budget fixture with the wait as built (newBudgetFx cuts it
-// to a millisecond for the tests that are not about it).
+// waitFx is a budget fixture whose stage waits up to longWait for the
+// issuing row (newBudgetFx cuts the wait to a millisecond for the tests
+// that are not about it).
 func waitFx(t *testing.T, budget string) *bfx {
 	t.Helper()
 	b := newBudgetFx(t)
-	b.env.budgetWait = 0
+	b.env.budgetWait = longWait
 	b.writeUser(t, "version: 2\nbudget: "+budget+"\n")
 	return b
 }
@@ -147,7 +160,7 @@ func TestBudgetWaitsForTheIssuingRowOnTheFirstCall(t *testing.T) {
 	if len(recs) != 1 || recs[0].Event != activity.BudgetStop || recs[0].SpentMicro != whole.Session || whole.Session != 2100 || recs[0].Floor != "" {
 		t.Fatalf("records %+v, the session has spent %d", recs, whole.Session)
 	}
-	if took < lateRow || took >= issuingWait {
+	if took < lateRow || took >= quick {
 		t.Fatalf("the call took %s: it should end on the row, which came after %s", took, lateRow)
 	}
 }
@@ -170,7 +183,7 @@ func TestBudgetWaitsPastTheWarningPoint(t *testing.T) {
 	if whole := b.whole(t, id); len(recs) != 1 || recs[0].Event != activity.BudgetStop || recs[0].SpentMicro != whole.Session || whole.Session != 10600 {
 		t.Fatalf("records %+v, the session has spent %d", recs, whole.Session)
 	}
-	if took < lateRow || took >= issuingWait {
+	if took < lateRow || took >= quick {
 		t.Fatalf("the call took %s", took)
 	}
 	// the day cap's warning point, with the day's figure: here the day is
@@ -192,7 +205,7 @@ func TestBudgetWaitsPastTheWarningPoint(t *testing.T) {
 	if recs := b2.budgetRecords(t); len(recs) != 1 || recs[0].Scope != activity.ScopeDay || recs[0].SpentMicro != 10600 {
 		t.Fatalf("day cap: records %+v", recs)
 	}
-	if took < lateRow || took >= issuingWait {
+	if took < lateRow || took >= quick {
 		t.Fatalf("day cap: the call took %s", took)
 	}
 }
@@ -209,12 +222,14 @@ func TestBudgetNoWaitBelowTheWarningPoint(t *testing.T) {
 	b.run(t, b.prompt(id))
 	in := b.bash(id, "echo three")
 	in.ToolUseID = "toolu_below_3"
-	done := appendLater(t, b.transcript(id), issuingRow(id, "msg_w3_02", in.ToolUseID, 18000), lateRow) // +0.0091
 	out, took := b.timed(t, in)
-	if out != "" || took >= 30*time.Millisecond {
+	if out != "" || took >= quick {
 		t.Fatalf("below the warning point: %q after %s", out, took)
 	}
-	<-done
+	// its issuing message lands after the call was judged
+	if err := appendFile(b.transcript(id), issuingRow(id, "msg_w3_02", in.ToolUseID, 18000)); err != nil { // +0.0091
+		t.Fatal(err)
+	}
 	// the next call, whose own row is on disk when it starts, is stopped on
 	// the late row too
 	next := b.bash(id, "echo four")
@@ -235,10 +250,8 @@ func TestBudgetNoWaitBelowTheWarningPoint(t *testing.T) {
 	s.run(t, s.prompt(sid))
 	in = s.bash(sid, "echo one")
 	in.ToolUseID = "toolu_shadow_1"
-	done = appendLater(t, s.transcript(sid), issuingRow(sid, "msg_w4_01", in.ToolUseID, 4000), lateRow)
 	out, took = s.timed(t, in)
-	<-done
-	if out != "" || took >= 30*time.Millisecond || len(s.budgetRecords(t)) != 0 {
+	if out != "" || took >= quick || len(s.budgetRecords(t)) != 0 {
 		t.Fatalf("shadow mode: %q after %s, records %+v", out, took, s.budgetRecords(t))
 	}
 }
@@ -267,20 +280,23 @@ func TestBudgetWaitEndsWithoutTheRow(t *testing.T) {
 	}
 	id := "44444444-4444-4444-8444-444444444445"
 	b := waitFx(t, "{session: 0.01}")
+	b.env.budgetWait = 0 // the wait as built
 	b.session(t, id, promptRow(id), usageRow(id, "msg_w5_01", "claude-haiku-5-5", 16800))
 	out, took := b.timed(t, b.never(id))
-	if took < issuingWait || took > issuingWait+400*time.Millisecond {
+	// ended by the wait, well before the stage's deadline (1.5 s)
+	if took < issuingWait || took >= issuingWait+900*time.Millisecond {
 		t.Fatalf("the wait for a row that never comes took %s", took)
 	}
 	warned(t, b, out)
 
+	// a deadline that did not end the wait would take longWait
 	t.Run("deadline", func(t *testing.T) {
 		defer func(d time.Duration) { budgetDeadline = d }(budgetDeadline)
 		budgetDeadline = 100 * time.Millisecond
 		b := waitFx(t, "{session: 0.01}")
 		b.session(t, id, promptRow(id), usageRow(id, "msg_w5_01", "claude-haiku-5-5", 16800))
 		out, took := b.timed(t, b.never(id))
-		if took < budgetDeadline || took >= issuingWait {
+		if took < budgetDeadline || took >= quick {
 			t.Fatalf("the wait under a %s deadline took %s", budgetDeadline, took)
 		}
 		warned(t, b, out)
@@ -288,6 +304,7 @@ func TestBudgetWaitEndsWithoutTheRow(t *testing.T) {
 
 	t.Run("first call", func(t *testing.T) {
 		b := waitFx(t, "{session: 0.001}")
+		b.env.budgetWait = 0 // the wait as built
 		b.session(t, id, promptRow(id))
 		out, took := b.timed(t, b.never(id))
 		if out != "" || took < issuingWait || len(b.budgetRecords(t)) != 0 {
@@ -315,7 +332,7 @@ func TestBudgetWaitsForASubagentsIssuingRow(t *testing.T) {
 	if whole := b.whole(t, id); len(recs) != 1 || recs[0].SpentMicro != whole.Session || whole.Session != 10600 || recs[0].AgentID != "a6" {
 		t.Fatalf("records %+v, the session has spent %d", recs, whole.Session)
 	}
-	if took < lateRow || took >= issuingWait {
+	if took < lateRow || took >= quick {
 		t.Fatalf("the call took %s", took)
 	}
 }
@@ -333,11 +350,11 @@ func TestBudgetSiblingCallDoesNotWait(t *testing.T) {
 	done := appendLater(t, b.transcript(id), issuingRow(id, "msg_w7_02", first.ToolUseID, 200)+issuingRow(id, "msg_w7_02", second.ToolUseID, 200), lateRow)
 	out, took := b.timed(t, first)
 	<-done
-	if !strings.Contains(out, "systemMessage") || took < lateRow || took >= issuingWait {
+	if !strings.Contains(out, "systemMessage") || took < lateRow || took >= quick {
 		t.Fatalf("the first call: %q after %s", out, took)
 	}
 	out, took = b.timed(t, second)
-	if out != "" || took >= 30*time.Millisecond {
+	if out != "" || took >= quick {
 		t.Fatalf("the second call: %q after %s", out, took)
 	}
 }
@@ -366,13 +383,13 @@ func TestBudgetWaitFaultKeepsTheFigure(t *testing.T) {
 	if recs := b.budgetRecords(t); len(recs) != 1 || recs[0].Event != activity.BudgetStop || recs[0].SpentMicro != 2100 || recs[0].Floor != "" {
 		t.Fatalf("records %+v", recs)
 	}
-	if took >= issuingWait {
+	if took >= quick {
 		t.Fatalf("the wait went on past the fault: %s", took)
 	}
 
 	// the transcript gone before the call: no opinion, no wait
 	out, took = b.timed(t, b.never(id))
-	if out != "" || took >= 30*time.Millisecond {
+	if out != "" || took >= quick {
 		t.Fatalf("a first fold that fails: %q after %s", out, took)
 	}
 }
