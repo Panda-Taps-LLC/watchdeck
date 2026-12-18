@@ -17,6 +17,9 @@ const advancedUsage = `usage: watchdeck advanced <command> [args]
 
   audit      inventory installed skills, their scripts, capabilities and manifests
              (exits 0 on an invalid manifest; --strict exits 1)
+  diff       how each skill changed since you accepted it: what it asks for,
+             what a run would get, scan findings, files (--accept records
+             the skills as they are now; --strict exits 1 on a change)
   init       write a PERMISSIONS.yaml request for a skill from a scan
   validate   validate a PERMISSIONS.yaml or a skill directory
   enforce    install | uninstall | status of the hooks in Claude Code settings
