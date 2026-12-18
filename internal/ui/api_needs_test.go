@@ -1313,3 +1313,94 @@ func TestNeedsEverywhereFixProjectScopeKeepsUserTwin(t *testing.T) {
 		t.Errorf("undo of the project add removed the user-scope twin: %s / %s", readFile(t, userSettingsPath(o)), readFile(t, o.Paths.OverridesFile()))
 	}
 }
+
+// TestNeedsGroupAcknowledge: every item carries its signature (a budget
+// item none), so the page can show like items as one row; an acknowledge
+// with group closes every open item of the item's signature in one write
+// and says how many; a later like item is listed again; one undo reopens
+// them; group with any other action is a 400.
+func TestNeedsGroupAcknowledge(t *testing.T) {
+	o := fixtureOptions(t)
+	curlDenial(t, o, "t1")
+	curlDenial(t, o, "t2")
+	curlDenial(t, o, "t3")
+	appendRec(t, o.Paths.Activity, activity.Record{Kind: activity.KindDenied, SessionID: "s1", ToolUseID: "t9",
+		ToolName: "Bash", Argv0: "wget", Reason: "auto mode classifier: sends data out", Cwd: o.Cwd})
+	ts := startServer(t, o)
+	type sigView struct {
+		Items []struct {
+			ID        string `json:"id"`
+			What      string `json:"what"`
+			Signature string `json:"signature"`
+		} `json:"items"`
+		Nonce string `json:"nonce"`
+	}
+	list := func() sigView {
+		t.Helper()
+		resp, b := ts.do(t, req{Path: "/api/needs", Token: ts.s.Token()})
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET /api/needs = %d %s", resp.StatusCode, b)
+		}
+		var v sigView
+		decode(t, b, &v)
+		return v
+	}
+	v := list()
+	if len(v.Items) != 4 {
+		t.Fatalf("items = %+v", v.Items)
+	}
+	bySig := map[string][]string{}
+	for _, it := range v.Items {
+		if len(it.Signature) != 16 {
+			t.Fatalf("item %s (%s) has signature %q", it.ID, it.What, it.Signature)
+		}
+		bySig[it.Signature] = append(bySig[it.Signature], it.ID)
+	}
+	var curl []string
+	for _, ids := range bySig {
+		if len(ids) == 3 {
+			curl = ids
+		}
+	}
+	if len(bySig) != 2 || curl == nil {
+		t.Fatalf("signatures = %v, want three curl items under one and wget under another", bySig)
+	}
+	// group is for acknowledge only, and spends no rule.
+	code, w, b := postNeed(t, ts, curl[0], `{"nonce":"`+v.Nonce+`","action":"dismiss","group":true}`)
+	if code != 400 || !strings.Contains(w.Error, "group is for acknowledge only") {
+		t.Fatalf("dismiss with group = %d %s", code, b)
+	}
+	v = list()
+	resp, b := ts.do(t, req{Method: "POST", Path: "/api/needs/" + curl[2], Body: `{"nonce":"` + v.Nonce + `","action":"acknowledge","group":true}`, Origin: "auto", Token: ts.s.Token(), Header: jsonCT()})
+	var ack struct {
+		Closed int    `json:"closed"`
+		Nonce  string `json:"nonce"`
+	}
+	decode(t, b, &ack)
+	if resp.StatusCode != 200 || ack.Closed != 3 {
+		t.Fatalf("group acknowledge = %d %s, want closed 3", resp.StatusCode, b)
+	}
+	if v = list(); len(v.Items) != 1 || v.Items[0].What != "Bash · wget" {
+		t.Fatalf("after the group acknowledge: %+v", v.Items)
+	}
+	time.Sleep(5 * time.Millisecond)
+	curlDenial(t, o, "t4")
+	if v = list(); len(v.Items) != 2 {
+		t.Fatalf("a later like item is not listed: %+v", v.Items)
+	}
+	code, _, b = postNeed(t, ts, curl[2], `{"nonce":"`+v.Nonce+`","action":"undo"}`)
+	if code != 200 {
+		t.Fatalf("undo = %d %s", code, b)
+	}
+	if v = list(); len(v.Items) != 5 {
+		t.Fatalf("after undo: %d items, want 5", len(v.Items))
+	}
+	// Without group an acknowledge closes one.
+	code, _, b = postNeed(t, ts, curl[0], `{"nonce":"`+v.Nonce+`","action":"acknowledge"}`)
+	if code != 200 {
+		t.Fatalf("acknowledge = %d %s", code, b)
+	}
+	if v = list(); len(v.Items) != 4 {
+		t.Fatalf("a plain acknowledge left %d items, want 4", len(v.Items))
+	}
+}
