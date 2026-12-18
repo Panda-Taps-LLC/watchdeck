@@ -31,6 +31,13 @@ func TestModelTypedMutatingCommandsAsk(t *testing.T) {
 		{"watchdeck rules add --block --command 'rm' --yes", "rules"},
 		{"watchdeck inbox resolve 0123456789abcdef undo --yes", "inbox"},
 		{"watchdeck setup --yes", "setup"},
+		// diff --accept records a changed skill as accepted: a model that
+		// could type it would hide an update from the person. diff is not
+		// in the read-only list at all, so every spelling asks.
+		{"watchdeck diff --accept --yes", "diff"},
+		{"watchdeck diff pdf --yes --accept", "diff"},
+		{"watchdeck diff", "diff"},
+		{"watchdeck advanced diff --accept --yes", "diff"},
 		{"watchdeck uninstall --yes --purge", "uninstall"},
 		{"watchdeck enforce uninstall", "enforce"},
 		{"watchdeck mcp unwrap x", "mcp"},

@@ -69,6 +69,8 @@ The hook also attaches `additionalContext` to the tool call: *"This command runs
 
 ### `watchdeck diff` (v0.2)
 
+(Built on 2026-12-18, after v0.3.0: section 23, "`watchdeck diff`". What follows is the sketch from before it existed; the output it prints is in GUIDE, "When a skill changes".)
+
 Runs after a skill update and compares old and new capability sets, declared and inferred:
 
 ```
@@ -2907,9 +2909,9 @@ Section 21 is what the release adds, with the shell parser update in its "Shell 
 - **`watchdeck doctor --prove` on the owner's real install** for this release (checklist step 3).
 - Section 21's list is unchanged: above all, what an interactive session shows when a budget stops or blocks it, and Linux on a real machine.
 
-## 23. After v0.3.0: `allow --exec`, like items in Needs you, and a run in a Linux container (2026-12-18)
+## 23. After v0.3.0: `allow --exec`, like items in Needs you, `watchdeck diff`, and a run in a Linux container (2026-12-18)
 
-Three changes on one branch, not released. Everything in this section was built and run on 2026-12-18 in a Linux container (amd64, kernel 6.18, Go 1.27.2, bubblewrap 0.9.0 from the distribution, the process running as root). That is not a developer's desktop and not a Mac: no Seatbelt test ran.
+Four changes on one branch, not released. Everything in this section was built and run on 2026-12-18 in a Linux container (amd64, kernel 6.18, Go 1.27.2, bubblewrap 0.9.0 from the distribution, the process running as root). That is not a developer's desktop and not a Mac: no Seatbelt test ran.
 
 ### `allow --exec`
 
@@ -2948,6 +2950,36 @@ Three changes on one branch, not released. Everything in this section was built 
 Undo from the toast after "Acknowledge all 3" was pressed in the same browser: 33 things went to 30 and back to 33, the row returned with its count, and a reload kept 33.
 
 **Not verified.** A grouped row whose members disagree on which fixes they offer: the row shows the newest item's. Safari and a screen reader.
+
+### `watchdeck diff`
+
+**The problem.** `audit` prints a hash per skill, and nothing kept the hash you looked at. After an update there was no way to ask what changed, which section 1 promised for v0.2 and the README's comparison table holds against hash lockfiles.
+
+**The design.**
+
+- **A record per skill** (`internal/skilldiff`, `Baseline`): the tree hash, the manifest's status and its text (at most the 64 KiB `Parse` accepts), the scan's categories, a count per (category, file, rule) of the scan's hits, and a SHA-256 per file (`inventory.FileHashes`, the same files `inventory.Hash` covers; none past 4000 files). No line of the skill's code is stored: the old side of a scan change is a file and a rule name. One JSON file per skill under `baselines/` in the state dir, 0600 in a 0700 directory, written beside its name and renamed (`TestBaselineRoundTrip`).
+- **The key** (`Key`). A plugin's skill is its plugin id and name, because its directory moves with every version. Any other skill is its source and the path it was found at, unresolved, so an installer that repoints a symlink is the same skill, and the same name in two places is two records (`TestKey`).
+- **Nothing is recorded by looking.** `diff` reads. `diff --accept` writes, after `console.ask` (no terminal and no `--yes`: exit 1, nothing written) (`TestDiff`). There is no first-run recording: a skill with no record is "never accepted". The first use on an existing install is therefore `--accept` of everything, which is trust in what is there, said in GUIDE.
+- **Four comparisons** (`Compare`), made only when the tree hash differs:
+  1. Declared: the old manifest text parsed again against the new request, as views (`diffViews`). `+` is more access and `-` less, on every field; a deny entry that goes is a `+` (`TestDiffViews`).
+  2. Effective: `Clip(old manifest, grant)` against the row's effective view, the grant being today's (`manifest.Grant`), not the one in force when the skill was accepted. This answers "what does this update change in what runs", and it keeps a change in the user's own grant out of the report. A request the grant refuses appears in Declared and on the "refused" line (the row's `Ungranted`) and not here; one the grant covers appears here (`TestCompareChanged`, both grants). A manifest that is removed gives `+` lines up to the grant; one that no longer parses gives a note, because `run` refuses it (`TestCompareManifestComesAndGoes`).
+  3. Scan: more or fewer hits per (category, file, rule), so a moved line is not a change (`TestDiffHitsIgnoresLineMoves`). A `+` carries the first matching line as the file is now.
+  4. Files: added, modified, deleted, by the per-file hashes.
+- **A damaged record is not a new skill.** A file that does not parse, or has another version, is "cannot be compared", counts for `--strict`, and `--accept` leaves it alone (`TestDiffRefusals`). Otherwise deleting half a file would turn "changed" into "never accepted", and the next `--accept` would bless the change.
+- **Text that ships with a skill is cleaned before it is printed**: file names, manifest paths and code lines pass through `printable` or `manifest.DisplayPath`, so an escape sequence in a file name does not reach the terminal (`TestDiff` plants one).
+- **The model cannot accept for the user.** `diff` is not in the hook's list of read-only watchdeck commands (`readOnlySub`), so `watchdeck diff`, with or without `--accept`, in a Bash call asks (`TestModelTypedMutatingCommandsAsk`, four spellings).
+- **Exit codes** follow `audit`: 0 once printed, `--strict` 1 on anything changed, never accepted or not compared, 2 for a discovery error or an unknown name, 3 for usage.
+
+**Run.** The tests above pass on Linux. By hand in a throwaway `HOME` with canary skills: never accepted, accept, unchanged; then a rewritten manifest and a new script gave the report GUIDE shows, and with `allow <skill> --network all` the network line moved from "refused" to "runs under".
+
+**Limits and what was not run.**
+
+- It is a terminal command. Nothing calls it when a hash changes, and the dashboard, the inbox and notifications do not show it. That is the next step, not built.
+- The record is as safe as the state dir. A sandboxed run cannot reach it (section 7, "Sandbox deny": `TestToResolvedDeniesStateDir`, and `TestSandboxDeniesStateDir` under real Seatbelt; on Linux the tmpfs that hides it is designed, not run). A command outside the sandbox can: a deleted or damaged record is visible, a record rewritten to match the skill is not. No signature or chain protects it.
+- The effective side uses today's grant on both sides, so "you widened the grant since" is not reported; `rules list` shows grants.
+- The scan is the regex scan of `audit`, with its limits; the file list is the backstop. There is no content diff.
+- Records of skills that are gone are never listed or removed (project skills depend on the working directory, so "gone" cannot be told from "elsewhere").
+- Not run: a real plugin update (the key is tested on made-up rows), a tree past 4000 files end to end (`TestCompareTooManyFiles` removes the list by hand), macOS, and Windows (which does not build).
 
 ### The test suite on Linux without a sandbox, and three stale statements
 
