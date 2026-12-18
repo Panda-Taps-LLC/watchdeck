@@ -51,10 +51,14 @@ type needsJSON struct {
 // dismiss.
 type needItem struct {
 	rulebook.Item
-	Fixes    []fixJSON `json:"fixes"`
-	Pausable bool      `json:"pausable"`
-	AllowFor []string  `json:"allow_for"`
-	Actions  []string  `json:"actions"`
+	// Signature is rulebook.Signature of the item (kind, what and why),
+	// empty for a budget item: items that share one are the same thing
+	// happening again, and the page shows them as one row.
+	Signature string    `json:"signature,omitempty"`
+	Fixes     []fixJSON `json:"fixes"`
+	Pausable  bool      `json:"pausable"`
+	AllowFor  []string  `json:"allow_for"`
+	Actions   []string  `json:"actions"`
 }
 
 // needActions is needItem.Actions for it.
@@ -129,7 +133,11 @@ func (s *Server) handleNeeds(w http.ResponseWriter, r *http.Request) {
 			allow = []string{}
 		}
 		fixes := fixesFor(in, it.Project, it.Fix, s.opts.Paths.Home, s.projectScopeOK)
-		out.Items = append(out.Items, needItem{Item: it, Fixes: fixes, Pausable: len(allow) > 0, AllowFor: allow, Actions: needActions(it, fixes, allow)})
+		sig := ""
+		if it.Kind != rulebook.ItemBudget {
+			sig = rulebook.Signature(it)
+		}
+		out.Items = append(out.Items, needItem{Item: it, Signature: sig, Fixes: fixes, Pausable: len(allow) > 0, AllowFor: allow, Actions: needActions(it, fixes, allow)})
 	}
 	out.Count = len(out.Items)
 	nonce, err := s.issueNonce(purposeNeeds)
@@ -221,13 +229,16 @@ func (s *Server) inboxSince() time.Time {
 // "session" or "1h". Scope is add_rule's "" or "user" (the user files, as
 // before) or "project": the fix written into the project the call
 // happened in, which ?project= must name (the decision sheet's "only in
-// this project"); any other action takes no scope.
+// this project"); any other action takes no scope. Group, with
+// acknowledge only, also acknowledges every open item that has the item's
+// signature (rulebook.AcknowledgeLike): the row that stands for several.
 type needsWrite struct {
 	Nonce  string `json:"nonce"`
 	Action string `json:"action"`
 	Fix    int    `json:"fix,omitempty"`
 	For    string `json:"for,omitempty"`
 	Scope  string `json:"scope,omitempty"`
+	Group  bool   `json:"group,omitempty"`
 }
 
 // projectScopeMismatch is the add_rule refusal when ?project= names a
@@ -241,6 +252,7 @@ const projectScopeMismatch = "this fix can only be scoped to the project the cal
 type needsResult struct {
 	ID           string   `json:"id"`
 	Action       string   `json:"action"`
+	Closed       int      `json:"closed,omitempty"` // a group acknowledge: how many items it closed
 	Written      []string `json:"written"`
 	Backups      []string `json:"backups"`
 	RowIDs       []string `json:"row_ids"`
@@ -330,6 +342,10 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "scope is for add_rule only")
 		return
 	}
+	if body.Group && body.Action != rulebook.ResolveAcknowledge {
+		writeError(w, http.StatusBadRequest, "group is for acknowledge only")
+		return
+	}
 	in, err := s.rulebookInput(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -369,16 +385,36 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	item, found, err := s.openItem(in, id)
+	open, err := s.inboxItems(in)
 	if err != nil {
 		failWrite(w, err, fresh)
 		return
+	}
+	var item rulebook.Item
+	found := false
+	for _, it := range open {
+		if it.ID == id {
+			item, found = it, true
+			break
+		}
 	}
 	if !found {
 		writeJSON(w, http.StatusNotFound, writeErrBody{Error: "no open inbox item " + id, Nonce: fresh})
 		return
 	}
 	resolution := rulebook.Resolution{ID: id, Action: body.Action}
+	if body.Group {
+		// Every open item of the same signature, as this request listed
+		// them: one that arrives after is not closed unseen.
+		if item.Kind == rulebook.ItemBudget {
+			writeJSON(w, http.StatusBadRequest, writeErrBody{Error: "a budget item is acknowledged alone", Nonce: fresh})
+			return
+		}
+		if resolution, out.Closed, err = rulebook.AcknowledgeLike(open, item); err != nil {
+			writeJSON(w, http.StatusBadRequest, writeErrBody{Error: err.Error(), Nonce: fresh})
+			return
+		}
+	}
 	switch body.Action {
 	case rulebook.ResolveAddRule:
 		if len(item.Fix) == 0 {
@@ -492,20 +528,6 @@ func (s *Server) inboxItems(in rulebook.Input) ([]rulebook.Item, error) {
 		ii.Leaks = s.opts.Leaks(time.Time{})
 	}
 	return rulebook.Open(ii)
-}
-
-// openItem lists the inbox the way GET /api/needs does and finds id.
-func (s *Server) openItem(in rulebook.Input, id string) (rulebook.Item, bool, error) {
-	items, err := s.inboxItems(in)
-	if err != nil {
-		return rulebook.Item{}, false, err
-	}
-	for _, it := range items {
-		if it.ID == id {
-			return it, true, nil
-		}
-	}
-	return rulebook.Item{}, false, nil
 }
 
 // needsFill copies res's lists into out, keeping them non-null.
