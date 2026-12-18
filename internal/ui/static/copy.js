@@ -609,6 +609,7 @@ export const COPY = {
       envDefault: "env default",
       envExtra: (n) => `env +${n}`,
       exec: (n) => `exec ${n} paths`,
+      execExtra: (n) => `exec +${n}`,
       autoAllow: "auto-allow",
       read: (n) => `read ${n} paths`,
     },

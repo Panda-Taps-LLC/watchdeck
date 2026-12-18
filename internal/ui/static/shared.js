@@ -45,6 +45,7 @@ export function viewLines(view, isRequest) {
     out.push(extra.length ? V.envExtra(extra.length) : V.envDefault);
   } else if (!isRequest) out.push(V.envDefault);
   if (view.execAny === false) out.push(V.exec((view.exec || []).length));
+  else if (view.execExtra && view.execExtra.length) out.push(V.execExtra(view.execExtra.length));
   if (view.autoAllow) out.push(V.autoAllow);
   if (isRequest && view.read && view.read.length) out.push(V.read(view.read.length));
   return out;

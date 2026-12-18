@@ -130,6 +130,14 @@ func TestClipAddsExecExtra(t *testing.T) {
 	if got := eff.Summary(); !strings.HasSuffix(got, " exec=/usr/bin/python3,/bin/ls,~/.pyenv/shims/python3") || strings.Contains(got, "exec+=") {
 		t.Errorf("Summary = %q", got)
 	}
+	// The result has them in its list and does not carry them on; the
+	// grant's own view names them, for the dashboard's Grant box.
+	if eff.ExecExtra != nil || eff.View().ExecExtra != nil {
+		t.Errorf("clipped ExecExtra = %q, want none", eff.ExecExtra)
+	}
+	if got := grant.View().ExecExtra; !reflect.DeepEqual(got, grant.ExecExtra) {
+		t.Errorf("grant view ExecExtra = %q", got)
+	}
 
 	// An empty list (run nothing but the shell's builtins) gains them too.
 	none := mustParse(t, "version: 1\nexec: []\n")
@@ -140,8 +148,8 @@ func TestClipAddsExecExtra(t *testing.T) {
 	// exec: any, and no exec key at all: still anything, no list appears.
 	for _, src := range []string{"version: 1\nexec: any\n", "version: 1\n"} {
 		eff, _ := Clip(mustParse(t, src), grant)
-		if !eff.ExecAny || eff.Exec != nil {
-			t.Errorf("%q: ExecAny=%v Exec=%q", src, eff.ExecAny, eff.Exec)
+		if !eff.ExecAny || eff.Exec != nil || eff.ExecExtra != nil || strings.Contains(eff.Summary(), "exec") {
+			t.Errorf("%q: ExecAny=%v Exec=%q ExecExtra=%q Summary=%q", src, eff.ExecAny, eff.Exec, eff.ExecExtra, eff.Summary())
 		}
 	}
 

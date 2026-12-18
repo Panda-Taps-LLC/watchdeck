@@ -17,6 +17,7 @@ type View struct {
 	DenyPatterns []string `json:"denyPatterns,omitempty"`
 	ExecAny      bool     `json:"execAny"`
 	Exec         []string `json:"exec,omitempty"`
+	ExecExtra    []string `json:"execExtra,omitempty"` // a grant's added programs (allow --exec)
 	Env          []string `json:"env"`
 	AutoAllow    bool     `json:"autoAllow"`
 	Summary      string   `json:"summary"` // Effective.Summary() format
@@ -33,6 +34,7 @@ func (e Effective) View() View {
 		DenyPatterns: cloneStrings(e.DenyPatterns),
 		ExecAny:      e.ExecAny,
 		Exec:         cloneStrings(e.Exec),
+		ExecExtra:    cloneStrings(e.ExecExtra),
 		Env:          nonNil(cloneStrings(e.Env)),
 		AutoAllow:    e.AutoAllow,
 		Summary:      e.Summary(),
