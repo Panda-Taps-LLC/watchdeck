@@ -30,6 +30,7 @@ type OverrideJSON struct {
 	Write     []string `json:"write,omitempty"`
 	Read      []string `json:"read,omitempty"`
 	Env       []string `json:"env,omitempty"`
+	Exec      []string `json:"exec,omitempty"`
 	Caches    *bool    `json:"caches,omitempty"`
 	AutoAllow *bool    `json:"auto_allow,omitempty"`
 }
@@ -45,6 +46,8 @@ type EditJSON struct {
 	RemoveRead     []string `json:"removeRead,omitempty"`
 	AddEnv         []string `json:"addEnv,omitempty"`
 	RemoveEnv      []string `json:"removeEnv,omitempty"`
+	AddExec        []string `json:"addExec,omitempty"`
+	RemoveExec     []string `json:"removeExec,omitempty"`
 	Caches         *bool    `json:"caches,omitempty"`
 	AutoAllow      *bool    `json:"autoAllow,omitempty"`
 	ClearAutoAllow bool     `json:"clearAutoAllow,omitempty"`
@@ -58,6 +61,7 @@ func (e EditJSON) Edit() (manifest.Edit, error) {
 		AddWrite:     e.AddWrite, RemoveWrite: e.RemoveWrite,
 		AddRead: e.AddRead, RemoveRead: e.RemoveRead,
 		AddEnv: e.AddEnv, RemoveEnv: e.RemoveEnv,
+		AddExec: e.AddExec, RemoveExec: e.RemoveExec,
 		Caches: e.Caches, AutoAllow: e.AutoAllow,
 		ClearAutoAllow: e.ClearAutoAllow, Reset: e.Reset,
 	}
@@ -73,10 +77,10 @@ func (e EditJSON) Edit() (manifest.Edit, error) {
 
 // overrideJSON converts a block; an empty block is nil (JSON null).
 func overrideJSON(o manifest.Override) *OverrideJSON {
-	if o.Network == nil && len(o.Write) == 0 && len(o.Read) == 0 && len(o.Env) == 0 && !o.Caches && o.AutoAllow == nil {
+	if o.Network == nil && len(o.Write) == 0 && len(o.Read) == 0 && len(o.Env) == 0 && len(o.Exec) == 0 && !o.Caches && o.AutoAllow == nil {
 		return nil
 	}
-	j := &OverrideJSON{Write: o.Write, Read: o.Read, Env: o.Env}
+	j := &OverrideJSON{Write: o.Write, Read: o.Read, Env: o.Env, Exec: o.Exec}
 	if o.Network != nil {
 		n := o.Network.String()
 		j.Network = &n

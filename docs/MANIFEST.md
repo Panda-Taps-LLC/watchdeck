@@ -58,17 +58,19 @@ skills:
   "pdf":
     network: all
     write: ["~/Library/Caches/pip"]
+    exec: ["~/.pyenv/shims/python3"]   # added to pdf's exec list, if its manifest has one
     caches: true          # ~/Library/Caches, ~/.cache, ~/.npm/_cacache
     auto_allow: true      # run this skill's scripts without asking
 ```
 
-Keys per skill: `network` (`none | localhost | all`), `write` and `read` (paths), `env` (variable names to pass through), `caches`, `auto_allow`. A `defaults:` block (or the key `"*"`) applies to every skill. A skill key must be `*` (every skill) or match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,127}$` (no leading `-`, at most 128 characters, not `.` or `..`); a file with any other key is invalid as a whole. While either overrides file is invalid, no override applies (every skill runs under the default profile, nothing is auto-allowed) and the hook's prompt says so.
+Keys per skill: `network` (`none | localhost | all`), `write` and `read` (paths), `env` (variable names to pass through), `exec` (programs), `caches`, `auto_allow`. A `defaults:` block (or the key `"*"`) applies to every skill. A skill key must be `*` (every skill) or match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,127}$` (no leading `-`, at most 128 characters, not `.` or `..`); a file with any other key is invalid as a whole. While either overrides file is invalid, no override applies (every skill runs under the default profile, nothing is auto-allowed) and the hook's prompt says so.
 
 ### `watchdeck allow`
 
 ```
 watchdeck allow <skill|*> [--network none|localhost|all] [--write PATH]... [--remove-write PATH]...
-                            [--caches|--no-caches] [--auto|--no-auto] [--reset] [--show]
+                            [--exec PATH]... [--remove-exec PATH]...
+                            [--caches|--no-caches] [--auto|--no-auto] [--reset] [--show] [--for DURATION]
 ```
 
 | Flag | Effect |
@@ -77,12 +79,16 @@ watchdeck allow <skill|*> [--network none|localhost|all] [--write PATH]... [--re
 | `--network none` | Take the network grant back. |
 | `--write PATH` (repeatable) | Add a write path. |
 | `--remove-write PATH` (repeatable) | Remove a write path you added. |
+| `--exec PATH` (repeatable) | Add one program to the skill's exec list. An absolute path or one under `~/`; a bare name such as `python3` exits 3. |
+| `--remove-exec PATH` (repeatable) | Remove a program you added. |
 | `--caches` / `--no-caches` | Allow or stop writes to the usual cache dirs (`~/Library/Caches`, `~/.cache`, `~/.npm/_cacache`). |
 | `--auto` / `--no-auto` | Run this skill's scripts without asking, or ask again. |
 | `--reset` | Delete the skill's whole block. |
 | `--show` | Print the file. |
 
-The result is re-parsed strictly and written atomically, so the file is never left invalid. The skill name must be `*` (every skill) or match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,127}$` (no leading `-`, at most 128 characters, not `.` or `..`); anything else, or an unknown flag, exits 3. There is no flag for `env`, `read` or `exec` in this release: edit the file for `env` and `read`, and the skill's manifest for `exec` (`allow --exec` is planned for v0.2).
+The result is re-parsed strictly and written atomically, so the file is never left invalid. The skill name must be `*` (every skill) or match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,127}$` (no leading `-`, at most 128 characters, not `.` or `..`); anything else, or an unknown flag, exits 3. There is no flag for `env` or `read`: edit the file for those.
+
+**`exec` in an override** (added 2026-12-18, after v0.3.0). A skill's manifest may narrow `exec` to a list; your `exec` entries are added to that list and change nothing for a skill that may run anything. Each entry is one program, named by an absolute path or one under `~/`; a relative name, a glob or another variable makes the file invalid. Only the user file can add a program: `exec` in a project's `.watchdeck.yaml` is ignored and reported. A `command` subject and an MCP `launch` grant refuse the key, since nothing restricts exec for them. The case it is for: a manifest lists `/usr/bin/python3`, and `python3` on your PATH is a pyenv, asdf or mise shim. The shim is a script, so the run needs the shim, the program its first line names (`/usr/bin/env` and `bash`, usually) and the real interpreter, each with its own `--exec`. With `--for 1h` the programs are added for that long only. Exec lists are enforced on macOS only; on Linux the entries are stored and `run` warns that the list is not enforced. The merge and the file format are tested on both systems (`internal/manifest/exec_override_test.go`); the macOS run under Seatbelt (`TestRunExecAllowlist`) is written and, as of 2026-12-18, has not been run on a Mac.
 
 ### The project file
 
