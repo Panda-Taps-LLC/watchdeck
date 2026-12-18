@@ -236,6 +236,9 @@ func Clip(request Manifest, grant Effective) (eff Effective, ungranted []string)
 			eff.Exec = appendUnique(eff.Exec, normPath(p))
 		}
 	}
+	// The extras are now in the list, or exec is unrestricted and they
+	// change nothing: either way the result does not carry them on.
+	eff.ExecExtra = nil
 
 	// env: request ⊆ grant
 	if request.Env != nil {

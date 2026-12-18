@@ -490,6 +490,10 @@ func TestPredictCommandMirrorsExecFlags(t *testing.T) {
 		}
 		at = i
 	}
+	// The Grant box names how many programs the grant adds.
+	if !strings.Contains(src, `else if (view.execExtra && view.execExtra.length) out.push(V.execExtra(view.execExtra.length));`) {
+		t.Error("shared.js viewLines: the grant's execExtra line is missing")
+	}
 }
 
 // TestHomeGroupsLikeNeeds: Needs you shows items that share a signature as
