@@ -208,7 +208,7 @@ Tests: `TestMCPNeedsExactLaunchSubject`, `TestMCPNetworkDeniedUnlessGranted`, `T
 
 ### Spend budget
 
-Added for the next release (on `main`, unreleased). The `budget:` block caps what one session, and one local day across every session, may spend, in dollars at API list prices. It applies only to Claude Code sessions whose hook can see it (design of record: [DESIGN.md](DESIGN.md) section 21; how to use it: [GUIDE.md](GUIDE.md#budgets)):
+Added in v0.3.0. The `budget:` block caps what one session, and one local day across every session, may spend, in dollars at API list prices. It applies only to Claude Code sessions whose hook can see it (design of record: [DESIGN.md](DESIGN.md) section 21; how to use it: [GUIDE.md](GUIDE.md#budgets)):
 
 ```yaml
 budget:
