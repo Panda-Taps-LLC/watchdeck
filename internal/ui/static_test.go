@@ -385,7 +385,7 @@ func TestHomeWiresLeaksAndAllow(t *testing.T) {
 		// focus inside it), a write that went through is never dropped, and
 		// Escape cannot close the sheet while its write is in flight.
 		`if (!done) finish(false);`,
-		`resolved(it, msg);`,
+		`resolved(it, msg, all ? row.ids : undefined);`,
 		`if (posting) return;`,
 	} {
 		if !strings.Contains(home, want) {
@@ -489,5 +489,41 @@ func TestPredictCommandMirrorsExecFlags(t *testing.T) {
 			t.Fatalf("shared.js predictCommand: %q missing or out of order", s)
 		}
 		at = i
+	}
+}
+
+// TestHomeGroupsLikeNeeds: Needs you shows items that share a signature as
+// one row (groupNeeds), a budget item never among them; the row says how
+// many, its sheet acknowledges them all with one write (group: true), and
+// the list drops every id the write closed. Every string is COPY's.
+func TestHomeGroupsLikeNeeds(t *testing.T) {
+	read := func(name string) string {
+		b, err := StaticFS.ReadFile("static/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	home, copyJS := read("home.js"), read("copy.js")
+	for _, want := range []string{
+		`function groupNeeds(items) {`,
+		`const key = it.signature || "";`,
+		`const items = groupNeeds(d.items || []);`,
+		`const many = row && row.n > 1 && it.kind !== "budget" ? row.n : 0;`,
+		`N.metaMany(label, ago, row.n)`,
+		`N.projects(row.projects.length)`,
+		`body = { action, group: true };`,
+		`done = C.acknowledgedMany(arg.group);`,
+		`dataset: { id: it.id, kind: it.kind, count: String(row.n) }`,
+		`data.needs.items = (data.needs.items || []).filter((x) => !gone.has(x.id));`,
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{"metaMany: (label, ago, n) =>", "projects: (k) =>", "manyNote: (n, k) =>", "ackAll: (n) =>", "acknowledgedMany: (n) =>"} {
+		if !strings.Contains(copyJS, want) {
+			t.Errorf("copy.js lacks %q", want)
+		}
 	}
 }

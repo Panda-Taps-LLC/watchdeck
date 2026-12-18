@@ -141,6 +141,13 @@ export const COPY = {
       // board's "Stopped by watchdeck, 2 minutes ago"); the reason waits in
       // the sheet.
       meta: (label, ago) => `${label}, ${ago}`,
+      // A row that stands for several like items (the same kind, subject
+      // and reason): the newest one's line, then how many. When they come
+      // from more than one project the sentence says "in 3 projects".
+      metaMany: (label, ago, n) => `${label}, ${ago} · ${n} times`,
+      projects: (k) => `${k} projects`,
+      manyNote: (n, k) => (k > 1 ? `${n} of the same thing are open, in ${k} projects. This is the newest.` : `${n} of the same thing are open. This is the newest.`),
+      ackAll: (n) => `Acknowledge all ${n}`,
       // The row's one button: the sheet's default choice, with an ellipsis
       // because a sheet follows. Its label for assistive tech names the item.
       decide: (verb) => `${verb}…`,
@@ -246,6 +253,7 @@ export const COPY = {
     allowed: (forWord) => (forWord === "session" ? "Allowed for this session." : "Allowed for an hour."),
     added: "Rule added.",
     acknowledged: "Acknowledged.",
+    acknowledgedMany: (n) => `Acknowledged all ${n}.`,
     dismissed: "Dismissed. The same thing will not show again.",
     dismissedLeak: (reply) =>
       reply ? "Dismissed. This kind of secret in a reply will not show again." : "Dismissed. This kind of secret from the same tool and target will not show again.",

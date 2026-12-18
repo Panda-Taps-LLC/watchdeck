@@ -133,6 +133,13 @@ type Resolution struct {
 	RuleID    string   `json:"rule_id,omitempty"`  // the first of RuleIDs (all an older line has)
 	RuleIDs   []string `json:"rule_ids,omitempty"` // add_rule: every row the add wrote, in order
 	Signature string   `json:"signature,omitempty"`
+	// Through (action acknowledge, with Signature) widens the
+	// acknowledgement to every item of that Signature no newer than this
+	// time (RFC3339Nano): the dashboard's "Acknowledge all" on a row that
+	// stands for several like items (AcknowledgeLike). An item of the
+	// signature that arrives later is listed again, which a dismiss never
+	// allows. An acknowledge without it closes its own id only, as before.
+	Through string `json:"through,omitempty"`
 	// IntentID is set on an add_rule of an everywhere fix (IntentFor): Undo
 	// then removes the intent the way RemoveIntent does, releasing only its
 	// own claims, instead of removing each row.
@@ -189,10 +196,37 @@ func Signature(it Item) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
+// AcknowledgeLike is the resolution that acknowledges it and every item of
+// open with it's Signature in one line: an acknowledge of it.ID carrying
+// the Signature and, as Through, the newest of their times. n is how many
+// items it closes. One Undo of it.ID reopens them all. A budget item has
+// its own rule for what is open (budget.go) and is refused.
+func AcknowledgeLike(open []Item, it Item) (r Resolution, n int, err error) {
+	if it.Kind == ItemBudget {
+		return Resolution{}, 0, errors.New("rulebook: a budget item is acknowledged alone")
+	}
+	sig := Signature(it)
+	through := it.TS
+	for _, o := range open {
+		if o.Kind == ItemBudget || Signature(o) != sig {
+			continue
+		}
+		n++
+		if o.TS.After(through) {
+			through = o.TS
+		}
+	}
+	if n == 0 {
+		n = 1 // it is not in open: the line still closes it by id
+	}
+	return Resolution{ID: it.ID, Action: ResolveAcknowledge, Signature: sig, Through: through.UTC().Format(time.RFC3339Nano)}, n, nil
+}
+
 // Open lists the inbox, newest first: items from the activity log since
 // the start (InboxInput.Since) and from the caller's Rejections and Leaks, without
-// the resolved ones, those whose Signature was dismissed and those for
-// which a suggested fix is already a rule in Book. Resolutions are
+// the resolved ones, those whose Signature was dismissed, those an
+// acknowledge covers through its Signature and Through (AcknowledgeLike)
+// and those for which a suggested fix is already a rule in Book. Resolutions are
 // replayed in file order, so an undo cancels the latest earlier
 // resolution of its id (the item reopens, a cancelled dismiss stops
 // suppressing its signature). With the activity log off
@@ -273,10 +307,16 @@ func Open(in InboxInput) ([]Item, error) {
 		return nil, err
 	}
 	dismissed := map[string]bool{}
+	acked := map[string]time.Time{} // signature → the newest Through in force
 	for _, rs := range live {
 		for _, r := range rs {
 			if r.Action == ResolveDismiss && r.Signature != "" {
 				dismissed[r.Signature] = true
+			}
+			if r.Action == ResolveAcknowledge && r.Signature != "" && r.Through != "" {
+				if t, err := time.Parse(time.RFC3339Nano, r.Through); err == nil && t.After(acked[r.Signature]) {
+					acked[r.Signature] = t
+				}
 			}
 		}
 	}
@@ -286,7 +326,11 @@ func Open(in InboxInput) ([]Item, error) {
 	}
 	out := make([]Item, 0, len(byID))
 	for _, it := range byID {
-		if len(live[it.ID]) > 0 || dismissed[Signature(it)] {
+		sig := Signature(it)
+		if len(live[it.ID]) > 0 || dismissed[sig] {
+			continue
+		}
+		if t, ok := acked[sig]; ok && !it.TS.After(t) {
 			continue
 		}
 		// A leak already happened; a rule that would block it next time

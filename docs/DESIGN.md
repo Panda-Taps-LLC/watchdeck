@@ -1534,8 +1534,8 @@ Every write route spends a one-use nonce of its own purpose, minted by its GET (
 | `POST /api/rules/propose` | `{request: AddRequest}` → `{plan: {steps, suggested}, refused: ""}`; a request the rulebook refuses is a 200 with `plan: null` and the specific reason; writes nothing, takes no nonce | `TestProposeRoundTrip`, `TestProposeRefusedIs200` |
 | `POST /api/rules` | exactly one of `add` (cleared `intent_id`, Propose, Apply), `remove` (row id; a subject entry row is refused, and removing a subject reports every row that went), `set` (pack rows only) | `TestRulesAddWritesNativeWithBackup`, `TestRulesRemoveNotOwned409`, `TestRulesSetPackRule` (`internal/ui`), `TestRulesWriteLockBusy409`, `TestRulesNonceOneUse`, `TestRulesExactlyOne`, `TestRulesRemoveSubjectEntryRefused`, `TestRulesRemoveSubjectReportsEveryRow`, `TestRemoveRefusedRows` |
 | `POST /api/rules/recommended` | `{action: install\|decline\|undecline, ids?}`; install with no ids is the offer (declined rules skipped), with ids installs only missing rules and takes them off the declined list; every install first runs `rulebook.Reconcile` and, if that fails, still installs and adds an optional `warning` string to the answer, which the Rules page shows as a toast since Plan 05 (`TestRulesShowsRecommendedWarning`) | `TestRecommendedInstallSkipsDeclined`, `TestRulesRecommendedInstallReconcilesFirst` |
-| `GET /api/needs[?project=]` | open inbox items, each with `fixes[]` (`request`, `sentence`, `mechanism`, `file`, `index` into the item's raw `fix` list), `count`, `since`, `activity_enabled`, a `needs` nonce | `TestNeedsShapeFromDenied`, `TestNeedsWithBrokenSettings`, `TestNeedsActivityOff`, `TestNeedsFixIndex` |
-| `POST /api/needs/{id}` | `{action: add_rule\|acknowledge\|dismiss\|undo, fix?}`; resolutions run under the settings lock after Apply; undo of nothing is a 404 (`rulebook.ErrNothingToUndo`) | `TestNeedsAddRuleClosesItem`, `TestNeedsAddRuleFixBounds`, `TestNeedsDismissSuppressesSignature`, `TestNeedsUndoReopens`, `TestNeedsUnknown404` |
+| `GET /api/needs[?project=]` | open inbox items, each with `fixes[]` (`request`, `sentence`, `mechanism`, `file`, `index` into the item's raw `fix` list) and, since 2026-12-18, its `signature` (empty for a budget item; section 23), `count`, `since`, `activity_enabled`, a `needs` nonce | `TestNeedsShapeFromDenied`, `TestNeedsWithBrokenSettings`, `TestNeedsActivityOff`, `TestNeedsFixIndex` |
+| `POST /api/needs/{id}` | `{action: add_rule\|acknowledge\|dismiss\|undo, fix?, group?}`; resolutions run under the settings lock after Apply; undo of nothing is a 404 (`rulebook.ErrNothingToUndo`); `group: true` with `acknowledge` closes every open item of that signature and answers `closed` (section 23) | `TestNeedsGroupAcknowledge`, `TestNeedsAddRuleClosesItem`, `TestNeedsAddRuleFixBounds`, `TestNeedsDismissSuppressesSignature`, `TestNeedsUndoReopens`, `TestNeedsUnknown404` |
 | `GET /api/recent?limit=N[&project=]` | up to 50 recent decisions (asks, denies, rewrites, auto-mode denials, sandbox refusals) as `{ts, session_id, tool_use_id, agent_type, tool, what, outcome, authority, skill, project}`; never the command, the reason or the tool input | `TestRecentShapeAndOrder`, `TestRecentNeverCarriesCommand`, `TestRecentLimitBounds`, `TestRecentProjectFilter` |
 | `GET /api/mcp` | the user MCP config path and its servers as `{name, stdio, wrapped, type, url}`; the URL loses userinfo, query and fragment; command, args and env never leave | `TestMCPListShape`, `TestMCPAbsentAndBroken` |
 | `GET /api/sessions/{id}/map?authority=a,b` | see "The session map" | `TestMapAuthorityParam` |
@@ -2906,3 +2906,47 @@ Section 21 is what the release adds, with the shell parser update in its "Shell 
 
 - **`watchdeck doctor --prove` on the owner's real install** for this release (checklist step 3).
 - Section 21's list is unchanged: above all, what an interactive session shows when a budget stops or blocks it, and Linux on a real machine.
+
+## 23. After v0.3.0: `allow --exec`, like items in Needs you, and a run in a Linux container (2026-12-18)
+
+Three changes on one branch, not released. Everything in this section was built and run on 2026-12-18 in a Linux container (amd64, kernel 6.18, Go 1.27.2, bubblewrap 0.9.0 from the distribution, the process running as root). That is not a developer's desktop and not a Mac: no Seatbelt test ran.
+
+### `allow --exec`
+
+**The problem.** A skill whose manifest restricts `exec` to `/usr/bin/python3` dies with "bad interpreter" and exit 126 on a machine where `python3` on PATH is a pyenv, asdf or mise shim (GUIDE, "Exec allow-lists break on version-manager shims"). The user could widen network, write, read, env and caches from their side, but not exec: the only fixes were editing the skill's manifest or dropping its `exec` list.
+
+**The design.**
+
+- An override entry takes `exec: [path, ...]` (v1 map and v2 `grant:`). A path is absolute or under `~/` (`manifest.ValidExecPath`); a bare name is refused, at parse time and by the CLI before it writes, because Seatbelt matches the resolved path and a name would silently match nothing.
+- Only the user's `overrides.yaml` can grant it. In a project's `.watchdeck.yaml` it is skipped and reported, like every other widening a project asks for (`TestGrantExecUserOnly`).
+- It is for skills only. A command's `grant` and an MCP server's `launch.grant` refuse `exec`, because nothing restricts exec for those subjects (`TestOverrideExecOnlyForSkills`).
+- `Grant` carries the paths as `Effective.ExecExtra`. `Clip` adds them to the result when the manifest restricts exec and leaves `exec: any` as it is (`TestClipAddsExecExtra`). `Intersect` across skills is unchanged, so a program one skill was granted and another did not list is still not in the run's list (`TestIntersectKeepsOnlySharedExec`). The grant never removes a path the manifest lists, and it does not touch the deny list.
+- `runner.toResolved` expands `~/`, resolves symlinks and removes duplicates before the profile is compiled (`TestToResolvedExecList`).
+- `watchdeck allow <skill> --exec PATH` and `--remove-exec PATH` write through `policy.Update` and `policy.Apply` like the other flags (`TestAllowExec`, `TestApplyExecEdit`). `--exec PATH --for 1h` is a timed grant (`TestAllowExecFor`, `TestTemporaryGrantExec`, `TestGrantForExec`); `--remove-exec` with `--for` is refused.
+- The skill's page on the dashboard shows a Programs row with a Remove button per path when the override has any; adding one is CLI only. The predicted command mirrors the two flags (`TestPredictCommandMirrorsExecFlags`, `TestGrantPostExec`).
+- The run's trailer, when exec is a list, now ends with the `allow --exec` line and says a shim needs three entries: the shim, the program its first line names, and the real interpreter.
+
+**Run.** The tests above pass on Linux. In a throwaway `HOME`: `allow canary-exec --exec /bin/ls --exec '~/.pyenv/shims/python3'` exited 0 and the summary read `exec+=/bin/ls,~/.pyenv/shims/python3`; `--exec python3` exited 3 with the hint to use `command -v`; `run --skill canary-exec` printed the merged list with the Linux warning that exec lists are not enforced there.
+
+**Designed, not tested.** The enforcement itself. `TestRunExecAllowlist` (`internal/runner/run_darwin_test.go`) was extended: after the DENIED assertion it writes an override with `exec: ["/bin/ls"]` for canary-exec and expects `subprocess: ALLOWED`. It compiles (`GOOS=darwin go vet`, staticcheck for darwin) and has not been run on a Mac. Until it has, "a granted program runs under Seatbelt" is a design claim. Not looked at: a shim chain on a real pyenv install, and the Programs row in a browser (the fixture home has no override with `exec`).
+
+### Like items in Needs you
+
+**The problem.** One rule that stops the same call in three projects made three rows with the same sentence. "Don't show this again" already treated them as one thing (by signature); the list did not.
+
+**The design.**
+
+- `GET /api/needs` gives each item its `signature` (`rulebook.Signature`: kind, subject and reason). A budget item has none.
+- Home groups items with the same signature into one row (`groupNeeds` in `home.js`): the newest item, its usual button, "N times" in the line under it, and "in K projects" in place of one project's name when they span more than one. The count in the heading and in the top line stays the number of items. `watchdeck inbox` is unchanged.
+- The sheet of a grouped row says how many are open, and "Just acknowledge" reads "Acknowledge all N". It posts `{action: "acknowledge", group: true}`. The server takes the open items of that signature at that moment (`rulebook.AcknowledgeLike`) and writes one resolution with the signature and `through`, the newest item's time. `Open` skips every item of that signature that is not newer than `through`, so something that happens again later is a new row. One Undo of the id reopens them all (`TestInboxAcknowledgeLike`, `TestNeedsGroupAcknowledge`). `group` with any other action is a 400, and so is `group` on a budget item.
+- Adding a rule from a grouped row closes the item it was added from, as before. The other items of the group come back as a row one smaller, and the list is fetched again after the write, as it always was. Dismiss already hid them all.
+
+**Run.** `scripts/walk.sh --many 400 --live 3 --installed --seed 7 --keys --axe` with two screenshots, in the container above with Playwright 1.63.0 and its Chromium (Chrome for Testing 158): the route walk PASS (17 rows), axe PASS (32 route and scheme runs), keys PASS (97 steps), screenshots PASS. This is the first walk on Linux; section 11 said none had run. It ran headless as root in a container, so it says nothing about a Linux desktop, and the `walk` workflow has still not been dispatched. A separate script against the same fixture (not committed) opened a row reading "3 times" and "in 3 projects", read the sheet's "3 of the same thing are open, in 3 projects.", pressed "Acknowledge all 3" and saw: the POST answered 200 with `closed: 3`, the row left, the top line went from 39 to 36 things, a reload kept 36, a single row's sheet still offered "Just acknowledge", and the console had no errors. `TestHomeGroupsLikeNeeds` pins the wiring in the source.
+
+**Not verified.** Undo of a group acknowledge in a browser (Go only). A grouped row whose members disagree on which fixes they offer: the row shows the newest item's. Safari and a screen reader.
+
+### The test suite on Linux without a sandbox, and three stale statements
+
+`go test ./...` on a Linux machine with no bubblewrap failed in `TestRunSubjectFlag`: its two cases that reach the runner wanted exit 125, and the runner exits 3 before it looks a name up when there is no sandbox. Those two cases are now checked only where `sandbox.Available()`; the test passes with `bwrap` hidden and with it present. With bubblewrap installed, all 44 test packages pass in the container, the sandbox tests included (`TestRunCanaryBasicLinux`, `TestDoctorProveDeniesCanary`). `go vet` for linux and darwin and staticcheck 0.8.2 for both are clean. Not run here: govulncheck, the plugin's tests, the fuzz and latency jobs.
+
+`SECURITY.md` said no release existed; GUIDE said "in v0.1" for the network limit; section 3 above read as if Windows had three working commands. `GOOS=windows go build ./...` stops in `internal/safeio` at `syscall.O_NOFOLLOW`. All three are corrected in place.

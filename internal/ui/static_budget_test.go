@@ -117,7 +117,7 @@ func TestHomeWiresBudget(t *testing.T) {
 		`if (ch.budget) return budgetVerb(it, c === "allow" ? st.for : "");`,
 		`hidden: ch.budget,`,
 		`if (ch.budget) why = budgetWhy(it);`,
-		`ch.budget ? N.budget.notNow : N.justAck`,
+		`ch.budget ? N.budget.notNow : many ? N.ackAll(many) : N.justAck`,
 		`if (item.kind === "budget") loadBudget();`,
 		`nudge(loadBudget);`,
 		// today's link opens the budget group itself, and its name is the
