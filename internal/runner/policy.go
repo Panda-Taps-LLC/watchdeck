@@ -145,6 +145,20 @@ func Resolve(names []string, env Env, needShell bool) (*Policy, error) {
 	for _, w := range droppedWrites {
 		eff.Write = removeEntry(eff.Write, w)
 	}
+	// A program the user added (allow --exec) that the script could change,
+	// because it lies in, or leads into, a place this run may write, is
+	// dropped with a warning like a write under a protected path, and the
+	// profile's list is built again without it (execwritable.go).
+	if !eff.ExecAny && len(eff.ExecUser) > 0 {
+		var gone []string
+		eff, gone = dropWritableUserExec(eff, env.Home, runWritablePlaces(env.Cwd, realCWD, realTMP, env.Environ, res.Write))
+		if len(gone) > 0 {
+			res.ExecAllow = execAllowList(eff.Exec, env.Home)
+			for _, x := range gone {
+				dropped = append(dropped, "exec "+manifest.DisplayPath(x)+" ignored: it is in, or leads into, a place the sandboxed script may write (the working directory, a temp dir or a write grant), so the script could change what it runs")
+			}
+		}
+	}
 	pol.Effective = eff
 	if needShell && !res.ExecAny {
 		res.ExecAllow = append(res.ExecAllow, "/bin/bash")
@@ -323,17 +337,9 @@ func toResolved(eff manifest.Effective, skillDirs []string, home, realCWD, realT
 		res.DenyPatterns = append(res.DenyPatterns, p)
 	}
 	if !eff.ExecAny {
-		for _, e := range eff.Exec {
-			// A manifest's entries are absolute; one from the user override
-			// (allow --exec) may be under ~ (normPath spells ${HOME} as ~).
-			if e == "~" || strings.HasPrefix(e, "~/") {
-				e = home + strings.TrimPrefix(e, "~")
-			}
-			if x := realPath(e); !slices.Contains(res.ExecAllow, x) {
-				res.ExecAllow = append(res.ExecAllow, x)
-			}
-		}
-		sort.Strings(res.ExecAllow)
+		// A manifest's entries are absolute; one from the user override
+		// (allow --exec) may be under ~ (normPath spells ${HOME} as ~).
+		res.ExecAllow = execAllowList(eff.Exec, home)
 	}
 	return res, dropped, droppedWrites, nil
 }

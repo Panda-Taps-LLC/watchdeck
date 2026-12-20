@@ -18,6 +18,12 @@ type Effective struct {
 	// while ExecAny holds; when a manifest narrows exec to a list, Clip adds
 	// these to it. Only the user file can set it (Widen).
 	ExecExtra []string
+	// ExecUser marks the entries of a restricted Exec list that are there
+	// only because the user override added them (ExecExtra), not because a
+	// manifest lists them. run refuses a marked entry the sandboxed script
+	// could change (runner.dropWritableUserExec); a manifest's own entries
+	// are the skill author's request and are not checked.
+	ExecUser  []string
 	Env       []string
 	AutoAllow bool
 	// ProjectScoped lists Read/Write entries that came from the untrusted
@@ -61,6 +67,7 @@ func (e Effective) clone() Effective {
 	e.DenyPatterns = cloneStrings(e.DenyPatterns)
 	e.Exec = cloneStrings(e.Exec)
 	e.ExecExtra = cloneStrings(e.ExecExtra)
+	e.ExecUser = cloneStrings(e.ExecUser)
 	e.Env = cloneStrings(e.Env)
 	e.ProjectScoped = cloneStrings(e.ProjectScoped)
 	e.RequestScoped = cloneStrings(e.RequestScoped)
@@ -230,10 +237,16 @@ func Clip(request Manifest, grant Effective) (eff Effective, ungranted []string)
 		}
 	}
 	// The user's extra programs join a restricted list, whoever restricted
-	// it; with exec unrestricted they already run.
+	// it; with exec unrestricted they already run. One the list does not
+	// already hold is marked as the user's (ExecUser).
+	eff.ExecUser = nil
 	if !eff.ExecAny {
 		for _, p := range grant.ExecExtra {
-			eff.Exec = appendUnique(eff.Exec, normPath(p))
+			n := normPath(p)
+			if !containsPath(eff.Exec, n) {
+				eff.ExecUser = appendUnique(eff.ExecUser, n)
+			}
+			eff.Exec = appendUnique(eff.Exec, n)
 		}
 	}
 	// The extras are now in the list, or exec is unrestricted and they
@@ -259,7 +272,8 @@ func Clip(request Manifest, grant Effective) (eff Effective, ungranted []string)
 // Intersect combines two effective policies for a run that touches both
 // skills: writes ∩, reads ∩ (nil is the identity), env ∩, exec ∩,
 // network = min, deny ∪, scripts ∪, AutoAllow only if both allow,
-// ProjectScoped ∪, RequestScoped ∪.
+// ProjectScoped ∪, RequestScoped ∪, ExecUser ∪ (kept for programs the
+// result's list holds).
 func Intersect(a, b Effective) Effective {
 	var out Effective
 	for _, s := range a.Scripts {
@@ -311,6 +325,13 @@ func Intersect(a, b Effective) Effective {
 	}
 	if !out.ExecAny && out.Exec == nil {
 		out.Exec = []string{}
+	}
+	// A program either side holds only because of the user's override still
+	// runs only because of it.
+	for _, p := range out.Exec {
+		if containsPath(a.ExecUser, p) || containsPath(b.ExecUser, p) {
+			out.ExecUser = appendUnique(out.ExecUser, p)
+		}
 	}
 
 	out.Env = []string{}

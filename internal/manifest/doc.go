@@ -51,7 +51,9 @@
 //     an omitted exec from an explicit `exec: any`. If both are lists the
 //     result is the intersection and missing paths become "exec: <path>".
 //     Whenever the result is a list, the grant's ExecExtra (the programs of
-//     `watchdeck allow <skill> --exec`, user file only) is added to it.
+//     `watchdeck allow <skill> --exec`, user file only) is added to it, and
+//     the ones the request did not list are marked in ExecUser: `run`
+//     refuses a marked program that the sandboxed script could change.
 //   - Env: request ⊆ grant kept, extras become "env: NAME". An omitted env
 //     inherits the grant's.
 //   - Tools and Notes are the prose half of the manifest; they are parsed
