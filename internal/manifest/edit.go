@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -35,7 +36,8 @@ type Edit struct {
 	// Home, when set, is the user's real home directory. Apply then also
 	// refuses a write/read entry that reaches a built-in deny path through
 	// its absolute spelling (/Users/me/.ssh) or a symlink, not only through
-	// ~/.ssh. Not an edit field: Empty ignores it. "" skips the check.
+	// ~/.ssh, and an exec edit takes ~/x and /Users/me/x as one program
+	// (sameExec). Not an edit field: Empty ignores it. "" skips both.
 	Home string
 }
 
@@ -140,8 +142,8 @@ func Apply(o Overrides, skill string, e Edit) (out Overrides, changed bool, err 
 	if len(blk.Env) == 0 {
 		blk.Env = nil
 	}
-	blk.Exec, changed = addExec(blk.Exec, e.AddExec, changed)
-	blk.Exec, changed = removeExec(blk.Exec, e.RemoveExec, changed)
+	blk.Exec, changed = addExec(blk.Exec, e.AddExec, e.Home, changed)
+	blk.Exec, changed = removeExec(blk.Exec, e.RemoveExec, e.Home, changed)
 	if e.Caches != nil && blk.Caches != *e.Caches {
 		blk.Caches = *e.Caches
 		changed = true
@@ -266,12 +268,12 @@ func addPaths(list, add []string, changed bool) ([]string, bool) {
 	return list, changed
 }
 
-// addExec appends each new program unless an equal path, compared after
-// normalisation, is already present. Nothing is rooted at ${CWD}: the strict
-// parse in Apply refuses a relative entry.
-func addExec(list, add []string, changed bool) ([]string, bool) {
+// addExec appends each new program unless the same program is already
+// present (sameExec). Nothing is rooted at ${CWD}: the strict parse in Apply
+// refuses a relative entry.
+func addExec(list, add []string, home string, changed bool) ([]string, bool) {
 	for _, p := range add {
-		if !containsPath(list, p) {
+		if !slices.ContainsFunc(list, func(x string) bool { return sameExec(x, p, home) }) {
 			list = append(list, p)
 			changed = true
 		}
@@ -279,14 +281,13 @@ func addExec(list, add []string, changed bool) ([]string, bool) {
 	return list, changed
 }
 
-// removeExec drops every entry equal to one of rm after normalisation. An
-// emptied list becomes nil.
-func removeExec(list, rm []string, changed bool) ([]string, bool) {
+// removeExec drops every entry that names the same program as one of rm
+// (sameExec). An emptied list becomes nil.
+func removeExec(list, rm []string, home string, changed bool) ([]string, bool) {
 	for _, p := range rm {
-		n := normPath(p)
 		kept := list[:0:0]
 		for _, x := range list {
-			if normPath(x) == n {
+			if sameExec(x, p, home) {
 				changed = true
 				continue
 			}
@@ -298,6 +299,29 @@ func removeExec(list, rm []string, changed bool) ([]string, bool) {
 		return nil, changed
 	}
 	return list, changed
+}
+
+// sameExec reports whether two exec entries name one program: equal after
+// normalisation (~ and ${HOME} are one spelling), or, with the person's
+// home given, equal once ~ is spelled as that home. An unquoted
+// `--remove-exec ~/x` reaches the program with the shell's expansion, so an
+// entry stored as ~/x must match <home>/x, and the other way round.
+func sameExec(a, b, home string) bool {
+	na, nb := normPath(a), normPath(b)
+	if na == nb {
+		return true
+	}
+	if home == "" {
+		return false
+	}
+	h := path.Clean(home)
+	expand := func(n string) string {
+		if n == "~" || strings.HasPrefix(n, "~/") {
+			return path.Clean(h + n[1:])
+		}
+		return n
+	}
+	return expand(na) == expand(nb)
 }
 
 // removePaths drops every entry equal to one of rm after normalisation. An

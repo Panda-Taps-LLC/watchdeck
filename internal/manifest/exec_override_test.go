@@ -292,6 +292,44 @@ func TestApplyExecEdit(t *testing.T) {
 	}
 }
 
+// TestExecEditHomeSpellings: with the person's home in the edit, an entry
+// stored under ~ is removed by the same path spelled with the home (what an
+// unquoted `--remove-exec ~/...` reaches the program as), and the other way
+// round; adding a program in the other spelling is no change. Without a
+// home only the normalised spellings (~ and ${HOME}) match.
+func TestExecEditHomeSpellings(t *testing.T) {
+	const home = "/home/me"
+	tilde := Overrides{Skills: map[string]Override{"pdf": {Exec: []string{"~/.pyenv/shims/python3", "/usr/bin/env"}}}}
+	for _, h := range []string{home, home + "/"} {
+		o, changed, err := Apply(tilde, "pdf", Edit{RemoveExec: []string{home + "/.pyenv/shims/python3"}, Home: h})
+		if err != nil || !changed || !reflect.DeepEqual(o.Skills["pdf"].Exec, []string{"/usr/bin/env"}) {
+			t.Errorf("home %q: ~ entry by its expanded spelling: changed=%v err=%v exec=%q", h, changed, err, o.Skills["pdf"].Exec)
+		}
+	}
+	abs := Overrides{Skills: map[string]Override{"pdf": {Exec: []string{home + "/bin/py"}}}}
+	if o, changed, err := Apply(abs, "pdf", Edit{RemoveExec: []string{"~/bin/py"}, Home: home}); err != nil || !changed || len(o.Skills) != 0 {
+		t.Errorf("expanded entry by its ~ spelling: changed=%v err=%v skills=%+v", changed, err, o.Skills)
+	}
+	if o, changed, err := Apply(abs, "pdf", Edit{RemoveExec: []string{"${HOME}/bin/py"}, Home: home}); err != nil || !changed || len(o.Skills) != 0 {
+		t.Errorf("expanded entry by its ${HOME} spelling: changed=%v err=%v skills=%+v", changed, err, o.Skills)
+	}
+	// Adding the other spelling of a listed program is no change.
+	if _, changed, err := Apply(tilde, "pdf", Edit{AddExec: []string{home + "/.pyenv/shims/python3"}, Home: home}); err != nil || changed {
+		t.Errorf("add the expanded spelling: changed=%v err=%v", changed, err)
+	}
+	if _, changed, err := Apply(abs, "pdf", Edit{AddExec: []string{"~/bin/py"}, Home: home}); err != nil || changed {
+		t.Errorf("add the ~ spelling: changed=%v err=%v", changed, err)
+	}
+	// Without a home the two spellings are two programs; a path that only
+	// starts like the home is another program either way.
+	if _, changed, err := Apply(tilde, "pdf", Edit{RemoveExec: []string{home + "/.pyenv/shims/python3"}}); err != nil || changed {
+		t.Errorf("no home: changed=%v err=%v", changed, err)
+	}
+	if _, changed, err := Apply(abs, "pdf", Edit{RemoveExec: []string{"~/bin/py"}, Home: "/home/m"}); err != nil || changed {
+		t.Errorf("another home: changed=%v err=%v", changed, err)
+	}
+}
+
 // TestAllowCommandExec: the CLI line for an exec edit, flags in the
 // documented order.
 func TestAllowCommandExec(t *testing.T) {
