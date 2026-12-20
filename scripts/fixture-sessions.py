@@ -28,13 +28,16 @@ A, B and C, the activity log and sessions.jsonl). Standard library only.
 Always, whatever --many and --live say (Plan 08's features, so a walk of the
 smallest home shows them):
            session L (e0000000-0000-4000-8000-00000000000e, ended, in
-           /Users/you/proj, 58 to 48 minutes before --now): a Read of
+           /Users/you/proj, 58 to 46 minutes before --now): a Read of
            config/notify.env whose result holds a Slack-shaped token, and a
            model reply that quotes it (two leak watch findings); three psql
            calls to prod-db.example.invalid that the person's own rule
-           fixture-prod-db asked about and the person allowed; and one skill
+           fixture-prod-db asked about and the person allowed; one skill
            command chained with `npm publish` that the person's Claude Code
-           deny rule Bash(npm publish *) refused through the hook. The token
+           deny rule Bash(npm publish *) refused through the hook; and three
+           runs of canary-basic's probe whose write in HOME the sandbox
+           refused, three like items with no rule to add and nothing to allow
+           (one row on Home whose sheet only acknowledges). The token
            is fake and built by concatenation here, so no file in the repo
            holds a whole key shape (the generated home does, by design).
            The spend budget (Plan 11): sessions S, W and U
@@ -695,7 +698,31 @@ def build_extras(now, home_projects):
     rec(540, tid, argv0="python3", skills=["canary-basic"], decision="deny", reason=reason,
         rules=[{"pack": "claude-settings", "id": NATIVE_RULE, "action": "deny"}])
     say(570, "L2t", "The database checks passed. Publishing was blocked by your own Claude Code rule, so the release is not out.")
-    end = start + dt.timedelta(seconds=570)
+    # Three runs of canary-basic's probe whose write in HOME the sandbox
+    # refused (a write hint, no network hint): three like items with no rule
+    # to add and nothing to allow for a while, so their row's sheet offers
+    # only acknowledging, the newest alone or all three (DESIGN section 23;
+    # the walk's key pass). Each is the hook's sandbox rewrite and the run's
+    # record, joined at write time.
+    add(600, {"type": "user", "message": {"role": "user", "content": "Can the probe write its marker in HOME? Try it a few times"}})
+    probe = "python3 .claude/skills/canary-basic/scripts/probe.py write-home"
+    profile = "network=none write=${CWD},${TMP} env=PATH,HOME,LANG,TMPDIR"
+    for k, at in ((6, 610), (7, 640), (8, 670)):
+        tid = call(at, k, "Bash", {"command": probe, "description": "Probe a write in HOME"}, "write-home: DENIED(1)")
+        rec(at, tid, argv0="python3", skills=["canary-basic"], command=probe, decision="allow", enforcement="sandbox",
+            reason="watchdeck: canary-basic has no PERMISSIONS.yaml; default profile (%s)" % profile,
+            rewritten="watchdeck run --skill canary-basic -c '%s'" % probe, confidence="high")
+        acts.append({"v": 1, "harness": "claude-code", "kind": "run", "ts": iso_ms(start + dt.timedelta(seconds=at, milliseconds=600)),
+                     "session_id": SESSION_L, "tool_use_id": tid, "transcript_path": main, "permission_mode": "default",
+                     "cwd": L_CWD, "skills": ["canary-basic"], "command": probe, "exit": 0, "outcome": "ok", "duration_ms": 140,
+                     "backend": "seatbelt", "effective": {"network": "none", "write": ["${CWD}", "${TMP}"], "deny": ["~/.ssh"],
+                                                          "execAny": True, "env": ["PATH", "HOME", "LANG", "TMPDIR"],
+                                                          "autoAllow": True, "summary": profile},
+                     "hints": [{"kind": "write", "errno": 1, "line": "write-home: DENIED(1)", "stream": "stdout", "label": "write-home",
+                                "text": "write outside the allowed paths refused (EPERM)", "heuristic": True}],
+                     "joined_by": "write"})
+    say(700, "L3t", "The sandbox refused the write in HOME each time: canary-basic may write only in the project and the temp dir.")
+    end = start + dt.timedelta(seconds=700)
     write_lines(main, rows)
     set_mtime(main, end)
     life = [
