@@ -2911,7 +2911,7 @@ Section 21 is what the release adds, with the shell parser update in its "Shell 
 
 ## 23. After v0.3.0: `allow --exec`, like items in Needs you, `watchdeck diff`, and a run in a Linux container (2026-12-18)
 
-Four changes on one branch, not released. Everything in this section was built and run on 2026-12-18 in a Linux container (amd64, kernel 6.18, Go 1.27.2, bubblewrap 0.9.0 from the distribution, the process running as root). That is not a developer's desktop and not a Mac: no Seatbelt test ran.
+Four changes, not released. They were first built and run on 2026-12-18 in a Linux container (amd64, kernel 6.18, Go 1.27.2, bubblewrap 0.9.0 from the distribution, the process running as root), where no Seatbelt test could run. A review on 2026-12-20 found problems in each of the three features; they were fixed and reviewed again on a Mac (darwin arm64, macOS 27.2, Go 1.27.2), where the Seatbelt tests ran, and each subsection below says what changed after that review and what ran where. On that Mac the whole suite, staticcheck for darwin and linux, the plugin tests, the installer, release and budget script tests, the route walk, the keyboard walk and the axe runs passed on the merged branch (2026-12-20). Since then nothing has run on Linux beyond `GOOS=linux go vet` and staticcheck, except what CI runs.
 
 ### `allow --exec`
 
