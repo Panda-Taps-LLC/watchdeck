@@ -187,7 +187,8 @@ func TestAllowExecWarnsHere(t *testing.T) {
 			t.Errorf("%q: exit %d", args, code)
 		}
 		if !strings.Contains(errb, "warning: --exec \""+args[2]+"\" is in, or leads into, the current directory or a temp dir") ||
-			!strings.Contains(errb, `realpath "$(command -v python3)"`) {
+			!strings.Contains(errb, `realpath "$(command -v python3)"`) ||
+			!strings.Contains(errb, "Resources/Python.app/Contents/MacOS/Python") {
 			t.Errorf("%q: no warning: %q", args, errb)
 		}
 	}
@@ -201,5 +202,49 @@ func TestAllowExecWarnsHere(t *testing.T) {
 	errb := stderrOf(t, func() { cmdAllow([]string{"pdf", "--exec", "/usr/bin/env"}) })
 	if strings.Contains(errb, "warning") {
 		t.Errorf("a program outside warned: %q", errb)
+	}
+}
+
+// TestAllowExecHomeIsNotHere: run from the home directory, or from a
+// directory above it, allow --exec does not count the current directory.
+// A terminal usually starts in home, and every program under ~ (what
+// `pyenv which python3` prints, say) would warn there. A run from home
+// warns about its own working directory, and the sandbox refuses a run
+// from above home. From a project under home, a program in that project
+// still warns and one elsewhere under home does not.
+func TestAllowExecHomeIsNotHere(t *testing.T) {
+	newTestEnv(t)
+	// Home outside every temp dir, so only the current directory can warn.
+	home, err := os.MkdirTemp("/var/tmp", "watchdeck-allow-home-")
+	if err != nil {
+		t.Skipf("no /var/tmp: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(proj, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	py := filepath.Join(home, ".pyenv", "versions", "3.12.1", "bin", "python3")
+	for _, c := range []struct {
+		dir, exec string
+		warn      bool
+	}{
+		{home, py, false},
+		{home, "~/bin/py", false},
+		{filepath.Dir(home), py, false},
+		{proj, py, false},
+		{proj, filepath.Join(proj, "tool"), true},
+		{proj, "~/proj/tool", true},
+	} {
+		t.Chdir(c.dir)
+		var code int
+		errb := stderrOf(t, func() { code = cmdAllow([]string{"pdf", "--exec", c.exec}) })
+		if code != 0 {
+			t.Errorf("from %s, --exec %s: exit %d: %q", c.dir, c.exec, code, errb)
+		}
+		if got := strings.Contains(errb, "warning"); got != c.warn {
+			t.Errorf("from %s, --exec %s: warned %v, want %v: %q", c.dir, c.exec, got, c.warn, errb)
+		}
 	}
 }
