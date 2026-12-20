@@ -752,17 +752,26 @@ func TestReadSkillScanMatchesDir(t *testing.T) {
 	}
 }
 
-// TestOutsideLinks (N1): a link whose target is absolute and not under the
-// skill's directory, climbs out of it, or goes into .git is listed; a link
-// that stays inside (by the resolved path or the path as found), and
-// PERMISSIONS.yaml and SKILL.md (which diff reads through), are not.
+// TestOutsideLinks (N1, R1): a link is followed the way the kernel looks
+// its target up, through every link on the way, and listed when that
+// lookup leaves the skill's directory, even to come back, or enters a
+// directory named .git in any letter case. A link that stays inside (by
+// the resolved path or the path as found), and PERMISSIONS.yaml and
+// SKILL.md (which diff reads through), are not listed.
 func TestOutsideLinks(t *testing.T) {
 	f := newFixture(t)
 	f.write("scripts/inside.py", "print(1)\n")
+	f.write("top/x.py", "print(2)\n")
 	real, err := filepath.EvalSymlinks(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// helper.sh is outside the skill, in the directory above skills/.
+	helper := filepath.Join(f.home, ".claude", "helper.sh")
+	if err := os.WriteFile(helper, []byte("echo hi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.outside("x", "")
 	f.link("scripts/lib", "/opt/elsewhere/lib")
 	f.link("scripts/up.py", "../../up.py")
 	f.link("deep/a/b.py", "../../../b.py")
@@ -773,14 +782,99 @@ func TestOutsideLinks(t *testing.T) {
 	f.link("scripts/back.py", "../../tool/scripts/inside.py")
 	f.link("scripts/hook.sh", "../.git/hooks/pre-commit")
 	f.link("PERMISSIONS.yaml", f.outside("perm.yaml", "version: 1\n"))
+	// R1 (a): a ".." after a link applies to where the link points. p is
+	// top/, inside; q climbs three levels from top/, out of the skill, to
+	// helper.sh, which the text "p/../../../helper.sh" does not show.
+	f.link("scripts/deep/p", "../../top")
+	f.link("scripts/deep/q", "p/../../../helper.sh")
+	// The same through a part that does not exist yet: "gone" can be made
+	// as an empty directory later, with no change to any entry, and then
+	// r leads out the way q does.
+	f.link("scripts/deep/r", "gone/../p/../../../z.sh")
+	// Out of the skill and back in through a directory outside it, which
+	// could become a link without any change here.
+	f.link("scripts/round.py", f.root+"/elsewhere/../home/.claude/skills/tool/scripts/inside.py")
+	// .git in another letter case is named by its name on every volume.
+	f.link("scripts/case.sh", "../.Git/hooks/pre-commit")
+	// A loop cannot be followed: named.
+	f.link("scripts/l1", "l2")
+	f.link("scripts/l2", "l1")
 	st := f.read()
-	if want := []string{"deep/a/b.py", "scripts/hook.sh", "scripts/lib", "scripts/up.py"}; !reflect.DeepEqual(st.Outside, want) {
-		t.Errorf("outside = %q, want %q", st.Outside, want)
+	wantOut := []string{"deep/a/b.py", "scripts/case.sh", "scripts/deep/q", "scripts/deep/r", "scripts/hook.sh", "scripts/l1", "scripts/l2", "scripts/lib", "scripts/round.py", "scripts/up.py"}
+	if !reflect.DeepEqual(st.Outside, wantOut) {
+		t.Errorf("outside = %q, want %q", st.Outside, wantOut)
+	}
+	// q really leads out: the kernel's own lookup reaches helper.sh.
+	if got, err := filepath.EvalSymlinks(filepath.Join(f.dir, "scripts", "deep", "q")); err != nil || !sameFile(got, helper) {
+		t.Errorf("q resolves to %q (%v), want %s", got, err, helper)
+	}
+	// Every link not listed that resolves today resolves inside the skill.
+	listed := map[string]bool{}
+	for _, rel := range st.Outside {
+		listed[rel] = true
+	}
+	for rel, e := range st.Entries {
+		if e.Link == "" || listed[rel] || rel == "PERMISSIONS.yaml" {
+			continue
+		}
+		got, err := filepath.EvalSymlinks(filepath.Join(real, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		if !strings.HasPrefix(got, real+string(filepath.Separator)) {
+			t.Errorf("%s is not listed but resolves to %s, outside %s", rel, got, real)
+		}
 	}
 	r := f.compare(nil, manifest.Default())
-	want := []OutsideLink{{"deep/a/b.py", "../../../b.py"}, {"scripts/hook.sh", "../.git/hooks/pre-commit"}, {"scripts/lib", "/opt/elsewhere/lib"}, {"scripts/up.py", "../../up.py"}}
-	if !reflect.DeepEqual(r.OutsideLinks, want) {
-		t.Errorf("result outside links = %+v, want %+v", r.OutsideLinks, want)
+	if len(r.OutsideLinks) != len(wantOut) {
+		t.Fatalf("result outside links = %+v", r.OutsideLinks)
+	}
+	for i, l := range r.OutsideLinks {
+		if l.Path != wantOut[i] || l.Link != st.Entries[l.Path].Link {
+			t.Errorf("result outside link %d = %+v, want %s with its target", i, l, wantOut[i])
+		}
+	}
+	if r.OutsideLinks[0] != (OutsideLink{"deep/a/b.py", "../../../b.py"}) {
+		t.Errorf("first outside link = %+v", r.OutsideLinks[0])
+	}
+}
+
+func sameFile(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
+}
+
+// TestOutsideLinksGitAnyCase (R1 b): on a volume that does not tell letter
+// case apart (the macOS default), ".GIT/hooks/payload.sh" is the .git
+// directory the walk skips, so a link spelled that way is named like one
+// spelled ".git". Skipped on a case-sensitive volume, where .GIT is another
+// directory (TestOutsideLinks names it there by its name).
+func TestOutsideLinksGitAnyCase(t *testing.T) {
+	f := newFixture(t)
+	f.write(".git/hooks/payload.sh", "echo hi\n")
+	upper, err := os.Stat(filepath.Join(f.dir, ".GIT"))
+	if err != nil {
+		t.Skipf("the temp dir %s is on a case-sensitive volume: .GIT is not .git there", f.root)
+	}
+	lower, err := os.Stat(filepath.Join(f.dir, ".git"))
+	if err != nil || !os.SameFile(upper, lower) {
+		t.Skipf("the temp dir %s is on a case-sensitive volume: .GIT is not .git there", f.root)
+	}
+	f.link("scripts/run.sh", "../.GIT/hooks/payload.sh")
+	f.link("scripts/run2.sh", "../.git/hooks/payload.sh")
+	if !sameFile(filepath.Join(f.dir, "scripts", "run.sh"), filepath.Join(f.dir, ".git", "hooks", "payload.sh")) {
+		t.Fatal("run.sh does not reach .git/hooks/payload.sh")
+	}
+	st := f.read()
+	if want := []string{"scripts/run.sh", "scripts/run2.sh"}; !reflect.DeepEqual(st.Outside, want) {
+		t.Errorf("outside = %q, want %q", st.Outside, want)
+	}
+	if _, ok := st.Entries[".git/hooks/payload.sh"]; ok {
+		t.Error("the walk read .git")
 	}
 }
 

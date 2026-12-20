@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/inventory"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
@@ -28,6 +27,12 @@ const (
 	MaxTreeBytes = 256 << 20
 	// MaxFileBytes caps one file. A larger file is named in State.Over.
 	MaxFileBytes = 32 << 20
+	// MaxLinkSteps caps the path parts looked at to follow all the links of
+	// one skill (linkCheck).
+	MaxLinkSteps = 1_000_000
+	// MaxLinkHops caps the links followed to look one link up, as the
+	// kernel caps a lookup. A link past it is listed in State.Outside.
+	MaxLinkHops = 40
 )
 
 // The bounds in force; tests lower them.
@@ -35,6 +40,7 @@ var (
 	maxEntries   = MaxEntries
 	maxTreeBytes = int64(MaxTreeBytes)
 	maxFileBytes = int64(MaxFileBytes)
+	maxLinkSteps = MaxLinkSteps
 )
 
 // Entry is one thing in a skill's tree that is not a directory. Exactly
@@ -86,11 +92,12 @@ type State struct {
 	// Hits is what the static scan finds, as scan.Dir would.
 	Hits []scan.Hit
 
-	// Outside lists, sorted, the links in Entries whose target is not in
-	// what this read covers: out of the skill's directory (resolved or as
-	// found), or into a .git directory. PERMISSIONS.yaml and SKILL.md are
-	// not in it; they are read through. diff compares such a link by its
-	// target only, so it names them.
+	// Outside lists, sorted, the links in Entries that lead out of what
+	// this read covers (linkCheck): followed as the kernel looks their
+	// target up, they leave the skill's directory, even to come back, or
+	// enter a .git directory, or cannot be followed. PERMISSIONS.yaml and
+	// SKILL.md are not in it; they are read through. diff compares such a
+	// link by its target only, so it names them.
 	Outside []string
 }
 
@@ -110,7 +117,7 @@ func ReadSkill(root string) (State, error) {
 	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
 		return State{}, errors.New("its directory cannot be read")
 	}
-	r := reader{real: real, st: State{Entries: map[string]Entry{}}}
+	r := reader{real: real, st: State{Entries: map[string]Entry{}}, gits: map[fileID]bool{}}
 	if err := r.walk(); err != nil {
 		return State{}, err
 	}
@@ -118,12 +125,7 @@ func ReadSkill(root string) (State, error) {
 	if err := r.readSkillMD(); err != nil {
 		return State{}, err
 	}
-	for rel, e := range r.st.Entries {
-		if e.Link != "" && rel != "PERMISSIONS.yaml" && rel != "SKILL.md" && unread(real, found, rel, e.Link) {
-			r.st.Outside = append(r.st.Outside, rel)
-		}
-	}
-	sort.Strings(r.st.Outside)
+	r.checkLinks(found)
 	scan.Sort(r.st.Hits)
 	r.st.Fingerprint = fingerprint(r.st)
 	return r.st, nil
@@ -133,6 +135,36 @@ type reader struct {
 	real  string
 	st    State
 	total int64
+	// gits are the .git directories the walk skipped.
+	gits map[fileID]bool
+}
+
+// checkLinks lists in State.Outside every link but PERMISSIONS.yaml and
+// SKILL.md that leads out of what the read covers. A skill whose links take
+// more than maxLinkSteps to follow is past a bound.
+func (r *reader) checkLinks(found string) {
+	if r.st.Over != "" {
+		return
+	}
+	var links []string
+	for rel, e := range r.st.Entries {
+		if e.Link != "" && rel != "PERMISSIONS.yaml" && rel != "SKILL.md" {
+			links = append(links, rel)
+		}
+	}
+	sort.Strings(links)
+	c := linkCheck{real: r.real, homes: [2]string{r.real, found}, gits: r.gits}
+	for _, rel := range links {
+		out, err := c.leaves(rel, r.st.Entries[rel].Link)
+		if err != nil {
+			r.over(fmt.Sprintf("its links take more than %d steps to follow", maxLinkSteps))
+			r.st.Outside = nil
+			return
+		}
+		if out {
+			r.st.Outside = append(r.st.Outside, rel)
+		}
+	}
 }
 
 // over records the first bound the read passed.
@@ -156,6 +188,15 @@ func (r *reader) walk() error {
 		}
 		if d.IsDir() {
 			if p != r.real && d.Name() == ".git" {
+				// Not read; kept so that a link into it under another
+				// spelling is still named (linkCheck).
+				info, err := d.Info()
+				if err != nil {
+					return fmt.Errorf("%s cannot be read", rel)
+				}
+				if id, ok := idOf(info); ok {
+					r.gits[id] = true
+				}
 				return fs.SkipDir
 			}
 			return nil
@@ -284,33 +325,6 @@ func mib(n int64) string {
 		return fmt.Sprintf("%d MiB", n>>20)
 	}
 	return fmt.Sprintf("%d bytes", n)
-}
-
-// unread says whether the link at rel (below real) with target as written
-// points at something the read does not cover: a path, joined and cleaned
-// without following links, that is under neither real nor found (the
-// directory as discovery found it), or that is inside a .git directory. A
-// link that stays inside but passes through another link is named by that
-// link's own entry.
-func unread(real, found, rel, target string) bool {
-	abs := filepath.Clean(target)
-	if !filepath.IsAbs(target) {
-		abs = filepath.Join(real, filepath.FromSlash(path.Dir(rel)), target)
-	}
-	for _, root := range []string{real, found} {
-		if abs == root {
-			return false
-		}
-		if inner, ok := strings.CutPrefix(abs, root+string(filepath.Separator)); ok {
-			for _, part := range strings.Split(filepath.ToSlash(inner), "/") {
-				if part == ".git" {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return true
 }
 
 // linkTarget is the target of p when p is a symlink, else "".
