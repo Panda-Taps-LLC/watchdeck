@@ -13,7 +13,9 @@
 //      that opens the item's decision sheet (openSheet): a <dialog> with
 //      For (Always, This session, An hour), Rule (the item's fixes) and
 //      Where (Everywhere, Only in <project>) popups, the file line, the
-//      lesser actions "Just acknowledge" and "Don't show this again", and
+//      lesser actions "Just acknowledge" ("Acknowledge all N" on a row of
+//      several like items, which the server groups: needRows) and "Don't
+//      show this again", and
 //      one filled button whose label follows the choice. The sheet is the
 //      confirmation: it names the file, then POSTs /api/needs/<id>
 //      (add_rule with fix and scope, allow with for, acknowledge or
@@ -87,29 +89,21 @@ function authTag(word) {
 }
 
 /**
- * groupNeeds(items): the rows of Needs you. Items that share a signature
- * (the same kind, subject and reason; a budget item has none) are one
- * row: its newest item (it), how many there are (n), their ids and their
- * projects. The order is the list's, newest first, each row where its
- * newest item was.
+ * needRows(items): the rows of Needs you. The server groups the items that
+ * are the same thing (GET /api/needs, rulebook.GroupLike; never a budget
+ * item or a leak): the newest of a row carries group (every id of the row,
+ * newest first, and the projects), the others name it in under and are
+ * not drawn. A row is its newest item (it), how many it stands for (n),
+ * their ids and their projects, in the list's order.
  */
-function groupNeeds(items) {
-  const rows = [];
-  const by = new Map();
-  for (const it of items || []) {
-    const key = it.signature || "";
-    let row = key ? by.get(key) : null;
-    if (!row) {
-      row = { it, n: 0, ids: [], projects: [] };
-      rows.push(row);
-      if (key) by.set(key, row);
-    }
-    row.n += 1;
-    row.ids.push(it.id);
-    const p = it.project || "";
-    if (!row.projects.includes(p)) row.projects.push(p);
-  }
-  return rows;
+function needRows(items) {
+  return (items || [])
+    .filter((it) => !it.under)
+    .map((it) => {
+      const g = it.group;
+      if (g && (g.ids || []).length > 1) return { it, n: g.ids.length, ids: g.ids, projects: g.projects || [] };
+      return { it, n: 1, ids: [it.id], projects: it.project ? [it.project] : [] };
+    });
 }
 
 /**
@@ -368,13 +362,14 @@ function homePage() {
 
   /**
    * write(item, action, arg): one write from the sheet: add_rule (arg:
-   * {fix, scope}), allow (arg: "session" | "1h"), acknowledge (arg:
-   * {group: n} for a row of n like items, which closes them all) or
-   * dismiss. Returns the toast's sentence when the write went through,
-   * else "".
+   * {fix, scope}), allow (arg: "session" | "1h"), acknowledge (arg: {ids},
+   * the ids a row of several like items showed, for "Acknowledge all N")
+   * or dismiss. Returns {msg, gone} when the write went through: the
+   * toast's sentence and the ids that left (those the server closed, else
+   * the item); else null.
    */
   async function write(item, action, arg) {
-    if (data.busy.has(item.id) || data.leaving.has(item.id)) return "";
+    if (data.busy.has(item.id) || data.leaving.has(item.id)) return null;
     data.busy.add(item.id);
     let done = action === "dismiss" ? (item.kind === "leak" ? C.dismissedLeak(!item.tool_use_id) : C.dismissed) : C.acknowledged;
     let body = { action };
@@ -389,20 +384,23 @@ function homePage() {
     } else if (action === "allow") {
       body = { action, for: arg };
       done = item.kind === "budget" ? N.budget.done(arg, (item.budget && item.budget.extra_usd) || "") : C.allowed(arg);
-    } else if (action === "acknowledge" && arg && arg.group > 1) {
-      body = { action, group: true };
-      done = C.acknowledgedMany(arg.group);
+    } else if (action === "acknowledge" && arg && arg.ids) {
+      body = { action, ids: arg.ids };
     }
     const res = await postNeed(item.id, body, (msg) => msg, project);
     data.busy.delete(item.id);
-    if (!res) return "";
+    if (!res) return null;
     if (res.nonce) data.nonce = res.nonce;
     if (res.warning) toast(res.warning, "");
     if (item.kind === "budget") loadBudget(); // a pause shows on today's line
-    // The server closed what was open when it answered, which can be one
-    // more than this page listed: the toast says its number.
-    if (body.group && res.closed > 1) done = C.acknowledgedMany(res.closed);
-    return done;
+    let gone = [item.id];
+    if (body.ids) {
+      // The server closed those of the row's ids still open, never one
+      // listed after this page drew it: the toast says how many went.
+      if ((res.closed_ids || []).length) gone = res.closed_ids;
+      done = gone.length > 1 ? C.acknowledgedMany(gone.length) : C.acknowledged;
+    }
+    return { msg: done, gone };
   }
 
   /** resolved(item, done, ids): after a write: the row fades, the count goes down by the items that went (ids) and Undo is offered. */
@@ -613,8 +611,12 @@ function homePage() {
    */
   function openSheet(it, row) {
     if (sheet || !root) return;
-    // A row of several like items: an acknowledge closes them all.
+    // A row of several like items (the server never groups a budget item or
+    // a leak): its lesser "Acknowledge all N" closes the ids the row shows;
+    // the filled button and Enter acknowledge the newest alone.
     const many = row && row.n > 1 && it.kind !== "budget" ? row.n : 0;
+    // Up to three of the row's projects by name, then how many more.
+    const names = many ? row.projects.map(projName).filter(Boolean) : [];
     const ch = choices(it);
     const proj = projName(it.project);
     const ago = fmt.ago(it.ts);
@@ -625,7 +627,7 @@ function homePage() {
     };
     let done = false;
     let posting = false;
-    const ids = { title: "need-sheet-title", lead: "need-sheet-lead", for: "need-for", rule: "need-rule", where: "need-where" };
+    const ids = { title: "need-sheet-title", lead: "need-sheet-lead", many: "need-sheet-many", for: "need-for", rule: "need-rule", where: "need-where" };
 
     const fixAt = (i) => ch.fixes.find((f) => f.index === i) || null;
     const chosenFix = () => fixAt(st.fix);
@@ -645,7 +647,7 @@ function homePage() {
       const c = choice();
       if (ch.budget) return budgetVerb(it, c === "allow" ? st.for : "");
       if (c === "allow") return N.letThrough;
-      if (c === "ack") return many ? N.ackAll(many) : N.acknowledge;
+      if (c === "ack") return many ? N.ackOne : N.acknowledge;
       const f = chosenFix();
       const action = (f.request && f.request.action) || "deny";
       if (action === "ask") return N.askNext;
@@ -762,8 +764,11 @@ function homePage() {
       replace(form, kids);
       primary.textContent = primaryLabel();
       primary.dataset.choice = choice();
-      // With nothing to add or allow, the filled button acknowledges and the lesser one is only "Don't show this again".
-      ackBtn.hidden = choice() === "ack";
+      // With nothing to add or allow, the filled button acknowledges and the
+      // lesser one is only "Don't show this again"; on a row of several,
+      // "Acknowledge all N" stays beside it, a choice of its own (the filled
+      // button, which takes focus and Enter, acknowledges the newest alone).
+      ackBtn.hidden = choice() === "ack" && !many;
     }
 
     /** submit(): the filled button: a rule, a while, or an acknowledge. */
@@ -771,12 +776,12 @@ function homePage() {
       const c = choice();
       if (c === "rule") return post("add_rule", { fix: st.fix, scope: canProject() ? st.where : "user" });
       if (c === "allow") return post("allow", st.for);
-      return post("acknowledge", many ? { group: many } : undefined);
+      return post("acknowledge"); // the newest alone, on a row of several too
     }
 
-    /** lesser(action): "Just acknowledge" ("Acknowledge all N" on a row of several) or "Don't show this again". */
+    /** lesser(action): "Just acknowledge" ("Acknowledge all N" on a row of several: the ids the row shows) or "Don't show this again". */
     function lesser(action) {
-      return post(action, action === "acknowledge" && many ? { group: many } : undefined);
+      return post(action, action === "acknowledge" && many ? { ids: row.ids } : undefined);
     }
 
     /**
@@ -787,19 +792,18 @@ function homePage() {
     async function post(action, arg) {
       if (posting || done) return;
       setBusy(true);
-      const msg = await write(it, action, arg);
-      if (!msg) {
+      const res = await write(it, action, arg);
+      if (!res) {
         if (!done) setBusy(false);
         return;
       }
       // A write that went through always fades the row and offers Undo,
       // even if the sheet was closed meanwhile (the page was unmounted).
       if (!done) finish(false);
-      // An acknowledge of the row and a dismiss take every like item with
-      // them; a rule or a while answers this one (the refetch shows what
-      // a new rule hides besides).
-      const all = many && (action === "dismiss" || (action === "acknowledge" && arg && arg.group));
-      resolved(it, msg, all ? row.ids : undefined);
+      // A dismiss hides every like item; "Acknowledge all N" takes the ids
+      // the server closed; anything else answers this one (the refetch
+      // shows what a new rule hides besides).
+      resolved(it, res.msg, many && action === "dismiss" ? row.ids : res.gone);
     }
 
     /** finish(focus): close and remove the sheet once; focus the row's button again when asked. */
@@ -822,7 +826,7 @@ function homePage() {
       {
         class: "dialog need-sheet",
         "aria-labelledby": ids.title,
-        "aria-describedby": ids.lead,
+        "aria-describedby": many ? `${ids.lead} ${ids.many}` : ids.lead,
         dataset: { kind: it.kind },
         on: {
           close: () => finish(true),
@@ -845,7 +849,7 @@ function homePage() {
           { class: "need-sheet-text" },
           h("h2", { class: "need-sheet-title", id: ids.title }, sentenceNodes(it, false)), // the lead names the project
           h("p", { class: "need-sheet-lead", id: ids.lead }, N.lead(proj, ago, question), links.length ? " " : null, links),
-          many ? h("p", { class: "src need-sheet-many" }, N.manyNote(many, row.projects.length)) : null,
+          many ? h("p", { class: "src need-sheet-many", id: ids.many }, N.manyNote(many, names.slice(0, 3), Math.max(0, names.length - 3))) : null,
           why ? h("p", { class: "need-sheet-why" }, why) : null,
           form,
         ),
@@ -932,9 +936,10 @@ function homePage() {
 
   /**
    * needRow(row): one sentence, one muted line, one button that opens the
-   * sheet. A row of several like items (groupNeeds) shows its newest, says
-   * how many there are on the muted line, and names the number of projects
-   * in place of one project's name when they come from more than one.
+   * sheet. A row of several like items (needRows) shows its newest, says
+   * how many there are on the muted line and in its button's name, and
+   * names the number of projects in place of one project's name when they
+   * come from more than one.
    */
   function needRow(row) {
     const it = row.it;
@@ -954,7 +959,7 @@ function homePage() {
         h("p", { class: "need-sentence" }, sentenceNodes(it, true, where)),
         h("p", { class: "need-meta", title: `${label} · ${fmt.time(it.ts)}` }, meta),
       ),
-      h("button", { type: "button", class: "btn small need-decide", disabled: busy, "aria-label": N.decideLabel(whatOf(it), ch.verb), on: { click: () => openSheet(it, row) } }, N.decide(ch.verb)),
+      h("button", { type: "button", class: "btn small need-decide", disabled: busy, "aria-label": N.decideLabel(whatOf(it), ch.verb, row.n), on: { click: () => openSheet(it, row) } }, N.decide(ch.verb)),
     );
   }
 
@@ -968,7 +973,7 @@ function homePage() {
     if (data.leaving.size) return;
     if (keepFocus(n.needsBody)) {
       // Leave a focused row alone; the next refresh without focus redraws.
-      const want = new Map(groupNeeds((d && d.items) || []).map((r) => [r.it.id, String(r.n)]));
+      const want = new Map(needRows((d && d.items) || []).map((r) => [r.it.id, String(r.n)]));
       const shown = [...n.needsBody.querySelectorAll("li.home-need")];
       if (shown.length === want.size && shown.every((li) => want.get(li.dataset.id) === li.dataset.count)) return;
     }
@@ -980,7 +985,7 @@ function homePage() {
       replace(n.needsBody, h("p", { class: "muted" }, C.loading));
       return;
     }
-    const items = groupNeeds(d.items || []);
+    const items = needRows(d.items || []);
     const leakOff = d.leak_watch === false ? h("p", { class: "muted" }, C.leakOff) : null;
     if (d.activity_enabled === false) {
       // Leak watch reads transcripts, not the activity log (Plan 08 D4): its items still show.

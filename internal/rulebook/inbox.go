@@ -133,12 +133,20 @@ type Resolution struct {
 	RuleID    string   `json:"rule_id,omitempty"`  // the first of RuleIDs (all an older line has)
 	RuleIDs   []string `json:"rule_ids,omitempty"` // add_rule: every row the add wrote, in order
 	Signature string   `json:"signature,omitempty"`
-	// Through (action acknowledge, with Signature) widens the
-	// acknowledgement to every item of that Signature no newer than this
-	// time (RFC3339Nano): the dashboard's "Acknowledge all" on a row that
-	// stands for several like items (AcknowledgeLike). An item of the
-	// signature that arrives later is listed again, which a dismiss never
-	// allows. An acknowledge without it closes its own id only, as before.
+	// IDs (action acknowledge, with Signature) are the items a group
+	// acknowledge closed: the dashboard's "Acknowledge all N" on a row that
+	// stands for several like items (AcknowledgeLike), ID first. Open hides
+	// exactly these ids while the line is in force; any other item of the
+	// signature is listed, whatever its time. One Undo of ID reopens them
+	// all. A binary that predates the field reads the line as an
+	// acknowledge of ID alone, which lists more, never less.
+	IDs []string `json:"ids,omitempty"`
+	// Through is read only, for lines a build of 2026-12-18 wrote for a
+	// group acknowledge (Signature and Through, no IDs): such a line keeps
+	// hiding the items of its signature stamped no later than Through, so
+	// nothing acknowledged with it reappears. Nothing writes it any more:
+	// a time cut hid like items that were listed only after the
+	// acknowledge (DESIGN section 23).
 	Through string `json:"through,omitempty"`
 	// IntentID is set on an add_rule of an everywhere fix (IntentFor): Undo
 	// then removes the intent the way RemoveIntent does, releasing only its
@@ -196,37 +204,84 @@ func Signature(it Item) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// AcknowledgeLike is the resolution that acknowledges it and every item of
-// open with it's Signature in one line: an acknowledge of it.ID carrying
-// the Signature and, as Through, the newest of their times. n is how many
-// items it closes. One Undo of it.ID reopens them all. A budget item has
-// its own rule for what is open (budget.go) and is refused.
-func AcknowledgeLike(open []Item, it Item) (r Resolution, n int, err error) {
-	if it.Kind == ItemBudget {
-		return Resolution{}, 0, errors.New("rulebook: a budget item is acknowledged alone")
-	}
-	sig := Signature(it)
-	through := it.TS
-	for _, o := range open {
-		if o.Kind == ItemBudget || Signature(o) != sig {
+// MaxGroup is the most items one row of like items stands for (GroupLike)
+// and the most ids one group acknowledge may name (AcknowledgeLike).
+const MaxGroup = 500
+
+// Groupable reports whether it may share a row with like items: every kind
+// but a budget item (it has its own rule for what is open, budget.go) and
+// a leak (each one is its own secret, seen in its own session).
+func Groupable(it Item) bool {
+	return it.Kind != ItemBudget && it.Kind != KindLeak
+}
+
+// GroupLike is the rows of items, listed newest first as Open lists them:
+// the indexes of the items that are one row, in the list's order. Items
+// share a row when both are Groupable and have the same Signature; a row
+// is placed where its newest item is and holds at most MaxGroup items, the
+// next like item starting another row.
+func GroupLike(items []Item) [][]int {
+	rows := [][]int{}
+	filling := map[string]int{} // signature → the row still taking items
+	for i, it := range items {
+		if !Groupable(it) {
+			rows = append(rows, []int{i})
 			continue
 		}
-		n++
-		if o.TS.After(through) {
-			through = o.TS
+		sig := Signature(it)
+		if k, ok := filling[sig]; ok && len(rows[k]) < MaxGroup {
+			rows[k] = append(rows[k], i)
+			continue
+		}
+		filling[sig] = len(rows)
+		rows = append(rows, []int{i})
+	}
+	return rows
+}
+
+// AcknowledgeLike is the resolution of a group acknowledge: the row's item
+// it and the ids the page showed in its row (newest first). It closes
+// it.ID and each of ids that is in open (listed now, not resolved since)
+// and has it's Signature; another id (closed meanwhile, of another
+// signature, unknown, a repeat) is left out, so an item listed after the
+// page was drawn is never closed unseen. closed is what the line closes,
+// it.ID first; the line is an acknowledge of it.ID carrying the Signature
+// and closed as IDs, so one Undo of it.ID reopens exactly those. ids must
+// include it.ID and name at most MaxGroup items; an item that is not
+// Groupable is refused.
+func AcknowledgeLike(open []Item, it Item, ids []string) (r Resolution, closed []string, err error) {
+	switch {
+	case it.Kind == ItemBudget:
+		return Resolution{}, nil, errors.New("rulebook: a budget item is acknowledged alone")
+	case it.Kind == KindLeak:
+		return Resolution{}, nil, errors.New("rulebook: a leak is acknowledged alone")
+	case len(ids) > MaxGroup:
+		return Resolution{}, nil, fmt.Errorf("rulebook: a group acknowledge names at most %d items, not %d", MaxGroup, len(ids))
+	case !containsStr(ids, it.ID):
+		return Resolution{}, nil, errors.New("rulebook: the ids of a group acknowledge must include the item it is for")
+	}
+	sig := Signature(it)
+	like := map[string]bool{}
+	for _, o := range open {
+		if Groupable(o) && Signature(o) == sig {
+			like[o.ID] = true
 		}
 	}
-	if n == 0 {
-		n = 1 // it is not in open: the line still closes it by id
+	closed = []string{it.ID}
+	for _, id := range ids {
+		if like[id] && !containsStr(closed, id) {
+			closed = append(closed, id)
+		}
 	}
-	return Resolution{ID: it.ID, Action: ResolveAcknowledge, Signature: sig, Through: through.UTC().Format(time.RFC3339Nano)}, n, nil
+	return Resolution{ID: it.ID, Action: ResolveAcknowledge, Signature: sig, IDs: closed}, closed, nil
 }
 
 // Open lists the inbox, newest first: items from the activity log since
 // the start (InboxInput.Since) and from the caller's Rejections and Leaks, without
-// the resolved ones, those whose Signature was dismissed, those an
-// acknowledge covers through its Signature and Through (AcknowledgeLike)
-// and those for which a suggested fix is already a rule in Book. Resolutions are
+// the resolved ones, those whose Signature was dismissed, those a group
+// acknowledge names in its IDs (AcknowledgeLike), those an older line's
+// Signature and Through cover (Resolution.Through) and those for which a
+// suggested fix is already a rule in Book. Resolutions are
 // replayed in file order, so an undo cancels the latest earlier
 // resolution of its id (the item reopens, a cancelled dismiss stops
 // suppressing its signature). With the activity log off
@@ -307,13 +362,20 @@ func Open(in InboxInput) ([]Item, error) {
 		return nil, err
 	}
 	dismissed := map[string]bool{}
-	acked := map[string]time.Time{} // signature → the newest Through in force
+	grouped := map[string]bool{}    // ids a group acknowledge in force closed
+	acked := map[string]time.Time{} // signature → the newest Through of an older line in force
 	for _, rs := range live {
 		for _, r := range rs {
 			if r.Action == ResolveDismiss && r.Signature != "" {
 				dismissed[r.Signature] = true
 			}
-			if r.Action == ResolveAcknowledge && r.Signature != "" && r.Through != "" {
+			if r.Action != ResolveAcknowledge {
+				continue
+			}
+			for _, id := range r.IDs {
+				grouped[id] = true
+			}
+			if len(r.IDs) == 0 && r.Signature != "" && r.Through != "" {
 				if t, err := time.Parse(time.RFC3339Nano, r.Through); err == nil && t.After(acked[r.Signature]) {
 					acked[r.Signature] = t
 				}
@@ -327,7 +389,7 @@ func Open(in InboxInput) ([]Item, error) {
 	out := make([]Item, 0, len(byID))
 	for _, it := range byID {
 		sig := Signature(it)
-		if len(live[it.ID]) > 0 || dismissed[sig] {
+		if len(live[it.ID]) > 0 || grouped[it.ID] || dismissed[sig] {
 			continue
 		}
 		if t, ok := acked[sig]; ok && !it.TS.After(t) {

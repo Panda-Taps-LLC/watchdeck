@@ -146,12 +146,24 @@ export const COPY = {
       // from more than one project the sentence says "in 3 projects".
       metaMany: (label, ago, n) => `${label}, ${ago} · ${n} times`,
       projects: (k) => `${k} projects`,
-      manyNote: (n, k) => (k > 1 ? `${n} of the same thing are open, in ${k} projects. This is the newest.` : `${n} of the same thing are open. This is the newest.`),
+      // The sheet of such a row: how many, and when they come from more
+      // than one project, up to three of them by name (names) and how many
+      // more (more).
+      manyNote: (n, names, more) => {
+        let where = "";
+        if (more > 0) where = `${names.join(", ")} and ${more} more`;
+        else if (names.length > 1) where = `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+        return `${n} of the same thing are open${where ? `, in ${where}` : ""}. This is the newest.`;
+      },
+      // Its lesser button closes them all; its filled button, the one Enter
+      // presses, only the newest.
       ackAll: (n) => `Acknowledge all ${n}`,
+      ackOne: "Acknowledge this one",
       // The row's one button: the sheet's default choice, with an ellipsis
-      // because a sheet follows. Its label for assistive tech names the item.
+      // because a sheet follows. Its label for assistive tech names the item
+      // and, for a row of several, how many.
       decide: (verb) => `${verb}…`,
-      decideLabel: (what, verb) => `Decide on ${what}: ${verb}`,
+      decideLabel: (what, verb, n = 1) => (n > 1 ? `Decide on ${what}, ${n} times: ${verb}` : `Decide on ${what}: ${verb}`),
       // The sheet.
       lead: (proj, ago, question) => `${proj ? `In ${proj}, ` : ""}${ago}. ${question}`,
       question: ({ fix, allow, leak }) => {

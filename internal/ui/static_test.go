@@ -385,7 +385,7 @@ func TestHomeWiresLeaksAndAllow(t *testing.T) {
 		// focus inside it), a write that went through is never dropped, and
 		// Escape cannot close the sheet while its write is in flight.
 		`if (!done) finish(false);`,
-		`resolved(it, msg, all ? row.ids : undefined);`,
+		`resolved(it, res.msg, many && action === "dismiss" ? row.ids : res.gone);`,
 		`if (posting) return;`,
 	} {
 		if !strings.Contains(home, want) {
@@ -534,10 +534,14 @@ func TestSkillPageTimedGrantsHaveNoRemove(t *testing.T) {
 	}
 }
 
-// TestHomeGroupsLikeNeeds: Needs you shows items that share a signature as
-// one row (groupNeeds), a budget item never among them; the row says how
-// many, its sheet acknowledges them all with one write (group: true), and
-// the list drops every id the write closed. Every string is COPY's.
+// TestHomeGroupsLikeNeeds: Needs you draws the rows the server grouped
+// (GET /api/needs: group on a row's newest, under on the rest, pinned by
+// TestNeedsGroupAcknowledge); the page does no grouping of its own. The
+// row says how many on its line and in its button's name; the sheet's
+// lesser "Acknowledge all N" posts the ids the row showed, while the
+// filled button (focused, pressed by Enter) acknowledges the newest
+// alone; the note naming up to three projects describes the dialog; the
+// list drops the ids the server says it closed. Every string is COPY's.
 func TestHomeGroupsLikeNeeds(t *testing.T) {
 	read := func(name string) string {
 		b, err := StaticFS.ReadFile("static/" + name)
@@ -548,14 +552,29 @@ func TestHomeGroupsLikeNeeds(t *testing.T) {
 	}
 	home, copyJS := read("home.js"), read("copy.js")
 	for _, want := range []string{
-		`function groupNeeds(items) {`,
-		`const key = it.signature || "";`,
-		`const items = groupNeeds(d.items || []);`,
+		`function needRows(items) {`,
+		`.filter((it) => !it.under)`,
+		`if (g && (g.ids || []).length > 1) return { it, n: g.ids.length, ids: g.ids, projects: g.projects || [] };`,
+		`const items = needRows(d.items || []);`,
 		`const many = row && row.n > 1 && it.kind !== "budget" ? row.n : 0;`,
 		`N.metaMany(label, ago, row.n)`,
 		`N.projects(row.projects.length)`,
-		`body = { action, group: true };`,
-		`done = C.acknowledgedMany(arg.group);`,
+		`N.decideLabel(whatOf(it), ch.verb, row.n)`,
+		// "Acknowledge all N" is the lesser button and sends the row's ids.
+		`return post(action, action === "acknowledge" && many ? { ids: row.ids } : undefined);`,
+		`body = { action, ids: arg.ids };`,
+		`if ((res.closed_ids || []).length) gone = res.closed_ids;`,
+		// The filled button acknowledges one and stays the focused default.
+		`return post("acknowledge"); // the newest alone, on a row of several too`,
+		`if (c === "ack") return many ? N.ackOne : N.acknowledge;`,
+		`ackBtn.hidden = choice() === "ack" && !many;`,
+		`(first || primary).focus();`,
+		// The note names projects and describes the dialog.
+		`const names = many ? row.projects.map(projName).filter(Boolean) : [];`,
+		`N.manyNote(many, names.slice(0, 3), Math.max(0, names.length - 3))`,
+		`"aria-describedby": many ? ` + "`${ids.lead} ${ids.many}`" + ` : ids.lead,`,
+		`id: ids.many`,
+		`resolved(it, res.msg, many && action === "dismiss" ? row.ids : res.gone);`,
 		`dataset: { id: it.id, kind: it.kind, count: String(row.n) }`,
 		`data.needs.items = (data.needs.items || []).filter((x) => !gone.has(x.id));`,
 	} {
@@ -563,7 +582,12 @@ func TestHomeGroupsLikeNeeds(t *testing.T) {
 			t.Errorf("home.js lacks %q", want)
 		}
 	}
-	for _, want := range []string{"metaMany: (label, ago, n) =>", "projects: (k) =>", "manyNote: (n, k) =>", "ackAll: (n) =>", "acknowledgedMany: (n) =>"} {
+	for _, bad := range []string{"groupNeeds", "signature", "group: true"} {
+		if strings.Contains(home, bad) {
+			t.Errorf("home.js still holds %q: the page groups nothing itself", bad)
+		}
+	}
+	for _, want := range []string{"metaMany: (label, ago, n) =>", "projects: (k) =>", "manyNote: (n, names, more) =>", "ackAll: (n) =>", `ackOne: "Acknowledge this one",`, "decideLabel: (what, verb, n = 1) =>", "acknowledgedMany: (n) =>"} {
 		if !strings.Contains(copyJS, want) {
 			t.Errorf("copy.js lacks %q", want)
 		}
