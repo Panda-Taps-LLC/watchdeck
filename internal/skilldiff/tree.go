@@ -149,6 +149,9 @@ func (r *reader) walk() error {
 			rel = filepath.ToSlash(p[len(r.real)+1:])
 		}
 		if walkErr != nil {
+			if rel == "." {
+				return errors.New("its directory cannot be read")
+			}
 			return fmt.Errorf("%s cannot be read", rel)
 		}
 		if d.IsDir() {
