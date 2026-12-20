@@ -2,9 +2,11 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/claudesettings"
@@ -49,16 +51,58 @@ type needsJSON struct {
 // has no rule to add. For every other kind Actions is what the route has
 // always taken: add_rule with a fix, allow when pausable, acknowledge and
 // dismiss.
+//
+// Items that are the same thing happening again are one row on the page,
+// grouped here (rulebook.GroupLike), never by the page: the newest carries
+// Group, and every other item of its row carries Under, the newest's id.
+// An item alone in its row has neither.
 type needItem struct {
 	rulebook.Item
-	// Signature is rulebook.Signature of the item (kind, what and why),
-	// empty for a budget item: items that share one are the same thing
-	// happening again, and the page shows them as one row.
-	Signature string    `json:"signature,omitempty"`
-	Fixes     []fixJSON `json:"fixes"`
-	Pausable  bool      `json:"pausable"`
-	AllowFor  []string  `json:"allow_for"`
-	Actions   []string  `json:"actions"`
+	// Signature is rulebook.Signature of the item (kind, what and why) for
+	// an item that can be grouped (rulebook.Groupable), else empty: a
+	// budget item and a leak are always rows of their own.
+	Signature string     `json:"signature,omitempty"`
+	Group     *needGroup `json:"group,omitempty"`
+	Under     string     `json:"under,omitempty"`
+	Fixes     []fixJSON  `json:"fixes"`
+	Pausable  bool       `json:"pausable"`
+	AllowFor  []string   `json:"allow_for"`
+	Actions   []string   `json:"actions"`
+}
+
+// needGroup is a row of several like items, on its newest: IDs are every
+// item of the row, newest first (at most rulebook.MaxGroup), the ids its
+// "Acknowledge all" sends; Projects are the projects they happened in, in
+// display form, newest first, without repeats or empties (never null).
+type needGroup struct {
+	IDs      []string `json:"ids"`
+	Projects []string `json:"projects"`
+}
+
+// groupNeeds sets Group and Under on items, listed newest first, from
+// rulebook.GroupLike over their items.
+func groupNeeds(items []needItem) {
+	plain := make([]rulebook.Item, len(items))
+	for i := range items {
+		plain[i] = items[i].Item
+	}
+	for _, row := range rulebook.GroupLike(plain) {
+		if len(row) < 2 {
+			continue
+		}
+		head := &items[row[0]]
+		g := &needGroup{IDs: make([]string, 0, len(row)), Projects: []string{}}
+		for _, i := range row {
+			g.IDs = append(g.IDs, items[i].ID)
+			if p := items[i].Project; p != "" && !slices.Contains(g.Projects, p) {
+				g.Projects = append(g.Projects, p)
+			}
+			if i != row[0] {
+				items[i].Under = head.ID
+			}
+		}
+		head.Group = g
+	}
 }
 
 // needActions is needItem.Actions for it.
@@ -134,11 +178,12 @@ func (s *Server) handleNeeds(w http.ResponseWriter, r *http.Request) {
 		}
 		fixes := fixesFor(in, it.Project, it.Fix, s.opts.Paths.Home, s.projectScopeOK)
 		sig := ""
-		if it.Kind != rulebook.ItemBudget {
+		if rulebook.Groupable(it) {
 			sig = rulebook.Signature(it)
 		}
 		out.Items = append(out.Items, needItem{Item: it, Signature: sig, Fixes: fixes, Pausable: len(allow) > 0, AllowFor: allow, Actions: needActions(it, fixes, allow)})
 	}
+	groupNeeds(out.Items)
 	out.Count = len(out.Items)
 	nonce, err := s.issueNonce(purposeNeeds)
 	if err != nil {
@@ -229,16 +274,18 @@ func (s *Server) inboxSince() time.Time {
 // "session" or "1h". Scope is add_rule's "" or "user" (the user files, as
 // before) or "project": the fix written into the project the call
 // happened in, which ?project= must name (the decision sheet's "only in
-// this project"); any other action takes no scope. Group, with
-// acknowledge only, also acknowledges every open item that has the item's
-// signature (rulebook.AcknowledgeLike): the row that stands for several.
+// this project"); any other action takes no scope. IDs, with acknowledge
+// only, are the ids of the row the page showed (its group's ids, newest
+// first, the item's own among them, at most rulebook.MaxGroup): the
+// acknowledge closes those of them still open and like the item
+// (rulebook.AcknowledgeLike), the row that stands for several.
 type needsWrite struct {
-	Nonce  string `json:"nonce"`
-	Action string `json:"action"`
-	Fix    int    `json:"fix,omitempty"`
-	For    string `json:"for,omitempty"`
-	Scope  string `json:"scope,omitempty"`
-	Group  bool   `json:"group,omitempty"`
+	Nonce  string   `json:"nonce"`
+	Action string   `json:"action"`
+	Fix    int      `json:"fix,omitempty"`
+	For    string   `json:"for,omitempty"`
+	Scope  string   `json:"scope,omitempty"`
+	IDs    []string `json:"ids,omitempty"`
 }
 
 // projectScopeMismatch is the add_rule refusal when ?project= names a
@@ -252,7 +299,8 @@ const projectScopeMismatch = "this fix can only be scoped to the project the cal
 type needsResult struct {
 	ID           string   `json:"id"`
 	Action       string   `json:"action"`
-	Closed       int      `json:"closed,omitempty"` // a group acknowledge: how many items it closed
+	Closed       int      `json:"closed,omitempty"`     // a group acknowledge: how many items it closed
+	ClosedIDs    []string `json:"closed_ids,omitempty"` // and which, the item's own first
 	Written      []string `json:"written"`
 	Backups      []string `json:"backups"`
 	RowIDs       []string `json:"row_ids"`
@@ -271,7 +319,12 @@ type needsResult struct {
 //	             home; anything else is a 400 that names no path), and
 //	             the resolution carries that root so an undo from
 //	             anywhere removes the rows
-//	acknowledge  an acknowledge resolution
+//	acknowledge  an acknowledge resolution; with ids (a row of several like
+//	             items), one resolution that closes the item and each of
+//	             ids still open and like it, answering closed and
+//	             closed_ids (rulebook.AcknowledgeLike); an item listed
+//	             after the page was drawn is not among them, whatever its
+//	             time
 //	dismiss      a dismiss resolution carrying the item's Signature, so
 //	             later items with the same kind, what and why stay out
 //	allow        rulebook.Allow for "for" (session | 1h): an ask's rules
@@ -305,7 +358,8 @@ type needsResult struct {
 // 409 whose error says why, and nothing is written. The action, fix's sign,
 // for and scope (the word, that only add_rule takes one, and that scope
 // "project" has a project root at all, which auto mode needs ?project=
-// for) are checked before the nonce is spent, as is an unknown ?project=;
+// for) and ids (acknowledge only, at most rulebook.MaxGroup, the item's
+// own among them) are checked before the nonce is spent, as is an unknown ?project=;
 // every answer after the spend carries a fresh nonce. Resolutions are
 // appended under the settings lock, so they line up with a CLI undo.
 func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
@@ -342,9 +396,18 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "scope is for add_rule only")
 		return
 	}
-	if body.Group && body.Action != rulebook.ResolveAcknowledge {
-		writeError(w, http.StatusBadRequest, "group is for acknowledge only")
-		return
+	if len(body.IDs) > 0 {
+		switch {
+		case body.Action != rulebook.ResolveAcknowledge:
+			writeError(w, http.StatusBadRequest, "ids is for acknowledge only")
+			return
+		case len(body.IDs) > rulebook.MaxGroup:
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("ids names at most %d items, not %d", rulebook.MaxGroup, len(body.IDs)))
+			return
+		case !slices.Contains(body.IDs, id):
+			writeError(w, http.StatusBadRequest, "ids must include the item the request is for")
+			return
+		}
 	}
 	in, err := s.rulebookInput(r)
 	if err != nil {
@@ -403,17 +466,15 @@ func (s *Server) handleNeedsWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolution := rulebook.Resolution{ID: id, Action: body.Action}
-	if body.Group {
-		// Every open item of the same signature, as this request listed
-		// them: one that arrives after is not closed unseen.
-		if item.Kind == rulebook.ItemBudget {
-			writeJSON(w, http.StatusBadRequest, writeErrBody{Error: "a budget item is acknowledged alone", Nonce: fresh})
+	if len(body.IDs) > 0 {
+		// The ids the page showed in the row, cut to those still open and
+		// like the item: one listed after the page was drawn (newer or
+		// older) or closed meanwhile is left as it is.
+		if resolution, out.ClosedIDs, err = rulebook.AcknowledgeLike(open, item, body.IDs); err != nil {
+			writeJSON(w, http.StatusBadRequest, writeErrBody{Error: strings.TrimPrefix(err.Error(), "rulebook: "), Nonce: fresh})
 			return
 		}
-		if resolution, out.Closed, err = rulebook.AcknowledgeLike(open, item); err != nil {
-			writeJSON(w, http.StatusBadRequest, writeErrBody{Error: err.Error(), Nonce: fresh})
-			return
-		}
+		out.Closed = len(out.ClosedIDs)
 	}
 	switch body.Action {
 	case rulebook.ResolveAddRule:
