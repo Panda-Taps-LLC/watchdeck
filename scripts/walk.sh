@@ -129,7 +129,7 @@ set +e
   port=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$state/ui.json")
   [ "${port:-0}" -gt 0 ] || { echo "walk: dashboard did not publish a port" >&2; exit 2; }
 
-  node "$repo/scripts/walk/walk.mjs" --port "$port" --token-file "$state/ui.token" --session "$session" ${c_args[@]+"${c_args[@]}"} ${walk_args[@]+"${walk_args[@]}"}
+  node "$repo/scripts/walk/walk.mjs" --port "$port" --token-file "$state/ui.token" --session "$session" --live "$live" ${c_args[@]+"${c_args[@]}"} ${walk_args[@]+"${walk_args[@]}"}
 )
 code=$?
 exit $code
