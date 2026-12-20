@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/profile"
 )
 
 // maxExecLinks bounds the symlinks ExecWritable follows for one path, like
@@ -66,6 +67,26 @@ func runWritablePlaces(cwd, realCWD, realTMP string, environ map[string]string, 
 // (dropWritableUserExec).
 func HerePlaces(cwd string, environ map[string]string) []string {
 	return runWritablePlaces(cwd, realPath(cwd), userTempDir(environ), environ, []string{os.TempDir()})
+}
+
+// WorkdirRefused reports whether run refuses to start in dir on goos
+// because the backend's profile compiler rejects dir as a working
+// directory, which a run may write. dir and home are resolved, as run
+// passes them. Seatbelt (macOS, profile.Compile) rejects / and every
+// directory above home, since an allow there would undo the home deny;
+// bwrap (Linux, profile.BwrapArgs) rejects only /, so a Linux run from
+// above home goes ahead with that directory writable. It asks the
+// compiler itself with nothing else in the policy, so the answer follows
+// the compiler (TestWorkdirRefused).
+func WorkdirRefused(goos, dir, home string) bool {
+	r := profile.Resolved{CWD: dir, Tmp: dir, Home: home, ExecAny: true, DenyAllWrites: true}
+	var err error
+	if goos == "linux" { // the same choice as compile
+		_, _, err = profile.BwrapArgs(r)
+	} else {
+		_, err = profile.Compile(r)
+	}
+	return err != nil
 }
 
 // ExecWritable reports whether a script that may write under places could

@@ -187,3 +187,34 @@ func TestRunWritablePlaces(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkdirRefused: run refuses to start in a working directory its
+// backend's profile compiler rejects. Seatbelt (macOS, profile.Compile)
+// rejects / and every directory above home; bwrap (Linux,
+// profile.BwrapArgs) rejects only /, so a Linux run from above home goes
+// ahead with that directory writable. Home itself and a directory under it
+// are fine on both. Both compilers are pure, so both systems' rows run on
+// every OS. allow --exec asks this before it leaves the current directory
+// out of its warning (TestAllowExecHomeIsNotHere).
+func TestWorkdirRefused(t *testing.T) {
+	for _, c := range []struct {
+		goos, dir, home string
+		want            bool
+	}{
+		{"darwin", "/", "/Users/me", true},
+		{"darwin", "/Users", "/Users/me", true},
+		{"darwin", "/Users/me", "/Users/me", false},
+		{"darwin", "/Users/me/proj", "/Users/me", false},
+		{"darwin", "/Users/meow", "/Users/me", false},
+		{"darwin", "/opt/work", "/Users/me", false},
+		{"linux", "/", "/home/me", true},
+		{"linux", "/home", "/home/me", false},
+		{"linux", "/home/me", "/home/me", false},
+		{"linux", "/home/me/proj", "/home/me", false},
+		{"linux", "/opt/work", "/home/me", false},
+	} {
+		if got := WorkdirRefused(c.goos, c.dir, c.home); got != c.want {
+			t.Errorf("%s: a run from %s with home %s refused %v, want %v", c.goos, c.dir, c.home, got, c.want)
+		}
+	}
+}

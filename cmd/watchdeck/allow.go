@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -127,7 +128,7 @@ func cmdAllow(args []string) int {
 			return 3
 		}
 	}
-	for _, w := range execHereWarnings(execs, hp.Home) {
+	for _, w := range execHereWarnings(execs, hp.Home, runtime.GOOS) {
 		fmt.Fprintln(os.Stderr, w)
 	}
 	e.AddExec = []string(execs)
@@ -193,16 +194,21 @@ func cmdAllow(args []string) int {
 // over runner.HerePlaces). The entry is still written: a run in another
 // directory may keep it, and only run knows its own working directory and
 // write grants (it drops what its script could change). The current
-// directory does not count when it is home or above it: a terminal usually
-// starts in home, a run from home warns about that itself, and the sandbox
-// refuses a run from above home. The value is the person's own typing,
-// quoted.
-func execHereWarnings(execs []string, home string) []string {
+// directory does not count when it is home, compared as run compares it: a
+// terminal usually starts in home, and a run from home warns about that
+// itself. Nor does it count when no run on goos starts there
+// (runner.WorkdirRefused): / everywhere, and on macOS every directory above
+// home, which the Seatbelt profile refuses. bwrap refuses only /, so on
+// Linux a directory above home counts. The value is the person's own
+// typing, quoted.
+func execHereWarnings(execs []string, home, goos string) []string {
 	if len(execs) == 0 {
 		return nil
 	}
 	cwd, err := os.Getwd()
-	if err != nil || manifest.UnderFold(resolvedPath(home), resolvedPath(cwd)) {
+	if err != nil {
+		cwd = ""
+	} else if rc, rh := resolvedPath(cwd), resolvedPath(home); rc == rh || runner.WorkdirRefused(goos, rc, rh) {
 		cwd = ""
 	}
 	places := runner.HerePlaces(cwd, paths.EnvMap(os.Environ()))
