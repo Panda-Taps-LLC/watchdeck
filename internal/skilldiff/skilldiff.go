@@ -306,11 +306,12 @@ func Load(stateDir, key string) (b Baseline, ok bool, err error) {
 	return b, true, nil
 }
 
-// withNames is b with every file name passed through f: the keys of Files
-// and the file of each scan group.
+// withNames is b with every file name passed through f: the keys of Files,
+// each link's target and the file of each scan group.
 func withNames(b Baseline, f func(string) string) Baseline {
 	files := make(map[string]Entry, len(b.Files))
 	for name, e := range b.Files {
+		e.Link = f(e.Link)
 		files[f(name)] = e
 	}
 	hits := make([]HitCount, len(b.Hits))
@@ -322,10 +323,11 @@ func withNames(b Baseline, f func(string) string) Baseline {
 	return b
 }
 
-// recordName spells a file name for the record. JSON holds only UTF-8, and
-// a file name need not be (on Linux), so every byte that is not part of
-// valid UTF-8, and every "%", is written as %XX in upper-case hex. It is one
-// to one, and readName undoes it.
+// recordName spells a file name or a link's target for the record. JSON
+// holds only UTF-8, and a file name need not be (on Linux), nor a link's
+// target (anywhere), so every byte that is not part of valid UTF-8, and
+// every "%", is written as %XX in upper-case hex. It is one to one, and
+// readName undoes it.
 func recordName(s string) string {
 	if utf8.ValidString(s) && !strings.Contains(s, "%") {
 		return s
