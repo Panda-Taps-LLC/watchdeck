@@ -15,6 +15,10 @@ import (
 // the kernel's own limit; past it the path counts as writable.
 const maxExecLinks = 40
 
+// execReadlink reads a link for ExecWritable; tests replace it to see a
+// link that Lstat found but that cannot be read.
+var execReadlink = os.Readlink
+
 // tempTrees are the temp places of every run, whatever TMPDIR says: the
 // profile always allows writes to /private/tmp, and on macOS the per-user
 // temp dirs live under /var/folders. Each in both spellings.
@@ -110,7 +114,7 @@ func ExecWritable(p string, places []string) bool {
 		if links++; links > maxExecLinks {
 			return true
 		}
-		target, err := os.Readlink(next)
+		target, err := execReadlink(next)
 		if err != nil {
 			return true
 		}

@@ -113,6 +113,42 @@ func TestDropWritableUserExec(t *testing.T) {
 	}
 }
 
+// TestExecWritableUnreadableLink: a symlink on the way that Lstat sees but
+// Readlink cannot read (it was removed or replaced in between) counts as
+// writable, so a user entry through it is dropped: what it runs cannot be
+// told. The same link, read, leads outside every place and is kept.
+func TestExecWritableUnreadableLink(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog := filepath.Join(root, "real")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(prog, link); err != nil {
+		t.Fatal(err)
+	}
+	places := []string{filepath.Join(root, "proj")}
+	if ExecWritable(link, places) {
+		t.Fatalf("a readable link outside every place counts as writable")
+	}
+	old := execReadlink
+	execReadlink = func(string) (string, error) { return "", os.ErrNotExist }
+	t.Cleanup(func() { execReadlink = old })
+	if !ExecWritable(link, places) {
+		t.Error("a link that cannot be read is kept")
+	}
+	eff := manifest.Default()
+	eff.ExecAny = false
+	eff.Exec = []string{link}
+	eff.ExecUser = []string{link}
+	if _, gone := dropWritableUserExec(eff, root, places); !slices.Equal(gone, []string{link}) {
+		t.Errorf("dropped %q, want the unreadable link", gone)
+	}
+}
+
 // TestRunWritablePlaces: the places a run's script may write, in every
 // spelling the comparison needs: the working directory as given and as
 // resolved, the run's temp dir and TMPDIR, /tmp and /private/tmp, the
