@@ -153,7 +153,8 @@ func (r *reader) checkLinks(found string) {
 		}
 	}
 	sort.Strings(links)
-	c := linkCheck{real: r.real, homes: [2]string{r.real, found}, gits: r.gits}
+	c := linkCheck{real: r.real, gits: r.gits}
+	c.setTrail(found)
 	for _, rel := range links {
 		out, err := c.leaves(rel, r.st.Entries[rel].Link)
 		if err != nil {
