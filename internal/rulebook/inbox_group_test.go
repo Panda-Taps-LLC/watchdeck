@@ -367,3 +367,97 @@ func TestGroupLike(t *testing.T) {
 		t.Fatalf("%d like items: rows of %d and %d", len(many), len(rows[0]), len(rows[len(rows)-1]))
 	}
 }
+
+// TestGroupLikeAfterRemoval: when items leave the list, the server's next
+// grouping of what is left is each earlier row without them, led and
+// placed by its newest item still listed, the rest unchanged. The
+// dashboard draws exactly that at once after an answer (withoutNeeds in
+// static/needrows.js), before it fetches the list again. Below MaxGroup:
+// a row cut at the cap can join its overflow once items leave, which the
+// page shows only after the fetch.
+func TestGroupLikeAfterRemoval(t *testing.T) {
+	kinds := []struct {
+		kind ItemKind
+		what string
+	}{{ItemDenial, "Bash · curl"}, {ItemDenial, "Bash · wget"}, {ItemAsk, "Bash · curl"}, {KindLeak, "Read · ~/p/.env"}, {ItemSandboxRefusal, "Bash · python3"}}
+	items := make([]Item, 40)
+	for i := range items {
+		k := kinds[(i*7+i/3)%len(kinds)]
+		items[i] = Item{ID: fmt.Sprintf("i%02d", i), Kind: k.kind, What: k.what, Why: "because"}
+	}
+	before := GroupLike(items)
+	big := 0
+	for _, row := range before {
+		big = max(big, len(row))
+	}
+	if big < 5 || len(before) < 5 {
+		t.Fatalf("the test list groups too little to show anything: %v", before)
+	}
+	// Every single removal, then pseudo-random sets of removals.
+	var sets [][]bool
+	for i := range items {
+		gone := make([]bool, len(items))
+		gone[i] = true
+		sets = append(sets, gone)
+	}
+	seed := uint32(7)
+	for n := 0; n < 200; n++ {
+		gone := make([]bool, len(items))
+		for i := range gone {
+			seed = seed*1664525 + 1013904223
+			gone[i] = seed>>28 < 5
+		}
+		sets = append(sets, gone)
+	}
+	for _, gone := range sets {
+		var rest []Item
+		at := map[string]int{} // id → index in rest
+		for i, it := range items {
+			if !gone[i] {
+				at[it.ID] = len(rest)
+				rest = append(rest, it)
+			}
+		}
+		// The earlier rows without the items that left, as indexes into
+		// rest, ordered by their newest item still listed.
+		var want [][]int
+		for _, row := range before {
+			var left []int
+			for _, i := range row {
+				if !gone[i] {
+					left = append(left, at[items[i].ID])
+				}
+			}
+			if len(left) > 0 {
+				want = append(want, left)
+			}
+		}
+		sortRows(want)
+		got := GroupLike(rest)
+		if len(rest) == 0 && len(got) == 0 {
+			continue
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("after removing %v: GroupLike = %v, the earlier rows less those = %v", goneIDs(items, gone), got, want)
+		}
+	}
+}
+
+// sortRows orders rows by their first index (the row's newest item).
+func sortRows(rows [][]int) {
+	for i := 1; i < len(rows); i++ {
+		for j := i; j > 0 && rows[j][0] < rows[j-1][0]; j-- {
+			rows[j], rows[j-1] = rows[j-1], rows[j]
+		}
+	}
+}
+
+func goneIDs(items []Item, gone []bool) []string {
+	var out []string
+	for i, g := range gone {
+		if g {
+			out = append(out, items[i].ID)
+		}
+	}
+	return out
+}
