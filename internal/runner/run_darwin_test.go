@@ -364,8 +364,10 @@ func TestRunExecUserEntryWritableRefused(t *testing.T) {
 // With only realpath "$(command -v python3)" listed, the launcher runs and
 // its start of Python.app is refused: the error names posix_spawn, not
 // "bad interpreter" or "Operation not permitted". With Python.app listed
-// too, the venv's python3 runs with the venv as sys.prefix. Skips when no
-// framework build is installed.
+// too, the venv's python3 runs with the venv as sys.prefix. Skips when the
+// setup does not hold: no framework build is installed, it cannot make a
+// venv, or the venv's python3 does not resolve to the interpreter it was
+// made from.
 func TestRunExecVenvFrameworkPython(t *testing.T) {
 	f := newFixture(t)
 	var base, app string
@@ -389,10 +391,17 @@ func TestRunExecVenvFrameworkPython(t *testing.T) {
 	if out, err := mk.CombinedOutput(); err != nil {
 		t.Skipf("%s -m venv: %v: %s", base, err, out)
 	}
+	// The setup assumes the venv's python3 is a link to the framework
+	// interpreter it was made from, whose Python.app was found above; a
+	// framework Python that builds its venvs otherwise is a setup this test
+	// does not cover, not a failure of run.
 	py := filepath.Join(venv, "bin", "python3")
 	real, err := filepath.EvalSymlinks(py)
-	if err != nil || real != base {
-		t.Fatalf("the venv's python3 resolves to %q (%v), want %q", real, err, base)
+	if err != nil {
+		t.Skipf("setup not met: the venv made by %s has no python3 that resolves: %v", base, err)
+	}
+	if real != base {
+		t.Skipf("setup not met: the venv's python3 resolves to %s, not to the framework interpreter %s it was made from", real, base)
 	}
 	mp := filepath.Join(f.home, ".claude", "skills", "canary-exec", "PERMISSIONS.yaml")
 	if err := os.WriteFile(mp, []byte("version: 1\nexec: []\n"), 0o644); err != nil {
