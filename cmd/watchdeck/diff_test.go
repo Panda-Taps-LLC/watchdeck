@@ -461,10 +461,11 @@ func TestDiffNamesLinksOutside(t *testing.T) {
 // bidi controls (an override and an isolate).
 var unprintables = []string{"\x1b", "\x07", "\u0085", "\u009b", "\u202e", "\u2066"}
 
-// TestDiffAndAuditPrintNoControls (D4, D9): escape sequences, C1 and bidi
-// controls planted in a skill's directory name, in a file name and in the
-// fields of a stored record reach neither diff (text or --json) nor audit
-// (table, verbose, warnings), and --json still decodes to the same values.
+// TestDiffAndAuditPrintNoControls (D4, D9, N3): escape sequences, C1 and
+// bidi controls planted in a skill's directory name, in file names (one of
+// them unreadable), in link targets and in the fields of a stored record
+// reach neither diff (text or --json) nor audit (table, verbose, warnings),
+// and --json still decodes to the same values.
 func TestDiffAndAuditPrintNoControls(t *testing.T) {
 	e := newTestEnv(t)
 	plant := "\x1b]0;pwn\x07\x1b[2J\u009b31m\u0085\u202e\u2066"
@@ -518,6 +519,41 @@ func TestDiffAndAuditPrintNoControls(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(bad, 0o700) })
 
+	// Link targets carry the plant (N3): SKILL.md and PERMISSIONS.yaml are
+	// links into directories named with it, and a script links outside.
+	tool := filepath.Join(e.home, ".claude", "skills", "tool")
+	for name, text := range map[string]string{
+		"SKILL.md":         "---\nname: tool\ndescription: Test fixture.\n---\nRun scripts/run.py.\n",
+		"PERMISSIONS.yaml": "version: 1\nnetwork: none\n",
+	} {
+		target := filepath.Join(e.home, "lk"+plant, name)
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(filepath.Join(tool, name))
+		if err := os.Symlink(target, filepath.Join(tool, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("/opt/out"+plant+"/x.py", filepath.Join(tool, "scripts", "ln"+plant+".py")); err != nil {
+		t.Fatal(err)
+	}
+	// A file that cannot be read, named with the plant: the skill cannot be
+	// compared, and the reason names the file.
+	locked := filepath.Join(e.home, ".claude", "skills", "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "scripts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "SKILL.md"), []byte("---\nname: locked\ndescription: Test fixture.\n---\nBody.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "scripts", "lock"+plant+".py"), []byte("print(1)\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+
 	check := func(what, text string) {
 		t.Helper()
 		for _, u := range unprintables {
@@ -528,7 +564,12 @@ func TestDiffAndAuditPrintNoControls(t *testing.T) {
 	}
 	_, out, errs := runCmd(t, "diff")
 	check("diff", out+errs)
-	for _, want := range []string{"tool  personal  ", "    - ", "    capabilities: ", "    M scripts/odd", "    + net   scripts/odd"} {
+	wants := []string{"tool  personal  ", "    - ", "    capabilities: ", "    M scripts/odd", "    + net   scripts/odd",
+		"  SKILL.md is a link to ", "  PERMISSIONS.yaml is a link to ", "    A scripts/ln", "  (link to /opt/out", ".py links to /opt/out", "which diff does not read"}
+	if os.Geteuid() != 0 {
+		wants = append(wants, "locked  personal  cannot be compared: scripts/lock", "il  personal  cannot be compared: its directory cannot be read\n")
+	}
+	for _, want := range wants {
 		if !strings.Contains(out, want) {
 			t.Errorf("diff output lacks %q:\n%s", want, out)
 		}
@@ -543,6 +584,9 @@ func TestDiffAndAuditPrintNoControls(t *testing.T) {
 	for _, r := range rep.Skills {
 		if r.Name == "tool" && strings.HasPrefix(r.OldHash, plant) {
 			found = true
+		}
+		if r.Name == "" || r.Status == "" {
+			t.Errorf("--json has a skill with no name or status: %+v", r)
 		}
 	}
 	if !found {

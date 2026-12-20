@@ -165,7 +165,8 @@ func collectDiff(hp paths.Paths, roots skills.Roots, projectRoot string, names [
 		st, rerr := skilldiff.ReadSkill(sk.Root)
 		if rerr != nil {
 			base.Status, base.Problem = skilldiff.Unreadable, rerr.Error()
-			it.result, items[i] = base, it
+			it.result = base
+			items[i] = it
 			continue
 		}
 		it.state = st
