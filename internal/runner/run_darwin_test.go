@@ -263,6 +263,98 @@ func TestRunExecAllowlist(t *testing.T) {
 	}
 }
 
+// TestRunExecUserEntryWritableRefused: under Seatbelt, a program the user
+// added with `allow --exec` that the sandboxed script could change is not
+// on the run's list. A program copied into the working directory, a link in
+// the working directory to /bin/ls, and a link in a directory the run may
+// not write that leads to the copy are each refused at exec and named in a
+// warning; before the drop, each was allowed by its resolved path. A program
+// outside (/bin/ls) runs, and so does a link in the working directory to it,
+// because Seatbelt matches the program a link resolves to (a venv's python3
+// is such a link).
+//
+// The copy is this test binary: macOS 27 kills a copy of a platform binary
+// such as /bin/ls (exit 137, sandbox or not), while a copy of a Go binary,
+// signed ad hoc by the linker, runs.
+func TestRunExecUserEntryWritableRefused(t *testing.T) {
+	f := newFixture(t)
+	mp := filepath.Join(f.home, ".claude", "skills", "canary-exec", "PERMISSIONS.yaml")
+	if err := os.WriteFile(mp, []byte("version: 1\nexec: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(f.cwd, "tool")
+	if err := os.WriteFile(tool, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const noTests = " -test.run=^$" // the copy runs no test and prints PASS
+	py := filepath.Join(f.cwd, "py")
+	bin := filepath.Join(f.home, "bin") // /var/tmp/...: never writable by the run
+	lsLink := filepath.Join(f.cwd, "lslink")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outLink := filepath.Join(bin, "tool")
+	for l, target := range map[string]string{py: "/bin/ls", outLink: tool, lsLink: "/bin/ls"} {
+		if err := os.Symlink(target, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(skill, cmd string) (string, string, int) {
+		var out, errb bytes.Buffer
+		code := Run(context.Background(), Options{Skills: []string{skill}, Command: cmd, Env: f.env, Environ: f.environ, Stdout: &out, Stderr: &errb, ActivityPath: f.activity})
+		return out.String(), errb.String(), code
+	}
+	// The copy runs at all, under exec any.
+	if out, errb, code := run("canary-basic", tool+noTests); code != 0 || !strings.Contains(out, "PASS") {
+		t.Fatalf("the copy does not run under exec any: code=%d out=%q err=%q", code, out, errb)
+	}
+
+	write := func(list ...string) {
+		t.Helper()
+		var q []string
+		for _, p := range list {
+			q = append(q, strconv.Quote(p))
+		}
+		if err := os.WriteFile(filepath.Join(f.cfg, "overrides.yaml"), []byte("version: 1\nskills:\n  canary-exec:\n    exec: ["+strings.Join(q, ", ")+"]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(tool, py, outLink)
+	for _, p := range []string{tool, py, outLink} {
+		args := " /"
+		if p != py {
+			args = noTests
+		}
+		_, errb, code := run("canary-exec", p+args)
+		if code == 0 || !strings.Contains(errb, "Operation not permitted") {
+			t.Errorf("%s ran from a place the script may write: code=%d err=%q", p, code, errb)
+		}
+		for _, w := range []string{tool, py, outLink} {
+			if !strings.Contains(errb, "warning: exec "+w+" ignored: it is in, or leads into, a place the sandboxed script may write") {
+				t.Errorf("no warning for %s: %q", w, errb)
+			}
+		}
+		if r := f.lastRun(t); r.Effective == nil || len(r.Effective.Exec) != 0 {
+			t.Errorf("the run record claims a dropped program: %+v", r.Effective)
+		}
+	}
+
+	write("/bin/ls")
+	for _, p := range []string{"/bin/ls", lsLink} {
+		if out, errb, code := run("canary-exec", p+" /"); code != 0 || !strings.Contains(out, "usr") || strings.Contains(errb, "ignored") {
+			t.Errorf("%s under exec [/bin/ls]: code=%d out=%q err=%q", p, code, out, errb)
+		}
+	}
+}
+
 func TestRunShellChildInherits(t *testing.T) {
 	f := newFixture(t)
 	script := filepath.Join(f.home, ".claude", "skills", "canary-shell", "scripts", "run.sh")

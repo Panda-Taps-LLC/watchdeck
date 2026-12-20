@@ -163,6 +163,65 @@ func TestClipAddsExecExtra(t *testing.T) {
 	}
 }
 
+// TestClipMarksUserExec: the entries of a restricted list that are there
+// only because the user override added them are marked in ExecUser, so run
+// can refuse one the sandboxed script could change. A program the manifest
+// lists itself is the manifest's, even when the user added it too; with
+// exec unrestricted nothing is marked. Intersect keeps a mark from either
+// side for a program both lists still hold.
+func TestClipMarksUserExec(t *testing.T) {
+	grant := Default()
+	grant.ExecExtra = []string{"/opt/tool", "~/.pyenv/versions/3.12.1/bin/python3"}
+	listed := mustParse(t, "version: 1\nexec: [\"/usr/bin/python3\", \"/opt/tool\"]\n")
+	eff, _ := Clip(listed, grant)
+	if want := []string{"/usr/bin/python3", "/opt/tool", "~/.pyenv/versions/3.12.1/bin/python3"}; !reflect.DeepEqual(eff.Exec, want) {
+		t.Fatalf("Exec = %q, want %q", eff.Exec, want)
+	}
+	if want := []string{"~/.pyenv/versions/3.12.1/bin/python3"}; !reflect.DeepEqual(eff.ExecUser, want) {
+		t.Errorf("ExecUser = %q, want %q", eff.ExecUser, want)
+	}
+	// ${HOME} and ~ are one spelling after normalisation.
+	g2 := Default()
+	g2.ExecExtra = []string{"${HOME}/bin/py"}
+	if eff, _ := Clip(mustParse(t, "version: 1\nexec: []\n"), g2); !reflect.DeepEqual(eff.ExecUser, []string{"~/bin/py"}) {
+		t.Errorf("empty list: ExecUser = %q", eff.ExecUser)
+	}
+	for _, src := range []string{"version: 1\nexec: any\n", "version: 1\n"} {
+		if eff, _ := Clip(mustParse(t, src), grant); eff.ExecUser != nil {
+			t.Errorf("%q: ExecUser = %q, want none", src, eff.ExecUser)
+		}
+	}
+	if eff, _ := Clip(listed, Default()); eff.ExecUser != nil {
+		t.Errorf("no extras: ExecUser = %q", eff.ExecUser)
+	}
+	// The mark survives a copy and does not alias.
+	c := eff.clone()
+	c.ExecUser[0] = "/changed"
+	if eff.ExecUser[0] == "/changed" {
+		t.Error("clone aliases ExecUser")
+	}
+
+	// Two skills: a program one list holds from the manifest and the other
+	// only from the user's override runs only because of the override.
+	other := Default()
+	other.ExecExtra = []string{"/usr/bin/python3"}
+	a, _ := Clip(mustParse(t, "version: 1\nexec: [\"/usr/bin/python3\", \"/bin/ls\"]\n"), Default())
+	b, _ := Clip(mustParse(t, "version: 1\nexec: [\"/bin/ls\"]\n"), other)
+	got := Intersect(a, b)
+	if !reflect.DeepEqual(got.Exec, []string{"/usr/bin/python3", "/bin/ls"}) || !reflect.DeepEqual(got.ExecUser, []string{"/usr/bin/python3"}) {
+		t.Errorf("Intersect: Exec=%q ExecUser=%q", got.Exec, got.ExecUser)
+	}
+	// A marked program the other list does not hold leaves with it.
+	b2, _ := Clip(mustParse(t, "version: 1\nexec: [\"/bin/ls\"]\n"), Default())
+	if got := Intersect(eff, b2); len(got.ExecUser) != 0 {
+		t.Errorf("Intersect kept a mark for a program not in the list: %q", got.ExecUser)
+	}
+	// exec any on one side: the other side's list and marks stand.
+	if got := Intersect(Default(), eff); !reflect.DeepEqual(got.ExecUser, eff.ExecUser) {
+		t.Errorf("Intersect with exec any: ExecUser=%q", got.ExecUser)
+	}
+}
+
 // TestIntersectKeepsOnlySharedExec: a run that touches two skills gets a
 // program only when every skill that restricts exec has it, so an extra for
 // one skill does not widen the other.
