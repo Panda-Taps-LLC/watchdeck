@@ -878,11 +878,12 @@ func TestOutsideLinksGitAnyCase(t *testing.T) {
 	}
 }
 
-// TestRecordKeepsAnyFileName (N5): a file name that is not valid UTF-8
-// (possible on Linux) or holds a "%" reads back from the record as it was
-// written, so two such names stay two entries and an unrelated change
-// does not list them as deleted and added. A name the record spells in
-// any other way is a damaged record.
+// TestRecordKeepsAnyFileName (N5, R2): a file name that is not valid UTF-8
+// (possible on Linux) or holds a "%", and a link target of that kind
+// (possible anywhere), read back from the record as they were written, so
+// two such names stay two entries and an unrelated change does not list
+// them as deleted and added, or a link as modified. A name or target the
+// record spells in any other way is a damaged record.
 func TestRecordKeepsAnyFileName(t *testing.T) {
 	f := newFixture(t)
 	sk := f.skill()
@@ -891,6 +892,10 @@ func TestRecordKeepsAnyFileName(t *testing.T) {
 	for i, n := range odd {
 		st.Entries[n] = Entry{Sum: strings.Repeat(string(rune('a'+i)), 64)}
 	}
+	// R2: a link's target is any bytes too.
+	st.Entries["scripts/odd.sh"] = Entry{Link: "x\xffy.sh"}
+	st.Entries["scripts/odd2.sh"] = Entry{Link: "x\xfey.sh"}
+	st.Entries["scripts/pct.sh"] = Entry{Link: "50%.sh"}
 	st.Hits = append(st.Hits, scan.Hit{Category: scan.Network, File: odd[0], Line: 1, Pattern: "py-net", Snippet: "x"})
 	b, err := Snapshot(sk, st, time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -909,12 +914,16 @@ func TestRecordKeepsAnyFileName(t *testing.T) {
 	}
 
 	for _, name := range []string{"a%4", "a%zz.py", "a%4a.py", "a%41.py"} {
-		rec := `{"v": 1, "hash": "abc", "manifest": "none", "manifestSum": "none", "skillMdSum": "none", "files": {"` + name + `": {"sum": "x"}}}`
-		if err := os.WriteFile(Path(f.state, Key(sk)), []byte(rec), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok, err := Load(f.state, Key(sk)); ok || err == nil {
-			t.Errorf("a record naming %q: ok=%v err=%v, want damaged", name, ok, err)
+		for _, rec := range []string{
+			`{"v": 1, "hash": "abc", "manifest": "none", "manifestSum": "none", "skillMdSum": "none", "files": {"` + name + `": {"sum": "x"}}}`,
+			`{"v": 1, "hash": "abc", "manifest": "none", "manifestSum": "none", "skillMdSum": "none", "files": {"a": {"link": "` + name + `"}}}`,
+		} {
+			if err := os.WriteFile(Path(f.state, Key(sk)), []byte(rec), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := Load(f.state, Key(sk)); ok || err == nil {
+				t.Errorf("a record spelling %q: ok=%v err=%v, want damaged", name, ok, err)
+			}
 		}
 	}
 }
