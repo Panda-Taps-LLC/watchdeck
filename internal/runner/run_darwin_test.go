@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sandbox"
 )
 
@@ -352,6 +353,88 @@ func TestRunExecUserEntryWritableRefused(t *testing.T) {
 		if out, errb, code := run("canary-exec", p+" /"); code != 0 || !strings.Contains(out, "usr") || strings.Contains(errb, "ignored") {
 			t.Errorf("%s under exec [/bin/ls]: code=%d out=%q err=%q", p, code, out, errb)
 		}
+	}
+}
+
+// TestRunExecVenvFrameworkPython: a venv made from a framework build of
+// Python (Homebrew's, here). The venv's python3 is a link in the project to
+// the framework's bin/python3.X, and that program is a launcher that starts
+// Resources/Python.app/Contents/MacOS/Python under the same Versions/3.X
+// directory. Listed by itself, the venv's link is dropped with the warning.
+// With only realpath "$(command -v python3)" listed, the launcher runs and
+// its start of Python.app is refused: the error names posix_spawn, not
+// "bad interpreter" or "Operation not permitted". With Python.app listed
+// too, the venv's python3 runs with the venv as sys.prefix. Skips when no
+// framework build is installed.
+func TestRunExecVenvFrameworkPython(t *testing.T) {
+	f := newFixture(t)
+	var base, app string
+	for _, c := range []string{"/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/Library/Frameworks/Python.framework/Versions/Current/bin/python3"} {
+		r, err := filepath.EvalSymlinks(c)
+		if err != nil || !strings.Contains(r, "/Python.framework/Versions/") {
+			continue
+		}
+		a := filepath.Join(filepath.Dir(filepath.Dir(r)), "Resources", "Python.app", "Contents", "MacOS", "Python")
+		if fileExists(a) {
+			base, app = r, a
+			break
+		}
+	}
+	if base == "" {
+		t.Skip("no framework build of Python here")
+	}
+	venv := filepath.Join(f.cwd, ".venv")
+	mk := exec.Command(base, "-m", "venv", "--without-pip", venv)
+	mk.Env = f.environ
+	if out, err := mk.CombinedOutput(); err != nil {
+		t.Skipf("%s -m venv: %v: %s", base, err, out)
+	}
+	py := filepath.Join(venv, "bin", "python3")
+	real, err := filepath.EvalSymlinks(py)
+	if err != nil || real != base {
+		t.Fatalf("the venv's python3 resolves to %q (%v), want %q", real, err, base)
+	}
+	mp := filepath.Join(f.home, ".claude", "skills", "canary-exec", "PERMISSIONS.yaml")
+	if err := os.WriteFile(mp, []byte("version: 1\nexec: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	write := func(list ...string) {
+		t.Helper()
+		var q []string
+		for _, p := range list {
+			q = append(q, strconv.Quote(p))
+		}
+		if err := os.WriteFile(filepath.Join(f.cfg, "overrides.yaml"), []byte("version: 1\nskills:\n  canary-exec:\n    exec: ["+strings.Join(q, ", ")+"]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := py + " -c 'import sys; print(sys.prefix)'"
+
+	write(py)
+	if _, errb, code := f.runCmd(t, "canary-exec", cmd); code == 0 || !strings.Contains(errb, "warning: exec "+py+" ignored") {
+		t.Errorf("the venv's link, listed: code=%d err=%q", code, errb)
+	}
+
+	write(real)
+	_, errb, code := f.runCmd(t, "canary-exec", cmd)
+	if code == 0 || strings.Contains(errb, "warning: exec") {
+		t.Errorf("realpath listed alone: code=%d err=%q", code, errb)
+	}
+	// What the program itself printed, before the trailer.
+	var own []string
+	for _, l := range strings.Split(errb, "\n") {
+		if !strings.HasPrefix(l, paths.Trailer) {
+			own = append(own, l)
+		}
+	}
+	if s := strings.Join(own, "\n"); !strings.Contains(s, "posix_spawn: "+app) || strings.Contains(s, "bad interpreter") || strings.Contains(s, "Operation not permitted") {
+		t.Errorf("realpath listed alone: the refusal reads %q", s)
+	}
+
+	write(real, app)
+	out, errb, code := f.runCmd(t, "canary-exec", cmd)
+	if code != 0 || !strings.Contains(out, ".venv") {
+		t.Errorf("realpath and Python.app listed: code=%d out=%q err=%q", code, out, errb)
 	}
 }
 
