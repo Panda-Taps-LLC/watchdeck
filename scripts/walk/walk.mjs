@@ -157,6 +157,9 @@ const CHECKS = {
     { name: "a row whose button keeps stopping", sel: "li.home-need", has: "button.need-decide", hasText: "Keep stopping it" },
     { name: "a row whose button lets it through (a while, no rule)", sel: "li.home-need", has: "button.need-decide", hasText: "Let it through" },
     { name: "a row whose button asks next time", sel: "li.home-need", has: "button.need-decide", hasText: "Ask me next time" },
+    // Like items share one row (the server groups them; DESIGN section 23):
+    // the fixture's live copies make three sandbox refusals in three projects.
+    { name: "a row of several like items, in three projects", sel: 'li.home-need[data-kind="sandbox_refusal"][data-count="3"]', text: "in 3 projects", has: ".need-meta", hasText: "3 times" },
     // The spend budget (Plan 11): today's figure and the fixture's three items.
     { name: "today's spend", sel: "a.home-today-link", text: "Today ", timeout: 20000 },
     { name: "a stopped session's row allows more", sel: 'li.home-need[data-kind="budget"]', text: "was stopped", has: "button.need-decide", hasText: "Allow $5.00 more for this session" },
