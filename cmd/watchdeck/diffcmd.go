@@ -319,15 +319,16 @@ func writeDiffJSON(w io.Writer, rep diffReport) error {
 	return err
 }
 
-// escapeJSONUnprintable rewrites, in JSON text, every non-ASCII rune that
-// is not printable as a \u escape (a surrogate pair past U+FFFF). Outside
-// strings JSON is ASCII, so only string contents change, and they decode
-// to the same runes.
+// escapeJSONUnprintable rewrites, in JSON text, DEL and every non-ASCII
+// rune that is not printable as a \u escape (a surrogate pair past
+// U+FFFF). encoding/json has escaped the other ASCII controls already, and
+// JSON outside strings is printable ASCII, so only string contents change,
+// and they decode to the same runes.
 func escapeJSONUnprintable(b []byte) []byte {
 	var out []byte
 	for i := 0; i < len(b); {
 		r, n := utf8.DecodeRune(b[i:])
-		if r < utf8.RuneSelf || (r != utf8.RuneError && unicode.IsPrint(r)) {
+		if (r < utf8.RuneSelf && r != 0x7f) || (r != utf8.RuneError && unicode.IsPrint(r)) {
 			if out != nil {
 				out = append(out, b[i:i+n]...)
 			}
