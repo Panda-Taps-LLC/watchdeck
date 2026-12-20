@@ -33,9 +33,11 @@ func TestTrailerNamesEverySkill(t *testing.T) {
 // one that works. It names `allow <skill> --exec` with the real program;
 // says a program in, or leading into, a place the script may write is
 // ignored, a venv's python3 included, and how to find what that link
-// points to; and that a pyenv or asdf shim is a script running the tool's
-// own helpers, so the real interpreter is the entry to list. It no longer
-// sends anyone to list a shim's first line.
+// points to; that a framework build of Python also starts Python.app,
+// whose refusal reads as a posix_spawn error (TestRunExecVenvFrameworkPython);
+// and that a pyenv or asdf shim is a script running the tool's own helpers,
+// so the real interpreter is the entry to list. It no longer sends anyone
+// to list a shim's first line.
 func TestTrailerExecAdvice(t *testing.T) {
 	var buf bytes.Buffer
 	pol := &Policy{Skills: []string{"pdf"}, Hash: "deadbeef"}
@@ -47,6 +49,9 @@ func TestTrailerExecAdvice(t *testing.T) {
 		"the working directory, a temp dir or a write grant is ignored",
 		"a venv's python3 too",
 		`realpath "$(command -v python3)"`,
+		"a posix_spawn error",
+		"a framework build of Python",
+		"Resources/Python.app/Contents/MacOS/Python under its Versions/3.X directory",
 		"pyenv which python3",
 		"asdf which python3",
 		"runs the tool's own helpers",
