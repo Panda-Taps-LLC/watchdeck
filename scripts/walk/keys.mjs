@@ -40,7 +40,12 @@
 // on the For popup; Escape gives focus back; the For popup set to "This
 // session" turns the filled button into "Let it through" and back; "Don't
 // show this again" is the one write (an Undo toast follows); a leak row's
-// sheet carries its timeline link. On Rules, the Remove of a row that is
+// sheet carries its timeline link. A row of several like items (DESIGN
+// section 23) names how many in its button's name; its sheet opens on the
+// For popup with the note in its description, "Acknowledge all 3" is
+// reached by Tab and closes the three, and the toast's Undo brings them
+// back as one row; the three sandbox refusals' sheet opens on its filled
+// button (the newest alone), never on "Acknowledge all". On Rules, the Remove of a row that is
 // part of an intent opens a confirm with the lesser "Only this rule" button
 // showing, and Escape gives focus back. No rule is written.
 //
@@ -64,6 +69,11 @@
 
 // A Needs you row's one button opens its decision sheet (2026-10-28).
 const DECIDE = 'li.home-need button.need-decide';
+// Rows of several like items (DESIGN section 23): the fixture's three psql
+// asks in one project, and its three sandbox refusals in three projects.
+const ASK_GROUP = 'li.home-need[data-kind="ask"]:not([data-count="1"])';
+const REFUSAL_GROUP = 'li.home-need[data-kind="sandbox_refusal"]:not([data-count="1"])';
+const MANY_NOTE = 'dialog.need-sheet[open][aria-describedby~="need-sheet-many"] #need-sheet-many';
 const SHEET = "dialog.need-sheet[open]";
 const NEVER = SHEET + " button.need-sheet-never";
 const LEAK_DECIDE = 'li.home-need[data-kind="leak"] button.need-decide';
@@ -109,6 +119,19 @@ export function keyRoutes(A) {
         { name: "start on a leak row's button", focus: LEAK_DECIDE, expect: LEAK_DECIDE, remember: "leak" },
         { name: "Enter opens its sheet with the timeline link", press: "Enter", visible: SHEET + ' a[href*="/timeline"]' },
         { name: "Escape closes, focus back on that button", press: "Escape", expect: { same: "leak" }, hidden: SHEET },
+        { name: "start on a row of several asks: its button's name says how many", focus: ASK_GROUP + " button.need-decide", expect: { labelRe: ", 3 times: " }, remember: "group" },
+        { name: "Enter opens its sheet on the For popup; the note names how many and describes the sheet", press: "Enter", expect: "#need-for", visible: MANY_NOTE },
+        { name: "Tab to Acknowledge all 3, a lesser button and not the default", press: "Tab", until: 6, expect: { label: "Acknowledge all 3" } },
+        { name: "Enter closes the three, the Undo toast holds focus", press: "Enter", expect: ".toast.home-undo .home-undo-btn", hidden: SHEET + ", " + ASK_GROUP, timeout: 4000 },
+        { name: "Enter on Undo brings the three back as one row, focus on the Needs heading", press: "Enter", expect: "#home-needs-h", visible: ASK_GROUP, timeout: 6000 },
+        { name: "start on the three sandbox refusals' button", focus: REFUSAL_GROUP + " button.need-decide", expect: REFUSAL_GROUP + " button.need-decide", remember: "refusals" },
+        {
+          name: "Enter opens its sheet with focus on the filled button, which answers the newest alone; Acknowledge all 3 is shown",
+          press: "Enter",
+          expect: SHEET + " button.need-sheet-primary",
+          visible: SHEET + " button.need-sheet-ack",
+        },
+        { name: "Escape closes, focus back on that button", press: "Escape", expect: { same: "refusals" }, hidden: SHEET },
         { name: "start on the stopped session's button", focus: BUDGET_S + " button.need-decide", expect: BUDGET_S + " button.need-decide", remember: "budget" },
         { name: "Enter opens its sheet on This session, no Don't show this again", press: "Enter", expect: "#need-for", visible: BUDGET_SHEET + ' button.need-sheet-primary[data-choice="allow"]', hidden: BUDGET_SHEET + " button.need-sheet-never" },
         { name: "For: An hour", select: "#need-for", value: "1h", expect: "#need-for", visible: BUDGET_SHEET },
