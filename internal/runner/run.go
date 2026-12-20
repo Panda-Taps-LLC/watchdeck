@@ -288,12 +288,16 @@ func writeTrailer(w io.Writer, pol *Policy, code int) {
 		// list and the run dies with "bad interpreter". The skill name passed
 		// ValidSkillName, so it is safe on a command line. With several skills
 		// the list is their intersection, so each one that restricts exec
-		// needs the program.
+		// needs the program. A user entry the script could change is dropped
+		// (dropWritableUserExec), so the advice points at the real program;
+		// a pyenv or asdf shim is a bash script that runs the tool's own
+		// helpers and coreutils (checked 2026-12-20: pyenv on this Mac,
+		// asdf's shim template in its source).
 		who := pol.Skills[0]
 		if len(pol.Skills) > 1 {
 			who = "<each skill named>"
 		}
-		fmt.Fprintln(w, paths.Trailer+"exec is an allow-list here: \"bad interpreter\" or \"Operation not permitted\" on a program means it is not listed. Add it: watchdeck allow "+who+" --exec <absolute path> (a version-manager shim such as pyenv needs the shim, the program its first line names and the real interpreter).")
+		fmt.Fprintln(w, paths.Trailer+"exec is an allow-list here: \"bad interpreter\" or \"Operation not permitted\" on a program means it is not listed. Add it: watchdeck allow "+who+" --exec <absolute path of the real program>. A program in, or leading into, the working directory, a temp dir or a write grant is ignored, a venv's python3 too: list what it points to (realpath \"$(command -v python3)\"). A pyenv or asdf shim is a script that runs the tool's own helpers: list the real interpreter (pyenv which python3, asdf which python3) and call it by that path.")
 	}
 }
 
