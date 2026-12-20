@@ -16,11 +16,11 @@ import (
 // link points, not the text before it), and through every link on the way.
 // It opens nothing and stops at the first part that would leave the read:
 //
-//   - a part outside the skill's resolved directory, unless it is one of the
-//     directories the lookup of the skill itself passes (the directories
-//     above the resolved one, the directory as discovery found it and those
-//     above it). So a target that leaves the skill is named even when it
-//     comes back, since what it passes on the way can change unseen;
+//   - a part outside the skill's resolved directory, unless it is a path
+//     the lookup of the skill's directory itself looks at, from where
+//     discovery found it to the resolved directory (onTheWay). So a target
+//     that leaves the skill is named even when it comes back, since what it
+//     passes on the way can change unseen;
 //   - a part below the skill's directory named .git in any letter case, or
 //     a directory that is one the walk skipped as .git under any spelling;
 //   - more than MaxLinkHops links on the way (a loop), or a part that
@@ -34,8 +34,9 @@ import (
 // The lookup must end in the skill's directory or below it.
 type linkCheck struct {
 	real string
-	// homes are the resolved directory and the directory as found.
-	homes [2]string
+	// trail holds every path the lookup of the directory as found looks
+	// at, through every link on the way to the resolved one.
+	trail map[string]bool
 	// gits are the .git directories the walk skipped.
 	gits map[fileID]bool
 	// steps counts the parts looked at, all links together.
@@ -115,15 +116,67 @@ func (c *linkCheck) below(p string) bool {
 	return p == c.real || c.real == sep || strings.HasPrefix(p, c.real+sep)
 }
 
-// onTheWay says whether p is a directory the lookup of the skill itself
-// passes: a home or a directory above one.
+// onTheWay says whether p is a path the lookup of the skill's directory
+// itself looks at (the trail). If one of them changes, the skill's
+// directory changes with it, and diff reads the new one. Every directory
+// above the resolved one is on the trail, since the lookup builds the
+// resolved path one part at a time.
 func (c *linkCheck) onTheWay(p string) bool {
-	for _, h := range c.homes {
-		if h == p || strings.HasPrefix(h, p+string(filepath.Separator)) {
-			return true
-		}
+	return c.trail[p]
+}
+
+// setTrail records in c.trail every path the lookup of found looks at, in
+// the form the lookup reaches it (a link on the way replaced by where it
+// points), so that a link whose target goes through found counts as
+// inside. When that lookup does not end at the resolved directory (found
+// changed since), the trail stays empty, and every link that leaves the
+// resolved directory is named.
+func (c *linkCheck) setTrail(found string) {
+	c.trail = map[string]bool{}
+	hops := 0
+	if end, err := c.addTrail(string(filepath.Separator), found, &hops); err != nil || end != c.real {
+		c.trail = nil
 	}
-	return false
+}
+
+func (c *linkCheck) addTrail(dir, target string, hops *int) (string, error) {
+	sep := string(filepath.Separator)
+	cur := dir
+	if filepath.IsAbs(target) {
+		cur = sep
+	}
+	for _, part := range strings.Split(target, sep) {
+		if c.steps++; c.steps > maxLinkSteps {
+			return "", errLinkSteps
+		}
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		c.trail[next] = true
+		fi, err := os.Lstat(next)
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			if *hops++; *hops > MaxLinkHops {
+				return "", errors.New("too many links")
+			}
+			t, err := os.Readlink(next)
+			if err != nil {
+				return "", err
+			}
+			if next, err = c.addTrail(cur, t, hops); err != nil {
+				return "", err
+			}
+		}
+		cur = next
+	}
+	return cur, nil
 }
 
 func (c *linkCheck) isGit(fi fs.FileInfo) bool {
