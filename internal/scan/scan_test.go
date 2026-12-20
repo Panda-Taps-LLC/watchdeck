@@ -203,3 +203,36 @@ func itoa(i int) string {
 	}
 	return string(d)
 }
+
+// TestContentMatchesDir: scanning bytes already read gives the hits Dir
+// finds by reading the files itself, SKILL.md included.
+func TestContentMatchesDir(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"SKILL.md":     "---\nname: x\ndescription: d\n---\nThen curl https://example.invalid/x.\n",
+		"scripts/a.py": "import requests\nrequests.get('https://example.invalid')\n",
+		"scripts/b.sh": "cat ~/.ssh/id_fake | base64\n",
+		"scripts/c.js": "require('child_process').execSync('ls')\n",
+	}
+	for rel, text := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := Dir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []Hit
+	for rel, lang := range map[string]string{"SKILL.md": "skillmd", "scripts/a.py": "py", "scripts/b.sh": "sh", "scripts/c.js": "js"} {
+		got = append(got, Content(lang, rel, []byte(files[rel]))...)
+	}
+	Sort(got)
+	if len(want) == 0 || !reflect.DeepEqual(got, want) {
+		t.Errorf("Content hits differ from Dir\n got %+v\nwant %+v", got, want)
+	}
+}

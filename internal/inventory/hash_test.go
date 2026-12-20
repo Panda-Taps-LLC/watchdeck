@@ -3,11 +3,14 @@ package inventory
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // nodePort is a faithful port of computeSkillFolderHash from
@@ -265,5 +268,68 @@ func TestFileHashes(t *testing.T) {
 	}
 	if sums, ok, err := FileHashes(root, 2); ok || err != nil || sums != nil {
 		t.Errorf("over max: ok=%v err=%v %v", ok, err, sums)
+	}
+}
+
+// TestHashFileRefusesFIFO (D8): a file that is a FIFO by the time it is
+// opened (swapped in after the walk listed a regular file) is an error,
+// not a read that blocks forever.
+func TestHashFileRefusesFIFO(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(p, 0o600); err != nil {
+		t.Skip("mkfifo:", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- hashFile(io.Discard, "pipe", p) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("hashing a FIFO succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hashing a FIFO blocked")
+	}
+}
+
+// TestClassifyHeadMatchesClassify: the in-memory classifier decides as the
+// one Scripts uses, by name, shebang and mode.
+func TestClassifyHeadMatchesClassify(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct {
+		name, text string
+		mode       os.FileMode
+	}{
+		{"a.py", "print(1)\n", 0o600},
+		{"run", "#!/usr/bin/env -S python3 -u\nprint(1)\n", 0o600},
+		{"tool", "binary", 0o700},
+		{"notes.md", "#!/bin/sh\n", 0o700},
+		{".env.local", "#!/bin/sh\n", 0o700},
+		{"plain", "text\n", 0o600},
+		{"x.lock", "#!/bin/sh\n", 0o700},
+	} {
+		p := filepath.Join(dir, c.name)
+		if err := os.WriteFile(p, []byte(c.text), c.mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range entries {
+			if d.Name() != c.name {
+				continue
+			}
+			wl, wok := classify(p, d)
+			gl, gok := ClassifyHead(c.name, c.mode, []byte(c.text))
+			if wl != gl || wok != gok {
+				t.Errorf("%s: ClassifyHead = %q %v, classify = %q %v", c.name, gl, gok, wl, wok)
+			}
+		}
+	}
+	if InScriptTree("scripts/node_modules/x.js") || InScriptTree(".venv/a.py") || !InScriptTree("scripts/a.py") || !InScriptTree("node_modules") {
+		t.Error("InScriptTree disagrees with Scripts' skipped directories")
 	}
 }

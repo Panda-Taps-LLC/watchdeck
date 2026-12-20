@@ -100,6 +100,20 @@ func Dir(root string) ([]Hit, error) {
 	return hits, nil
 }
 
+// Content scans one file's bytes as Dir scans the file: lang is an
+// inventory language ("py", "js", "ts", "sh", ...) or "skillmd", file the
+// slash-separated path the hits carry. Only the first MaxFileBytes are
+// scanned. A language without rules gives nothing.
+func Content(lang, file string, content []byte) []Hit {
+	if len(content) > MaxFileBytes {
+		content = content[:MaxFileBytes]
+	}
+	return scanContent(lang, file, content)
+}
+
+// Sort orders hits as Dir returns them: by File, Line and category order.
+func Sort(hits []Hit) { sortHits(hits) }
+
 // Flags returns the distinct categories present, in canonical order.
 func Flags(hits []Hit) []Category {
 	seen := map[Category]bool{}

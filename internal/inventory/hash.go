@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
 // hashSkipDir mirrors vercel-labs/skills: only these two directory names are
@@ -95,8 +96,11 @@ func hashedFiles(root string) (real string, files []string, err error) {
 	return real, files, nil
 }
 
+// hashFile opens p without blocking and only as a regular file
+// (safeio.OpenRegular): a file swapped for a FIFO after the walk listed it
+// is an error, not a hang.
 func hashFile(h io.Writer, rel, p string) error {
-	f, err := os.Open(p)
+	f, err := safeio.OpenRegular(p)
 	if err != nil {
 		return err
 	}

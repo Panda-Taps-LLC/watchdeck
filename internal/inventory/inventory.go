@@ -18,6 +18,7 @@ package inventory
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -84,6 +85,19 @@ func skipDir(name string) bool {
 		return true
 	}
 	return false
+}
+
+// InScriptTree reports whether Scripts would reach the file at rel, a
+// slash-separated path relative to the skill root: no directory on the way
+// is one it skips.
+func InScriptTree(rel string) bool {
+	dirs := strings.Split(rel, "/")
+	for _, d := range dirs[:len(dirs)-1] {
+		if skipDir(d) {
+			return false
+		}
+	}
+	return true
 }
 
 // Scripts walks root and returns its script files sorted by Rel.
@@ -153,7 +167,23 @@ func Scripts(root string, globs []string) ([]Script, error) {
 
 // classify decides whether the regular file at p is a script and its Lang.
 func classify(p string, d fs.DirEntry) (lang string, ok bool) {
-	name := d.Name()
+	return classifyWith(d.Name(), func() (string, bool) { return shebangLang(p) }, func() (fs.FileMode, error) {
+		info, err := d.Info()
+		if err != nil {
+			return 0, err
+		}
+		return info.Mode(), nil
+	})
+}
+
+// ClassifyHead is classify for a file already read: name is its base name,
+// mode its mode and head its first bytes (the `#!` line is looked for there).
+// It decides as Scripts does.
+func ClassifyHead(name string, mode fs.FileMode, head []byte) (lang string, ok bool) {
+	return classifyWith(name, func() (string, bool) { return shebangHead(head) }, func() (fs.FileMode, error) { return mode, nil })
+}
+
+func classifyWith(name string, shebang func() (string, bool), mode func() (fs.FileMode, error)) (lang string, ok bool) {
 	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
 	if ext == "lock" {
 		return "", false
@@ -164,14 +194,14 @@ func classify(p string, d fs.DirEntry) (lang string, ok bool) {
 	if sensitiveName(name) || isDataExt(ext) {
 		return "", false
 	}
-	if l, has := shebangLang(p); has {
+	if l, has := shebang(); has {
 		return l, true
 	}
-	info, err := d.Info()
+	m, err := mode()
 	if err != nil {
 		return "", false
 	}
-	if info.Mode()&0o111 != 0 {
+	if m&0o111 != 0 {
 		return "other", true
 	}
 	return "", false
@@ -205,6 +235,24 @@ func shebangLang(p string) (string, bool) {
 		return "", false
 	}
 	line, _ := r.ReadString('\n') // a line longer than the buffer is simply cut
+	return interpLang(shebangInterp(line)), true
+}
+
+// shebangHead is shebangLang over bytes already read.
+func shebangHead(head []byte) (string, bool) {
+	if len(head) < 2 || head[0] != '#' || head[1] != '!' {
+		return "", false
+	}
+	line := head[2:]
+	if i := bytes.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i+1]
+	}
+	return interpLang(shebangInterp(string(line))), true
+}
+
+// shebangInterp is the interpreter's base name on a `#!` line (after the
+// `#!`), looking past `env` and its options.
+func shebangInterp(line string) string {
 	fields := strings.Fields(line)
 	interp := ""
 	if len(fields) > 0 {
@@ -221,7 +269,7 @@ func shebangLang(p string) (string, bool) {
 			interp = base
 		}
 	}
-	return interpLang(interp), true
+	return interp
 }
 
 func interpLang(interp string) string {
