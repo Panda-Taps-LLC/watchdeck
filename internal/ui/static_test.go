@@ -32,6 +32,7 @@ var expectedStatic = []string{
 	"static/topology.js",
 	"static/timeline.js",
 	"static/sessions.js",
+	"static/needrows.js",
 	"static/pages.css",
 	"static/sessions.css",
 }
@@ -132,6 +133,7 @@ var localAssetFiles = []string{
 	"static/topology.js",
 	"static/timeline.js",
 	"static/sessions.js",
+	"static/needrows.js",
 	"static/app.css",
 	"static/map.css",
 	"static/home.css",
@@ -541,7 +543,10 @@ func TestSkillPageTimedGrantsHaveNoRemove(t *testing.T) {
 // lesser "Acknowledge all N" posts the ids the row showed, while the
 // filled button (focused, pressed by Enter) acknowledges the newest
 // alone; the note naming up to three projects describes the dialog; the
-// list drops the ids the server says it closed. Every string is COPY's.
+// list drops the ids the server says it closed, and what is left of a row
+// is redrawn at once, one smaller (needrows.js, run in node by
+// TestWithoutNeedsRegroupsAtOnce and TestWithoutNeedsMatchesTheServer).
+// Every string is COPY's.
 func TestHomeGroupsLikeNeeds(t *testing.T) {
 	read := func(name string) string {
 		b, err := StaticFS.ReadFile("static/" + name)
@@ -550,11 +555,23 @@ func TestHomeGroupsLikeNeeds(t *testing.T) {
 		}
 		return string(b)
 	}
-	home, copyJS := read("home.js"), read("copy.js")
+	home, copyJS, rows := read("home.js"), read("copy.js"), read("needrows.js")
 	for _, want := range []string{
 		`function needRows(items) {`,
 		`.filter((it) => !it.under)`,
 		`if (g && (g.ids || []).length > 1) return { it, n: g.ids.length, ids: g.ids, projects: g.projects || [] };`,
+		`export function withoutNeeds(items, gone) {`,
+		`export function projectNames(projects) {`,
+	} {
+		if !strings.Contains(rows, want) {
+			t.Errorf("needrows.js lacks %q", want)
+		}
+	}
+	if strings.Contains(rows, "import ") || strings.Contains(rows, "document.") {
+		t.Error("needrows.js imports or touches the page: node can no longer run it")
+	}
+	for _, want := range []string{
+		`import { needRows, withoutNeeds, rowIDs, projName, projectNames } from "./needrows.js";`,
 		`const items = needRows(d.items || []);`,
 		`const many = row && row.n > 1 && it.kind !== "budget" ? row.n : 0;`,
 		`N.metaMany(label, ago, row.n)`,
@@ -570,13 +587,16 @@ func TestHomeGroupsLikeNeeds(t *testing.T) {
 		`ackBtn.hidden = choice() === "ack" && !many;`,
 		`(first || primary).focus();`,
 		// The note names projects and describes the dialog.
-		`const names = many ? row.projects.map(projName).filter(Boolean) : [];`,
+		`const names = many ? projectNames(row.projects) : [];`,
 		`N.manyNote(many, names.slice(0, 3), Math.max(0, names.length - 3))`,
 		`"aria-describedby": many ? ` + "`${ids.lead} ${ids.many}`" + ` : ids.lead,`,
 		`id: ids.many`,
 		`resolved(it, res.msg, many && action === "dismiss" ? row.ids : res.gone);`,
 		`dataset: { id: it.id, kind: it.kind, count: String(row.n) }`,
-		`data.needs.items = (data.needs.items || []).filter((x) => !gone.has(x.id));`,
+		`data.needs.items = withoutNeeds(data.needs.items, gone);`,
+		// Some of the row stays: redrawn at once, no fade, no wait for the fetch.
+		`const stays = !!data.needs && rowIDs(data.needs.items, item.id).some((id) => !gone.has(id));`,
+		`if (stays) {`,
 	} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home.js lacks %q", want)

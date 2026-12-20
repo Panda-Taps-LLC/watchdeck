@@ -14,14 +14,15 @@
 //      For (Always, This session, An hour), Rule (the item's fixes) and
 //      Where (Everywhere, Only in <project>) popups, the file line, the
 //      lesser actions "Just acknowledge" ("Acknowledge all N" on a row of
-//      several like items, which the server groups: needRows) and "Don't
-//      show this again", and
+//      several like items, which the server groups: needRows in
+//      needrows.js) and "Don't show this again", and
 //      one filled button whose label follows the choice. The sheet is the
 //      confirmation: it names the file, then POSTs /api/needs/<id>
 //      (add_rule with fix and scope, allow with for, acknowledge or
 //      dismiss; a 403 fetches a fresh token and retries once), then the
 //      row fades for 300 ms and an 8 s Undo toast follows (POST undo,
-//      which also ends an allow). A leak row's sheet links to its call in
+//      which also ends an allow); the rest of a row of several stays, one
+//      smaller, at once (withoutNeeds). A leak row's sheet links to its call in
 //      the timeline; a skill request's to its drill-in. Refetched on
 //      activity, on index events (leak watch) and every 15 s; each
 //      response's one-use confirmation token replaces the last one. One
@@ -39,6 +40,7 @@ import { writeWithConfirm, cancelled } from "./write.js";
 import { liveCard } from "./sessions.js";
 import { timelineHash } from "./map.js";
 import { skillHash } from "./shared.js";
+import { needRows, withoutNeeds, rowIDs, projName, projectNames } from "./needrows.js";
 
 const C = COPY.home;
 const N = C.need;
@@ -69,14 +71,6 @@ function skillOf(what) {
   return s && !s.includes(",") ? s : "";
 }
 
-/** projName(p): the project's name for a sentence: the last part of its path ("~/work/api" → "api"), or "" without one. */
-function projName(p) {
-  const s = String(p || "").replace(/\/+$/, "");
-  if (!s) return "";
-  const i = s.lastIndexOf("/");
-  return i >= 0 ? s.slice(i + 1) || s : s;
-}
-
 /** claudeRule(it): the Claude Code rule an ask item names, as written, or "". */
 function claudeRule(it) {
   const id = (it.rule_ids || []).find((x) => x.startsWith("claude-settings/"));
@@ -86,24 +80,6 @@ function claudeRule(it) {
 /** authTag(word): the glyph and the plain label of who decided. */
 function authTag(word) {
   return h("span", { class: "home-auth src nowrap" }, icon(authorityGlyph(word), 13), authorityLabel(word));
-}
-
-/**
- * needRows(items): the rows of Needs you. The server groups the items that
- * are the same thing (GET /api/needs, rulebook.GroupLike; never a budget
- * item or a leak): the newest of a row carries group (every id of the row,
- * newest first, and the projects), the others name it in under and are
- * not drawn. A row is its newest item (it), how many it stands for (n),
- * their ids and their projects, in the list's order.
- */
-function needRows(items) {
-  return (items || [])
-    .filter((it) => !it.under)
-    .map((it) => {
-      const g = it.group;
-      if (g && (g.ids || []).length > 1) return { it, n: g.ids.length, ids: g.ids, projects: g.projects || [] };
-      return { it, n: 1, ids: [it.id], projects: it.project ? [it.project] : [] };
-    });
 }
 
 /**
@@ -403,17 +379,25 @@ function homePage() {
     return { msg: done, gone };
   }
 
-  /** resolved(item, done, ids): after a write: the row fades, the count goes down by the items that went (ids) and Undo is offered. */
+  /** resolved(item, done, ids): after a write: the items that went (ids) leave the list and the count (leave) and Undo is offered. */
   function resolved(item, done, ids) {
     leave(item, ids);
     undoToast(item, done);
   }
 
-  /** leave(item, ids): the row fades for 300 ms, the items in ids (the item alone by default) leave the list and the count, then the list is fetched again (a rule can hide more rows). */
+  /**
+   * leave(item, ids): the items in ids (the item alone by default) leave the
+   * list and the count, then the list is fetched again (a rule can hide more
+   * rows). When the whole row goes it fades for 300 ms first. When some of
+   * the item's row stays (one of several answered alone, or a row a poll
+   * put under a newer item), the row is redrawn at once, one smaller
+   * (withoutNeeds), with no fade and without waiting for the fetch.
+   */
   function leave(item, ids = [item.id]) {
     const gone = new Set(ids.concat(item.id));
+    const stays = !!data.needs && rowIDs(data.needs.items, item.id).some((id) => !gone.has(id));
     data.leaving.add(item.id);
-    const li = rowOf(item.id);
+    const li = stays ? null : rowOf(item.id);
     let done = false;
     const finish = () => {
       if (done) return;
@@ -421,12 +405,16 @@ function homePage() {
       data.leaving.delete(item.id);
       if (!root || !data.needs) return;
       const before = (data.needs.items || []).length;
-      data.needs.items = (data.needs.items || []).filter((x) => !gone.has(x.id));
+      data.needs.items = withoutNeeds(data.needs.items, gone);
       data.needs.count = Math.max(0, (data.needs.count || 0) - (before - data.needs.items.length));
       renderNeeds();
       renderSentence();
       loadNeeds();
     };
+    if (stays) {
+      finish();
+      return;
+    }
     if (li) {
       // The class goes on the row already on screen, so its opacity
       // transitions from 1; the list is rebuilt only once the fade ends
@@ -615,8 +603,9 @@ function homePage() {
     // a leak): its lesser "Acknowledge all N" closes the ids the row shows;
     // the filled button and Enter acknowledge the newest alone.
     const many = row && row.n > 1 && it.kind !== "budget" ? row.n : 0;
-    // Up to three of the row's projects by name, then how many more.
-    const names = many ? row.projects.map(projName).filter(Boolean) : [];
+    // Up to three of the row's projects by name, each once, then how many
+    // more; two that share a name are told apart by their parent folders.
+    const names = many ? projectNames(row.projects) : [];
     const ch = choices(it);
     const proj = projName(it.project);
     const ago = fmt.ago(it.ts);
