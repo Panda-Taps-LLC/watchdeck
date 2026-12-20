@@ -401,6 +401,61 @@ func fixtureRun(t *testing.T, bin string, env map[string]string, args ...string)
 	return stdout.Bytes()
 }
 
+// TestFixtureHomeAckOnlyRow: every home holds a row of several like items
+// with no rule to add and nothing to allow for a while (DESIGN section 23),
+// which the walk's key pass answers: three sandbox refusals of a write in
+// HOME by canary-basic's probe in session L, alike (the same kind, subject
+// and reason), with no fix and nothing ungranted, each joined to the hook's
+// sandbox rewrite.
+func TestFixtureHomeAckOnlyRow(t *testing.T) {
+	fixtureTools(t)
+	bin := testBinary(t)
+	env := buildFixtureHome(t, fixtureOutDir(t))
+	var items []struct {
+		Kind      string            `json:"kind"`
+		SessionID string            `json:"session_id"`
+		What      string            `json:"what"`
+		Why       string            `json:"why"`
+		Fix       []json.RawMessage `json:"fix"`
+		Ungranted []json.RawMessage `json:"ungranted"`
+	}
+	if err := json.Unmarshal(fixtureRun(t, bin, env, "inbox", "--json"), &items); err != nil {
+		t.Fatal(err)
+	}
+	var like []string
+	for _, it := range items {
+		if it.SessionID != fixtureSessionL || it.Kind != "sandbox_refusal" {
+			continue
+		}
+		if len(it.Fix) != 0 || len(it.Ungranted) != 0 {
+			t.Errorf("session L's refusal offers a rule or a grant: %+v", it)
+		}
+		like = append(like, it.What+" | "+it.Why)
+	}
+	want := "Bash · python3 | write outside the allowed paths refused (EPERM)"
+	if len(like) != 3 || like[0] != want || like[1] != want || like[2] != want {
+		t.Errorf("session L's sandbox refusals %q, want three of %q", like, want)
+	}
+
+	b, err := os.ReadFile(env["WATCHDECK_ACTIVITY"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var r activity.Record
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		if r.SessionID == fixtureSessionL && r.Kind == activity.KindRun && r.JoinedBy == activity.JoinedByWrite && len(r.Hints) == 1 && r.Hints[0].Kind == activity.HintWrite {
+			joined++
+		}
+	}
+	if joined != 3 {
+		t.Errorf("%d joined runs with a write hint in session L, want 3", joined)
+	}
+}
+
 // TestFixtureHomePlan08: every home, built with a binary, holds what the
 // walk's Plan 08 checks look for: session L with two leak findings (a Read
 // result and a reply), the person's rule fixture-prod-db with three ask

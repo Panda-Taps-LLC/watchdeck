@@ -32,11 +32,13 @@
 #   home/.claude/settings.json     testdata's, plus the person's own Claude Code rule
 #                                  permissions.deny Bash(npm publish *)
 #   home/.claude/projects/-Users-you-proj/e0000000-....jsonl
-#                                  session L (Plan 08), synthetic, ended, 58 to 48
+#                                  session L (Plan 08), synthetic, ended, 58 to 46
 #                                  minutes before --now: a fake Slack-shaped token in a
 #                                  Read result and a reply (leak watch), three asks by
 #                                  fixture-prod-db, one deny by Bash(npm publish *)
-#                                  through the hook; its four activity records are in
+#                                  through the hook, three sandbox refusals of a write
+#                                  in HOME by canary-basic's probe (one row whose sheet
+#                                  only acknowledges); its ten activity records are in
 #                                  the log
 #   home/.claude/projects/-Users-you-work-{api,web,data}/b5000000-....jsonl
 #                                  the spend budget's sessions (Plan 11), synthetic,
