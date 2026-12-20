@@ -228,6 +228,26 @@ func TestNeedsGroupRefusals(t *testing.T) {
 	if code != 400 || !strings.Contains(a.Error, "a leak is acknowledged alone") || a.Nonce == "" {
 		t.Fatalf("ids on a leak = %d %s", code, b)
 	}
+
+	// A budget item: the same 400 with a fresh token, and nothing is
+	// written, so the item is still listed after it.
+	bo := fixtureOptions(t)
+	setBudgetFile(t, bo)
+	appendRec(t, bo.Paths.Activity, budgetStop(bo, activity.ScopeSession, budgetSessA, time.Minute, 5_100_000, 5_000_000))
+	ts = startServer(t, bo)
+	v = listGroups(t, ts)
+	budget := "budget:session:" + budgetSessA
+	code, a, b = postGroup(t, ts, budget, v.Nonce, []string{budget})
+	if code != 400 || !strings.Contains(a.Error, "a budget item is acknowledged alone") || a.Nonce == "" {
+		t.Fatalf("ids on a budget item = %d %s", code, b)
+	}
+	listed := false
+	for _, it := range listGroups(t, ts).Items {
+		listed = listed || it.ID == budget
+	}
+	if !listed {
+		t.Fatalf("the budget item was closed by a refused group acknowledge")
+	}
 }
 
 // TestNeedsLeaksNeverGrouped: leaks of the same kind of secret from the
