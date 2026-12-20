@@ -438,17 +438,17 @@ func TestDiffAndAuditPrintNoControls(t *testing.T) {
 	}
 }
 
-// TestEscapeJSONUnprintable: C1, bidi and other unprintable runes in JSON
+// TestEscapeJSONUnprintable: DEL, C1, bidi and other unprintable runes in JSON
 // text become \u escapes (a surrogate pair past U+FFFF) and decode to the
 // same string; printable text is left alone.
 func TestEscapeJSONUnprintable(t *testing.T) {
-	in := "a\u0085b\u202ec\U000E0001d é ✓"
+	in := "a\u0085b\u202ec\U000E0001d\x7f é ✓"
 	raw, err := json.Marshal(in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := escapeJSONUnprintable(raw)
-	if want := `"a\u0085b\u202ec\udb40\udc01d é ✓"`; string(got) != want {
+	if want := `"a\u0085b\u202ec\udb40\udc01d\u007f é ✓"`; string(got) != want {
 		t.Errorf("escaped %s, want %s", got, want)
 	}
 	var back string
