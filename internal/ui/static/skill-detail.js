@@ -53,6 +53,14 @@ function overridesPath() {
   return (store.status && store.status.overridesPath) || "~/.config/watchdeck/overrides.yaml";
 }
 
+/** untilTime(ts): the local time a timed grant ends, with the day in front when it is not today (as Rules, Temporary). */
+function untilTime(ts) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  if (d.toDateString() === new Date().toDateString()) return fmt.time(d);
+  return COPY.rules.temp.onDay(d.toLocaleDateString(undefined, { month: "short", day: "numeric" }), fmt.time(d));
+}
+
 function restoreFocus(container, key) {
   if (!key || !container) return;
   const n = container.querySelector(`[data-k="${CSS.escape(key)}"]`);
@@ -177,8 +185,15 @@ export function mountSkillDetail(root, name) {
     const ovWrite = new Set(ov.write || []);
     const defWrite = new Set(((detail && detail.defaults) || {}).write || []);
     const netCur = grantView.network || "none";
+    // A value only a timed grant (allow --for) adds: shown with its end and
+    // no Remove button, since Remove edits the permanent block, where it is
+    // not. It ends by itself (GET /api/skills/{name} timed[]).
+    const timed = new Map(((detail && detail.timed) || []).map((t) => [`${t.field}:${t.value}`, t]));
+    const timedTag = (t, value) => h("span", { class: "tag", title: D.timedTitle(t.id) }, value, D.timedUntil(untilTime(t.until)));
 
     const writeTags = (grantView.write || []).map((p) => {
+      const tw = timed.get(`write:${p}`);
+      if (tw) return timedTag(tw, p);
       const removable = ovWrite.has(p);
       return h(
         "span",
@@ -232,15 +247,18 @@ export function mountSkillDetail(root, name) {
       : null;
 
     // Programs added with `watchdeck allow --exec`: shown only when there
-    // are some, each with a remove button. Adding one is the CLI's.
-    const execTags = (ov.exec || []).map((p) =>
-      h(
+    // are some, each with a remove button, or with its end when only a
+    // timed grant adds it. Adding one is the CLI's.
+    const execTags = (ov.exec || []).map((p) => {
+      const tx = timed.get(`exec:${p}`);
+      if (tx) return timedTag(tx, p);
+      return h(
         "span",
         { class: "tag", title: D.yourOverride },
         p,
         h("button", { type: "button", class: "x", "aria-label": D.removeExec(p), dataset: { k: `rmx:${p}` }, on: { click: () => grant(n, { removeExec: [p] }, D.execRemoved) } }, icon("x", 11)),
-      ),
-    );
+      );
+    });
     const execRow = execTags.length
       ? h("div", { class: "grant-row" }, h("span", { class: "k" }, D.exec), h("span", { class: "tags" }, execTags), h("span", { class: "src" }, D.execText))
       : null;

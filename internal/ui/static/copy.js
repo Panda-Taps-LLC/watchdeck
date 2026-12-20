@@ -937,6 +937,8 @@ export const COPY = {
       execText: "added to this skill's exec list",
       removeExec: (p) => `Remove program ${p}`,
       execRemoved: "Program removed",
+      timedUntil: (time) => ` · until ${time}`,
+      timedTitle: (id) => `A timed grant: it ends by itself. To end it early, press End now under Rules, Temporary, or run: watchdeck rules resume ${id}`,
       networkSet: (v) => `Network: ${v}`,
       cachesLabel: "Allow interpreter caches",
       cachesOnText: "interpreter cache dirs writable",

@@ -726,3 +726,67 @@ func TestGrantPostExec(t *testing.T) {
 		t.Errorf("remove = %d changed=%v allowCommand=%v", code, r.Changed, r.AllowCommand)
 	}
 }
+
+// TestSkillDetailTimedEntries: GET /api/skills/{name} names each write path
+// and program that a timed grant (allow --for) in force adds and the
+// skill's permanent block does not hold, with its end and the temporary's
+// id, so the skill page shows it with its end time and no Remove button
+// (Remove edits the permanent block, where it is not). The latest end wins
+// when two grants add one value; a value the permanent block holds, an
+// ended grant and another skill's grant are not listed. The override keeps
+// showing what is in force.
+func TestSkillDetailTimedEntries(t *testing.T) {
+	o := fixtureOptions(t)
+	ts := startServer(t, o)
+	tok := ts.s.Token()
+	now := time.Now().UTC().Truncate(time.Second)
+	rfc := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+	temp := func(id, skill, grant string, until time.Duration) string {
+		return "  - id: \"" + id + "\"\n    kind: grant\n    skill: \"" + skill + "\"\n    grant: " + grant + "\n" +
+			"    until: \"" + rfc(until) + "\"\n    added: \"" + rfc(-2*time.Hour) + "\"\n"
+	}
+	text := "version: 2\nsubjects:\n  - {kind: skill, name: canary-exec, grant: {write: [\"/tmp/base-out\"], exec: [\"/bin/ls\"]}}\ntemporary:\n" +
+		temp("t-00000001", "canary-exec", "{write: [\"/tmp/timed-out\"], exec: [\"/opt/shim\", \"/bin/ls\"]}", 30*time.Minute) +
+		temp("t-00000002", "canary-exec", "{exec: [\"/opt/shim\"]}", time.Hour) +
+		temp("t-00000003", "canary-exec", "{exec: [\"/opt/old\"]}", -time.Minute) +
+		temp("t-00000004", "canary-basic", "{exec: [\"/opt/other\"]}", time.Hour)
+	if err := os.MkdirAll(filepath.Dir(o.Paths.OverridesFile()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(o.Paths.OverridesFile(), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp, b := ts.do(t, req{Path: "/api/skills/canary-exec", Token: tok})
+	if resp.StatusCode != 200 {
+		t.Fatalf("detail = %d %s", resp.StatusCode, b)
+	}
+	type entry struct {
+		Field string `json:"field"`
+		Value string `json:"value"`
+		Until string `json:"until"`
+		ID    string `json:"id"`
+	}
+	var d struct {
+		Override *struct {
+			Write []string `json:"write"`
+			Exec  []string `json:"exec"`
+		} `json:"override"`
+		Timed []entry `json:"timed"`
+	}
+	decode(t, b, &d)
+	want := []entry{
+		{"exec", "/opt/shim", rfc(time.Hour), "t-00000002"},
+		{"write", "/tmp/timed-out", rfc(30 * time.Minute), "t-00000001"},
+	}
+	if !reflect.DeepEqual(d.Timed, want) {
+		t.Errorf("timed = %+v, want %+v", d.Timed, want)
+	}
+	if d.Override == nil || !strings.Contains(strings.Join(d.Override.Exec, ","), "/opt/shim") || !strings.Contains(strings.Join(d.Override.Write, ","), "/tmp/timed-out") {
+		t.Errorf("override no longer shows what is in force: %+v", d.Override)
+	}
+	// No timed grant: the key is absent.
+	resp, b = ts.do(t, req{Path: "/api/skills/canary-request", Token: tok})
+	if resp.StatusCode != 200 || strings.Contains(string(b), `"timed"`) {
+		t.Errorf("canary-request: %d %.300s", resp.StatusCode, b)
+	}
+}
