@@ -85,6 +85,10 @@ type Baseline struct {
 	// HitsOmitted counts the scan matches left out past MaxHitLines.
 	HitsOmitted int              `json:"hitsOmitted,omitempty"`
 	Files       map[string]Entry `json:"files"`
+	// ManifestSum and SkillMDSum are State's: what was read at
+	// PERMISSIONS.yaml and SKILL.md, through a link when either is one.
+	ManifestSum string `json:"manifestSum"`
+	SkillMDSum  string `json:"skillMdSum"`
 }
 
 // Skill is what diff needs of a discovered skill.
@@ -139,6 +143,7 @@ func Snapshot(sk Skill, st State, now time.Time) (Baseline, error) {
 		V: version, Name: sk.Name, Source: sk.Source, Root: sk.Root,
 		Accepted: now.UTC().Truncate(time.Second),
 		Hash:     st.Fingerprint, Manifest: st.Manifest,
+		ManifestSum: st.ManifestSum, SkillMDSum: st.SkillMDSum,
 		Caps:  append([]scan.Category{}, scan.Flags(st.Hits)...),
 		Files: make(map[string]Entry, len(st.Entries)),
 	}
@@ -283,6 +288,9 @@ func Load(stateDir, key string) (b Baseline, ok bool, err error) {
 	default:
 		return Baseline{}, false, errors.New("the record's manifest status is not none, ok or invalid")
 	}
+	if b.ManifestSum == "" || b.SkillMDSum == "" {
+		return Baseline{}, false, errors.New("the record has no sum for PERMISSIONS.yaml or SKILL.md")
+	}
 	return b, true, nil
 }
 
@@ -313,13 +321,21 @@ type ScanChange struct {
 // ("D"). Kind is "link" or "other" for the side that is not a file (the
 // new side, the old for a "D"), with Link the link's target as written.
 // Note says what changed when it is not the content: "now a link",
-// "no longer a link", "now executable", "no longer executable".
+// "no longer a link", "now executable", "no longer executable", or, for
+// PERMISSIONS.yaml or SKILL.md behind an unchanged link, "the file it
+// points at changed".
 type FileChange struct {
 	Op   string `json:"op"`
 	Path string `json:"path"`
 	Kind string `json:"kind,omitempty"`
 	Link string `json:"link,omitempty"`
 	Note string `json:"note,omitempty"`
+}
+
+// OutsideLink is a link in the skill whose target leaves it.
+type OutsideLink struct {
+	Path string `json:"path"`
+	Link string `json:"link"`
 }
 
 // Result is how one skill compares with its baseline.
@@ -338,6 +354,10 @@ type Result struct {
 	// SKILL.md is a symlink: diff reads the file it points at.
 	ManifestLink string `json:"manifestLink,omitempty"`
 	SkillMDLink  string `json:"skillMdLink,omitempty"`
+	// OutsideLinks are the links whose target leaves the skill (State's
+	// Outside). diff compares them by target only: what is behind them can
+	// change without a change here.
+	OutsideLinks []OutsideLink `json:"outsideLinks,omitempty"`
 
 	// Declared is the manifest as written, old against new.
 	Declared []Change `json:"declared,omitempty"`
@@ -369,6 +389,7 @@ func Compare(old *Baseline, sk Skill, st State, grant manifest.Effective) Result
 		r.Status, r.Problem, r.NewHash = TooLarge, st.Over, ""
 		return r
 	}
+	r.OutsideLinks = OutsideLinks(st)
 	if old == nil {
 		r.Status = New
 		return r
@@ -437,9 +458,38 @@ func Compare(old *Baseline, sk Skill, st State, grant manifest.Effective) Result
 		r.ScanNote = fmt.Sprintf("the record left out %d scan matches, so a + line may be one that was there", old.HitsOmitted)
 	}
 
-	// The files.
+	// The files, and PERMISSIONS.yaml and SKILL.md as read through a link.
 	r.Files = diffFiles(old.Files, st.Entries)
+	r.Files = readThrough(r.Files, "PERMISSIONS.yaml", old.ManifestSum, st.ManifestSum, old.Files, st.Entries)
+	r.Files = readThrough(r.Files, "SKILL.md", old.SkillMDSum, st.SkillMDSum, old.Files, st.Entries)
+	sort.Slice(r.Files, func(i, j int) bool { return r.Files[i].Path < r.Files[j].Path })
 	return r
+}
+
+// readThrough adds a line for name, PERMISSIONS.yaml or SKILL.md, when it
+// is a link on either side, what diff read through it changed, and the
+// files list has no line for it yet (a link whose target text changed, or
+// a file that became a link, already has one).
+func readThrough(files []FileChange, name, oldSum, newSum string, old, now map[string]Entry) []FileChange {
+	if oldSum == newSum || (old[name].Link == "" && now[name].Link == "") {
+		return files
+	}
+	for _, f := range files {
+		if f.Path == name {
+			return files
+		}
+	}
+	e := now[name]
+	return append(files, FileChange{Op: "M", Path: name, Kind: entryKind(e), Link: e.Link, Note: "the file it points at changed"})
+}
+
+// OutsideLinks are st's links that leave the skill, with their targets.
+func OutsideLinks(st State) []OutsideLink {
+	var out []OutsideLink
+	for _, rel := range st.Outside {
+		out = append(out, OutsideLink{Path: rel, Link: st.Entries[rel].Link})
+	}
+	return out
 }
 
 func hasSign(cs []Change, sign string) bool {
