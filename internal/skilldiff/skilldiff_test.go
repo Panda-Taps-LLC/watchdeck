@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -781,4 +782,54 @@ func TestOutsideLinks(t *testing.T) {
 	if !reflect.DeepEqual(r.OutsideLinks, want) {
 		t.Errorf("result outside links = %+v, want %+v", r.OutsideLinks, want)
 	}
+}
+
+// TestRecordKeepsAnyFileName (N5): a file name that is not valid UTF-8
+// (possible on Linux) or holds a "%" reads back from the record as it was
+// written, so two such names stay two entries and an unrelated change
+// does not list them as deleted and added. A name the record spells in
+// any other way is a damaged record.
+func TestRecordKeepsAnyFileName(t *testing.T) {
+	f := newFixture(t)
+	sk := f.skill()
+	st := f.read()
+	odd := []string{"scripts/a\xffb.py", "scripts/a\xfeb.py", "scripts/50%.py", "scripts/%41.py", "scripts/\u00e9\ufffd.py"}
+	for i, n := range odd {
+		st.Entries[n] = Entry{Sum: strings.Repeat(string(rune('a'+i)), 64)}
+	}
+	st.Hits = append(st.Hits, scan.Hit{Category: scan.Network, File: odd[0], Line: 1, Pattern: "py-net", Snippet: "x"})
+	b, err := Snapshot(sk, st, time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(f.state, Key(sk), b); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := Load(f.state, Key(sk))
+	if err != nil || !ok || !reflect.DeepEqual(got, b) {
+		t.Fatalf("read back: ok=%v err=%v\n got %q\nwant %q", ok, err, keys(got.Files), keys(b.Files))
+	}
+	st.Fingerprint = "something else changed"
+	if r := Compare(&got, sk, st, manifest.Default()); len(r.Files) != 0 || len(r.Scan) != 0 {
+		t.Errorf("odd names listed as changes: files %q, scan %+v", fileTexts(r.Files), r.Scan)
+	}
+
+	for _, name := range []string{"a%4", "a%zz.py", "a%4a.py", "a%41.py"} {
+		rec := `{"v": 1, "hash": "abc", "manifest": "none", "manifestSum": "none", "skillMdSum": "none", "files": {"` + name + `": {"sum": "x"}}}`
+		if err := os.WriteFile(Path(f.state, Key(sk)), []byte(rec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := Load(f.state, Key(sk)); ok || err == nil {
+			t.Errorf("a record naming %q: ok=%v err=%v, want damaged", name, ok, err)
+		}
+	}
+}
+
+func keys(m map[string]Entry) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

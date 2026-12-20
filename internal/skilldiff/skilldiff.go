@@ -23,7 +23,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
@@ -208,7 +211,7 @@ func Save(stateDir, key string, b Baseline) error {
 	if stateDir == "" {
 		return errors.New("no state dir")
 	}
-	data, err := json.MarshalIndent(b, "", " ")
+	data, err := json.MarshalIndent(withNames(b, recordName), "", " ")
 	if err != nil {
 		return err
 	}
@@ -291,7 +294,81 @@ func Load(stateDir, key string) (b Baseline, ok bool, err error) {
 	if b.ManifestSum == "" || b.SkillMDSum == "" {
 		return Baseline{}, false, errors.New("the record has no sum for PERMISSIONS.yaml or SKILL.md")
 	}
+	bad := false
+	b = withNames(b, func(s string) string {
+		name, ok := readName(s)
+		bad = bad || !ok
+		return name
+	})
+	if bad {
+		return Baseline{}, false, errors.New("the record has a file name it cannot read back")
+	}
 	return b, true, nil
+}
+
+// withNames is b with every file name passed through f: the keys of Files
+// and the file of each scan group.
+func withNames(b Baseline, f func(string) string) Baseline {
+	files := make(map[string]Entry, len(b.Files))
+	for name, e := range b.Files {
+		files[f(name)] = e
+	}
+	hits := make([]HitCount, len(b.Hits))
+	for i, h := range b.Hits {
+		h.File = f(h.File)
+		hits[i] = h
+	}
+	b.Files, b.Hits = files, hits
+	return b
+}
+
+// recordName spells a file name for the record. JSON holds only UTF-8, and
+// a file name need not be (on Linux), so every byte that is not part of
+// valid UTF-8, and every "%", is written as %XX in upper-case hex. It is one
+// to one, and readName undoes it.
+func recordName(s string) string {
+	if utf8.ValidString(s) && !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if (r == utf8.RuneError && n == 1) || r == '%' {
+			fmt.Fprintf(&b, "%%%02X", s[i])
+			i++
+			continue
+		}
+		b.WriteString(s[i : i+n])
+		i += n
+	}
+	return b.String()
+}
+
+// readName undoes recordName. ok is false for a name recordName would not
+// have written, so two spellings cannot name one file.
+func readName(s string) (name string, ok bool) {
+	if !strings.Contains(s, "%") {
+		return s, utf8.ValidString(s)
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '%' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+3 > len(s) {
+			return "", false
+		}
+		v, err := strconv.ParseUint(s[i+1:i+3], 16, 8)
+		if err != nil {
+			return "", false
+		}
+		b.WriteByte(byte(v))
+		i += 3
+	}
+	name = b.String()
+	return name, recordName(name) == s
 }
 
 // Change is one difference between two policy views. Sign is "+" when the
