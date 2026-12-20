@@ -1,7 +1,7 @@
 // Dashboard walkthrough. Developer tool and manual workflow, never the real
 // home; scripts/walk.sh runs it against a fixture home.
 //
-//   node walk.mjs --port N --token-file F --session A
+//   node walk.mjs --port N --token-file F --session A [--live K]
 //                 [--session-c C] [--keys] [--axe] [--screenshots DIR [--shot NAME=ROUTE[@dark][#STATE]]...]
 //
 // Opens the dashboard once through the launch URL (token in the fragment),
@@ -19,7 +19,9 @@
 // session index, built as the dashboard starts) and a miss is an error on
 // that route. They need the fixture scripts/fixture-home.sh builds with a
 // binary (scripts/walk.sh passes one): session L, the rule fixture-prod-db,
-// the pause and the ~/.kube/config intent.
+// the pause and the ~/.kube/config intent. A check that names live: K needs
+// the fixture's K live copies of fixture A (--live K, which walk.sh passes
+// on); with fewer it is not run, and the report says so.
 //
 // Modes, in the order they run (the keyboard pass changes the fixture, so it
 // goes last):
@@ -87,6 +89,7 @@ process.on("unhandledRejection", (e) => {
 
 const port = arg("port");
 const A = arg("session");
+const live = argv.includes("--live") ? Number(arg("live")) || 0 : 0;
 const C = argv.includes("--session-c") ? arg("session-c") : null;
 const base = `http://127.0.0.1:${port}/`;
 const doKeys = flag("keys");
@@ -159,7 +162,9 @@ const CHECKS = {
     { name: "a row whose button asks next time", sel: "li.home-need", has: "button.need-decide", hasText: "Ask me next time" },
     // Like items share one row (the server groups them; DESIGN section 23):
     // the fixture's live copies make three sandbox refusals in three projects.
-    { name: "a row of several like items, in three projects", sel: 'li.home-need[data-kind="sandbox_refusal"][data-count="3"]', text: "in 3 projects", has: ".need-meta", hasText: "3 times" },
+    { name: "a row of several like items, in three projects", live: 3, sel: 'li.home-need[data-kind="sandbox_refusal"][data-count="3"]', text: "in 3 projects", has: ".need-meta", hasText: "3 times" },
+    // Session L's three refusals of a write in HOME: nothing to add or allow.
+    { name: "a row of several like items that can only be acknowledged", sel: 'li.home-need[data-kind="sandbox_refusal"][data-count="3"]', has: "button.need-decide", hasText: "Acknowledge…" },
     // The spend budget (Plan 11): today's figure and the fixture's three items.
     { name: "today's spend", sel: "a.home-today-link", text: "Today ", timeout: 20000 },
     { name: "a stopped session's row allows more", sel: 'li.home-need[data-kind="budget"]', text: "was stopped", has: "button.need-decide", hasText: "Allow $5.00 more for this session" },
@@ -184,9 +189,15 @@ const CHECKS = {
 };
 
 // checkContent(p, route) → one error string per check that did not pass.
+// A check that needs more live copies than the fixture has goes to notRun.
+const notRun = [];
 async function checkContent(p, route) {
   const errs = [];
   for (const c of CHECKS[route] || []) {
+    if ((c.live || 0) > live) {
+      notRun.push(`${route} ${c.name} (needs --live ${c.live})`);
+      continue;
+    }
     try {
       await p.waitForFunction(
         ({ sel, text, has, hasText }) =>
@@ -462,6 +473,7 @@ for (const r of rows) {
   if (r.errors.length) bad++;
   console.log(`${r.route.padEnd(w)}  ->  ${redact(r.hash || "-")}  .  ${e}`);
 }
+for (const n of notRun) console.log(`walk: not checked: ${n}`);
 console.log(bad ? `walk: FAIL (${bad} of ${rows.length} rows with errors)` : `walk: PASS (${rows.length} rows)`);
 fail += bad;
 
