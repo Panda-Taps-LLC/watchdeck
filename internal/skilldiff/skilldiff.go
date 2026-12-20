@@ -1,12 +1,13 @@
 // Package skilldiff says how a skill changed since it was accepted.
 //
 // A Baseline is what a skill looked like at the moment its owner accepted
-// it: the tree hash, the PERMISSIONS.yaml text, what the static scan found
-// and a hash per file. Baselines live in watchdeck's state dir, which a
-// sandboxed run cannot read or write. Compare sets a baseline against the
-// skill as it is now and reports four things: what the manifest asks for,
-// what a run would get under the grant as it is now, what the scan finds,
-// and which files differ.
+// it: a fingerprint of one read of its tree (ReadSkill), the PERMISSIONS.yaml
+// bytes that were parsed, what the static scan found and an entry per file
+// and symlink. Baselines live in watchdeck's state dir, which a sandboxed
+// run cannot read or write. Compare sets a baseline against the skill as it
+// is now and reports four things: what the manifest asks for, what a run
+// would get under the grant as it is now, what the scan finds, and which
+// files differ.
 //
 // The scan is a helper, not the trust anchor (package scan): a change it
 // does not see is still in the file list.
@@ -24,21 +25,20 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Panda-Taps-LLC/watchdeck/internal/audit"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/inventory"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/scan"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
 
 const (
 	// DirName is the baselines directory under the state dir.
 	DirName = "baselines"
-	// MaxFiles caps the per-file hashes kept for one skill. A larger tree
-	// is compared by its tree hash, manifest and scan only.
-	MaxFiles = 4000
-	// maxBaseline caps a baseline file on read.
-	maxBaseline = 4 << 20
+	// MaxRecordBytes caps a baseline file, on write as on read.
+	MaxRecordBytes = 16 << 20
+	// MaxHitLines caps the scan matches one record keeps. Past it, whole
+	// (category, file, rule) groups are left out and counted.
+	MaxHitLines = 5000
 	version     = 1
 )
 
@@ -47,15 +47,20 @@ const (
 	Unchanged  = "unchanged"
 	Changed    = "changed"
 	New        = "new"        // no baseline: never accepted
-	Unreadable = "unreadable" // the skill's tree could not be hashed
+	Unreadable = "unreadable" // the skill's tree could not be read
+	Damaged    = "damaged"    // the baseline file could not be read
+	TooLarge   = "too-large"  // the skill is past a bound of ReadSkill
 )
 
-// HitCount is how many lines of one file matched one scan rule.
+// HitCount is how many lines of one file matched one scan rule. Lines
+// identifies each matched line by a short hash of its text, so a line that
+// only moved is the same line and an added one is new; no code is kept.
 type HitCount struct {
 	Category scan.Category `json:"category"`
 	File     string        `json:"file"`
 	Pattern  string        `json:"pattern"`
 	N        int           `json:"n"`
+	Lines    []string      `json:"lines"`
 }
 
 // Baseline is one skill as it was accepted.
@@ -65,138 +70,218 @@ type Baseline struct {
 	Source   string    `json:"source"`
 	Root     string    `json:"root"`
 	Accepted time.Time `json:"accepted"`
-	Hash     string    `json:"hash"`
-	// Manifest is none, ok or invalid, as audit reports it. ManifestText
-	// is the PERMISSIONS.yaml as it was (at most 64 KiB, the size Parse
-	// accepts), kept so the old request can be clipped by today's grant.
+	// Hash is the fingerprint of the read that was shown and accepted
+	// (State.Fingerprint). It is not the tree hash "watchdeck audit"
+	// prints.
+	Hash string `json:"hash"`
+	// Manifest is none, ok or invalid. ManifestText is the exact bytes
+	// that were parsed, kept only when it is ok, so the old request can be
+	// clipped by today's grant; an invalid or unreadable manifest's bytes
+	// are never kept.
 	Manifest     string          `json:"manifest"`
-	ManifestText string          `json:"manifestText,omitempty"`
+	ManifestText []byte          `json:"manifestText,omitempty"`
 	Caps         []scan.Category `json:"caps"`
 	Hits         []HitCount      `json:"hits"`
-	// Files is nil when the tree had more than MaxFiles files.
-	Files map[string]string `json:"files,omitempty"`
+	// HitsOmitted counts the scan matches left out past MaxHitLines.
+	HitsOmitted int              `json:"hitsOmitted,omitempty"`
+	Files       map[string]Entry `json:"files"`
+}
+
+// Skill is what diff needs of a discovered skill.
+type Skill struct {
+	Name     string `json:"name"`
+	Source   string `json:"source"` // "personal", "project", ..., "plugin:<id>"
+	PluginID string `json:"-"`
+	Root     string `json:"-"` // as discovered (may be a symlink)
+	RealRoot string `json:"-"`
+}
+
+// FromFound is the Skill of a discovered skill, with its source named as
+// "watchdeck audit" names it.
+func FromFound(s skills.Skill) Skill {
+	src := s.Kind.String()
+	if s.Kind == skills.Plugin && s.PluginID != "" {
+		src = "plugin:" + s.PluginID
+	}
+	return Skill{Name: s.Name, Source: src, PluginID: s.PluginID, Root: s.Root, RealRoot: s.RealRoot}
 }
 
 // Key identifies a skill across updates. A plugin's skill is its plugin id
-// and name, because its directory changes with every version; any other
-// skill is where it was discovered (the path as found, not resolved: an
-// installer may repoint a symlink to a new version).
-func Key(row audit.Row) string {
-	if row.PluginID != "" {
-		return "plugin\x00" + row.PluginID + "\x00" + row.Name
+// and its directory's name under the plugin's skills/ directory: the
+// version directory above it changes with every update, the skill's own
+// directory does not, and two skills of one plugin that give the same name
+// in SKILL.md still have two directories. Any other skill is where it was
+// discovered (the path as found, not resolved: an installer may repoint a
+// symlink to a new version).
+func Key(s Skill) string {
+	if s.PluginID != "" {
+		return "plugin\x00" + s.PluginID + "\x00" + filepath.Base(s.Root)
 	}
-	return row.Source + "\x00" + row.Root
+	return s.Source + "\x00" + s.Root
 }
 
-func path(stateDir, key string) string {
+// Path is the file the baseline of key is kept in.
+func Path(stateDir, key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return filepath.Join(stateDir, DirName, hex.EncodeToString(sum[:12])+".json")
 }
 
-// Snapshot is the baseline of row as it is now. row must carry its scan
-// hits (audit's Verbose). A tree that cannot be hashed is an error: there
-// is nothing to compare a later state with.
-func Snapshot(row audit.Row, now time.Time) (Baseline, error) {
-	if row.Hash == "" {
-		return Baseline{}, fmt.Errorf("skilldiff: %s: the skill's files could not be hashed", manifest.DisplayPath(row.Name))
+// Snapshot is the baseline of sk from st, the read that was shown. A skill
+// past a bound has no baseline: it cannot be compared whole.
+func Snapshot(sk Skill, st State, now time.Time) (Baseline, error) {
+	if st.Fingerprint == "" {
+		return Baseline{}, errors.New("its files could not be read")
+	}
+	if st.Over != "" {
+		return Baseline{}, fmt.Errorf("too large to compare whole: %s", st.Over)
 	}
 	b := Baseline{
-		V: version, Name: row.Name, Source: row.Source, Root: row.Root,
+		V: version, Name: sk.Name, Source: sk.Source, Root: sk.Root,
 		Accepted: now.UTC().Truncate(time.Second),
-		Hash:     row.Hash, Manifest: row.ManifestStatus,
-		Caps: append([]scan.Category{}, row.Caps...),
-		Hits: countHits(row.Hits),
+		Hash:     st.Fingerprint, Manifest: st.Manifest,
+		Caps:  append([]scan.Category{}, scan.Flags(st.Hits)...),
+		Files: make(map[string]Entry, len(st.Entries)),
 	}
-	if row.ManifestStatus != "none" && row.ManifestPath != "" {
-		// An unreadable or oversized manifest is recorded as invalid with
-		// no text; Compare then has no old request to clip.
-		if text, err := safeio.ReadRegular(row.ManifestPath, safeio.MaxUntrusted, false); err == nil {
-			b.ManifestText = string(text)
-		}
+	if st.Manifest == "ok" {
+		b.ManifestText = append([]byte(nil), st.ManifestBytes...)
 	}
-	files, ok, err := inventory.FileHashes(row.RealRoot, MaxFiles)
-	if err != nil {
-		return Baseline{}, fmt.Errorf("skilldiff: %s: %w", manifest.DisplayPath(row.Name), err)
-	}
-	if ok {
-		b.Files = files
+	b.Hits, b.HitsOmitted = countHits(st.Hits)
+	for rel, e := range st.Entries {
+		b.Files[rel] = e
 	}
 	return b, nil
 }
 
-func countHits(hits []scan.Hit) []HitCount {
-	type k struct {
-		c    scan.Category
-		f, p string
-	}
-	n := map[k]int{}
-	var order []k
-	for _, h := range hits {
-		key := k{h.Category, h.File, h.Pattern}
-		if n[key] == 0 {
-			order = append(order, key)
-		}
-		n[key]++
-	}
-	out := make([]HitCount, 0, len(order))
-	for _, key := range order {
-		out = append(out, HitCount{Category: key.c, File: key.f, Pattern: key.p, N: n[key]})
-	}
-	return out
+// lineID identifies a matched line by its text (the scan's snippet).
+func lineID(snippet string) string {
+	sum := sha256.Sum256([]byte(snippet))
+	return hex.EncodeToString(sum[:8])
 }
 
-// Save writes b as the baseline of key, replacing any earlier one. The
-// file is written beside its final name and renamed, mode 0600 in a 0700
-// directory.
+type hitKey struct {
+	c    scan.Category
+	f, p string
+}
+
+// countHits groups hits by (category, file, rule) in the scan's order and
+// keeps whole groups up to MaxHitLines lines; omitted counts the rest.
+func countHits(hits []scan.Hit) (out []HitCount, omitted int) {
+	idx := map[hitKey]int{}
+	var groups []HitCount
+	for _, h := range hits {
+		key := hitKey{h.Category, h.File, h.Pattern}
+		i, ok := idx[key]
+		if !ok {
+			i = len(groups)
+			idx[key] = i
+			groups = append(groups, HitCount{Category: h.Category, File: h.File, Pattern: h.Pattern})
+		}
+		groups[i].N++
+		groups[i].Lines = append(groups[i].Lines, lineID(h.Snippet))
+	}
+	out = make([]HitCount, 0, len(groups))
+	kept := 0
+	for _, g := range groups {
+		if kept+g.N > MaxHitLines {
+			omitted += g.N
+			continue
+		}
+		kept += g.N
+		out = append(out, g)
+	}
+	return out, omitted
+}
+
+// ErrRecordTooLarge is a baseline that would be larger than MaxRecordBytes.
+var ErrRecordTooLarge = errors.New("the record would be larger than 16 MiB")
+
+// Save writes b as the baseline of key, replacing any earlier one. A record
+// over MaxRecordBytes is refused and nothing is written, since Load would
+// not read it. The file is written beside its final name, synced, and
+// renamed, mode 0600 in a 0700 directory.
 func Save(stateDir, key string, b Baseline) error {
 	if stateDir == "" {
-		return errors.New("skilldiff: no state dir")
-	}
-	dir := filepath.Join(stateDir, DirName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("skilldiff: %w", err)
+		return errors.New("no state dir")
 	}
 	data, err := json.MarshalIndent(b, "", " ")
 	if err != nil {
-		return fmt.Errorf("skilldiff: %w", err)
+		return err
+	}
+	data = append(data, '\n')
+	if len(data) > MaxRecordBytes {
+		return ErrRecordTooLarge
+	}
+	dir := filepath.Join(stateDir, DirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
 	}
 	f, err := os.CreateTemp(dir, ".baseline-*")
 	if err != nil {
-		return fmt.Errorf("skilldiff: %w", err)
+		return err
 	}
 	name := f.Name()
-	_, werr := f.Write(append(data, '\n'))
-	cerr := f.Close()
-	if werr != nil || cerr != nil || os.Chmod(name, 0o600) != nil {
+	fail := func(err error) error {
+		f.Close()
 		os.Remove(name)
-		return fmt.Errorf("skilldiff: writing the baseline failed: %w", errors.Join(werr, cerr))
+		return fmt.Errorf("writing the record failed: %w", err)
 	}
-	if err := os.Rename(name, path(stateDir, key)); err != nil {
+	if err := f.Chmod(0o600); err != nil {
+		return fail(err)
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
 		os.Remove(name)
-		return fmt.Errorf("skilldiff: %w", err)
+		return fmt.Errorf("writing the record failed: %w", err)
+	}
+	if err := os.Rename(name, Path(stateDir, key)); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
 	}
 	return nil
 }
 
 // Load reads the baseline of key. ok is false when there is none. A file
-// that does not parse, or is of another version, is an error and not "no
-// baseline": the caller must not present a damaged record as a new skill.
+// that is empty, too large, does not parse, is of another version or lacks
+// its fingerprint or file list is an error and not "no baseline": the
+// caller must not present a damaged record as a new skill. The errors
+// carry no text from the file.
 func Load(stateDir, key string) (b Baseline, ok bool, err error) {
 	if stateDir == "" {
 		return Baseline{}, false, nil
 	}
-	data, err := safeio.ReadRegular(path(stateDir, key), maxBaseline, true)
-	if errors.Is(err, fs.ErrNotExist) {
+	data, err := safeio.ReadRegular(Path(stateDir, key), MaxRecordBytes, true)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return Baseline{}, false, nil
-	}
-	if err != nil {
-		return Baseline{}, false, fmt.Errorf("skilldiff: baseline: %w", err)
+	case errors.Is(err, safeio.ErrTooLarge):
+		return Baseline{}, false, errors.New("the record is larger than 16 MiB")
+	case err != nil:
+		return Baseline{}, false, errors.New("the record cannot be read")
+	case len(data) == 0:
+		return Baseline{}, false, errors.New("the record is empty")
 	}
 	if err := json.Unmarshal(data, &b); err != nil {
-		return Baseline{}, false, fmt.Errorf("skilldiff: baseline does not parse: %w", err)
+		return Baseline{}, false, errors.New("the record does not parse")
 	}
 	if b.V != version {
-		return Baseline{}, false, fmt.Errorf("skilldiff: baseline has version %d, this watchdeck reads %d", b.V, version)
+		return Baseline{}, false, fmt.Errorf("the record has version %d, this watchdeck reads %d", b.V, version)
+	}
+	if b.Hash == "" || len(b.Files) == 0 {
+		return Baseline{}, false, errors.New("the record has no fingerprint or no file list")
+	}
+	switch b.Manifest {
+	case "none", "ok", "invalid":
+	default:
+		return Baseline{}, false, errors.New("the record's manifest status is not none, ok or invalid")
 	}
 	return b, true, nil
 }
@@ -209,9 +294,11 @@ type Change struct {
 	Text  string `json:"text"`
 }
 
-// ScanChange is a scan rule that matches more ("+") or fewer ("-") lines
-// of a file than it did. Line and Snippet are the first matching line as
-// the file is now, and are absent for a "-".
+// ScanChange is a scan rule that matches lines of a file it did not match
+// ("+") or no longer matches lines it did ("-"). Lines are told apart by
+// their text, so a line that only moved is not a change. For a "+", Line
+// and Snippet are the first new matching line as the file is now; a "-"
+// has neither, since no code is kept.
 type ScanChange struct {
 	Sign     string        `json:"sign"`
 	Category scan.Category `json:"category"`
@@ -222,10 +309,17 @@ type ScanChange struct {
 	Snippet  string        `json:"snippet,omitempty"`
 }
 
-// FileChange is a file added ("A"), modified ("M") or deleted ("D").
+// FileChange is a file or symlink added ("A"), modified ("M") or deleted
+// ("D"). Kind is "link" or "other" for the side that is not a file (the
+// new side, the old for a "D"), with Link the link's target as written.
+// Note says what changed when it is not the content: "now a link",
+// "no longer a link", "now executable", "no longer executable".
 type FileChange struct {
 	Op   string `json:"op"`
 	Path string `json:"path"`
+	Kind string `json:"kind,omitempty"`
+	Link string `json:"link,omitempty"`
+	Note string `json:"note,omitempty"`
 }
 
 // Result is how one skill compares with its baseline.
@@ -237,6 +331,13 @@ type Result struct {
 	OldHash  string     `json:"oldHash,omitempty"`
 	NewHash  string     `json:"newHash,omitempty"`
 	Accepted *time.Time `json:"accepted,omitempty"`
+	// Problem says why a skill is not compared (Unreadable, Damaged,
+	// TooLarge).
+	Problem string `json:"problem,omitempty"`
+	// ManifestLink and SkillMDLink are set when PERMISSIONS.yaml or
+	// SKILL.md is a symlink: diff reads the file it points at.
+	ManifestLink string `json:"manifestLink,omitempty"`
+	SkillMDLink  string `json:"skillMdLink,omitempty"`
 
 	// Declared is the manifest as written, old against new.
 	Declared []Change `json:"declared,omitempty"`
@@ -251,20 +352,21 @@ type Result struct {
 	OldCaps []scan.Category `json:"oldCaps,omitempty"`
 	NewCaps []scan.Category `json:"newCaps,omitempty"`
 	Scan    []ScanChange    `json:"scan,omitempty"`
+	// ScanNote is set when the record left scan matches out: a "+" line
+	// may then be one that was there.
+	ScanNote string `json:"scanNote,omitempty"`
 
 	Files []FileChange `json:"files,omitempty"`
-	// FilesUnknown is set when either side has more than MaxFiles files:
-	// the tree hash differs and the files are not listed.
-	FilesUnknown bool `json:"filesUnknown,omitempty"`
 }
 
-// Compare sets row (with its scan hits) against its baseline. old is nil
-// when the skill was never accepted. grant is the skill's grant as it is
-// now (manifest.Grant), before the manifest clips it.
-func Compare(old *Baseline, row audit.Row, grant manifest.Effective) Result {
-	r := Result{Name: row.Name, Source: row.Source, Root: row.Root, NewHash: row.Hash}
-	if row.Hash == "" {
-		r.Status = Unreadable
+// Compare sets st, one read of sk as it is now, against its baseline. old
+// is nil when the skill was never accepted. grant is the skill's grant as
+// it is now (manifest.Grant), before the manifest clips it.
+func Compare(old *Baseline, sk Skill, st State, grant manifest.Effective) Result {
+	r := Result{Name: sk.Name, Source: sk.Source, Root: sk.Root, NewHash: st.Fingerprint,
+		ManifestLink: st.ManifestLink, SkillMDLink: st.SkillMDLink}
+	if st.Over != "" {
+		r.Status, r.Problem, r.NewHash = TooLarge, st.Over, ""
 		return r
 	}
 	if old == nil {
@@ -273,40 +375,42 @@ func Compare(old *Baseline, row audit.Row, grant manifest.Effective) Result {
 	}
 	at := old.Accepted
 	r.Accepted, r.OldHash = &at, old.Hash
-	if old.Hash == row.Hash {
+	if old.Hash == st.Fingerprint {
 		r.Status = Unchanged
 		return r
 	}
 	r.Status = Changed
-	r.Ungranted = append([]string(nil), row.Ungranted...)
 
 	// The manifest, as written.
 	var oldReq *manifest.Manifest
 	if old.Manifest == "ok" {
-		if m, err := manifest.ParseBytes([]byte(old.ManifestText)); err == nil {
+		if m, err := manifest.ParseBytes(old.ManifestText); err == nil {
 			oldReq = &m
 		}
 	}
 	oldUsable := old.Manifest == "none" || oldReq != nil
-	newUsable := row.ManifestStatus == "none" || row.ManifestStatus == "ok"
+	newUsable := st.Manifest == "none" || st.Manifest == "ok"
 	switch {
-	case old.Manifest == row.ManifestStatus && old.Manifest != "ok":
+	case old.Manifest == st.Manifest && old.Manifest != "ok":
 		// none and none, or invalid and invalid: nothing to say
-	case row.ManifestStatus == "invalid":
+	case st.Manifest == "invalid":
 		r.Declared = append(r.Declared, Change{"~", "manifest", "PERMISSIONS.yaml no longer parses: a run is refused until it does"})
 	case old.Manifest == "none":
 		r.Declared = append(r.Declared, Change{"~", "manifest", "PERMISSIONS.yaml added"})
-	case row.ManifestStatus == "none":
+	case st.Manifest == "none":
 		r.Declared = append(r.Declared, Change{"+", "manifest", "PERMISSIONS.yaml removed: the skill now gets all of your grant"})
 	case old.Manifest == "invalid":
 		r.Declared = append(r.Declared, Change{"~", "manifest", "PERMISSIONS.yaml parses again"})
 	}
-	if oldReq != nil && row.Request != nil {
-		ov := oldReq.View()
-		r.Declared = append(r.Declared, diffViews(ov, *row.Request)...)
+	if oldReq != nil && st.Request != nil {
+		r.Declared = append(r.Declared, diffViews(oldReq.View(), st.Request.View())...)
 	}
 
 	// What a run gets, both sides under today's grant.
+	newEff := grant
+	if st.Request != nil {
+		newEff, r.Ungranted = manifest.Clip(*st.Request, grant)
+	}
 	switch {
 	case !newUsable:
 		r.EffectiveNote = "nothing runs while the manifest is invalid"
@@ -317,25 +421,24 @@ func Compare(old *Baseline, row audit.Row, grant manifest.Effective) Result {
 		if oldReq != nil {
 			oldEff, _ = manifest.Clip(*oldReq, grant)
 		}
-		r.Effective = diffViews(oldEff.View(), row.EffectiveDetail)
+		r.Effective = diffViews(oldEff.View(), newEff.View())
 		if len(r.Effective) == 0 && hasSign(r.Declared, "+") {
 			r.EffectiveNote = "no change: your grant does not cover what it now asks for"
 		}
 	}
 
 	// The scan.
-	if !sameCaps(old.Caps, row.Caps) {
-		r.OldCaps, r.NewCaps = append([]scan.Category{}, old.Caps...), append([]scan.Category{}, row.Caps...)
+	newCaps := scan.Flags(st.Hits)
+	if !sameCaps(old.Caps, newCaps) {
+		r.OldCaps, r.NewCaps = append([]scan.Category{}, old.Caps...), append([]scan.Category{}, newCaps...)
 	}
-	r.Scan = diffHits(old.Hits, row.Hits)
+	r.Scan = diffHits(old.Hits, st.Hits)
+	if old.HitsOmitted > 0 {
+		r.ScanNote = fmt.Sprintf("the record left out %d scan matches, so a + line may be one that was there", old.HitsOmitted)
+	}
 
 	// The files.
-	now, ok, err := inventory.FileHashes(row.RealRoot, MaxFiles)
-	if old.Files == nil || !ok || err != nil {
-		r.FilesUnknown = true
-	} else {
-		r.Files = diffFiles(old.Files, now)
-	}
+	r.Files = diffFiles(old.Files, st.Entries)
 	return r
 }
 
@@ -447,41 +550,52 @@ func diffSet(field string, a, b []string, addSign, delSign, addWord, delWord str
 	return out
 }
 
-// diffHits compares rule matches per (category, file, rule), ignoring line
-// numbers, which move whenever a file is edited. More matches come first,
-// in the scan's own order (file, line), then fewer, by file and rule.
+// diffHits compares rule matches per (category, file, rule) by the text of
+// each matched line, so a line that only moved is not a change and a "+"
+// shows a line that is new, not the first match in the file. More matches
+// come first, in the scan's own order (file, line), then fewer, by file and
+// rule.
 func diffHits(old []HitCount, now []scan.Hit) []ScanChange {
-	type k struct {
-		c    scan.Category
-		f, p string
-	}
-	was := map[k]int{}
+	was := map[hitKey]map[string]int{}
 	for _, h := range old {
-		was[k{h.Category, h.File, h.Pattern}] = h.N
+		key := hitKey{h.Category, h.File, h.Pattern}
+		if was[key] == nil {
+			was[key] = map[string]int{}
+		}
+		for _, id := range h.Lines {
+			was[key][id]++
+		}
 	}
-	is := map[k]int{}
-	first := map[k]scan.Hit{}
-	var order []k
+	added := map[hitKey]int{}
+	first := map[hitKey]scan.Hit{}
+	var order []hitKey
 	for _, h := range now {
-		key := k{h.Category, h.File, h.Pattern}
-		if is[key] == 0 {
+		key := hitKey{h.Category, h.File, h.Pattern}
+		if id := lineID(h.Snippet); was[key][id] > 0 {
+			was[key][id]--
+			continue
+		}
+		if added[key] == 0 {
 			first[key] = h
 			order = append(order, key)
 		}
-		is[key]++
+		added[key]++
 	}
 	var out []ScanChange
 	for _, key := range order {
-		if d := is[key] - was[key]; d > 0 {
-			h := first[key]
-			out = append(out, ScanChange{Sign: "+", Category: key.c, File: key.f, Pattern: key.p, N: d, Line: h.Line, Snippet: h.Snippet})
-		}
+		h := first[key]
+		out = append(out, ScanChange{Sign: "+", Category: key.c, File: key.f, Pattern: key.p, N: added[key], Line: h.Line, Snippet: h.Snippet})
 	}
 	var gone []ScanChange
 	for _, h := range old {
-		key := k{h.Category, h.File, h.Pattern}
-		if d := h.N - is[key]; d > 0 {
-			gone = append(gone, ScanChange{Sign: "-", Category: key.c, File: key.f, Pattern: key.p, N: d})
+		key := hitKey{h.Category, h.File, h.Pattern}
+		n := 0
+		for _, c := range was[key] {
+			n += c
+		}
+		if n > 0 {
+			gone = append(gone, ScanChange{Sign: "-", Category: key.c, File: key.f, Pattern: key.p, N: n})
+			delete(was, key)
 		}
 	}
 	sort.SliceStable(gone, func(i, j int) bool {
@@ -493,19 +607,42 @@ func diffHits(old []HitCount, now []scan.Hit) []ScanChange {
 	return append(out, gone...)
 }
 
-func diffFiles(old, now map[string]string) []FileChange {
+func entryKind(e Entry) string {
+	switch {
+	case e.Link != "":
+		return "link"
+	case e.Other != "":
+		return "other"
+	}
+	return ""
+}
+
+// diffFiles lists the entries added, modified and deleted, by path.
+func diffFiles(old, now map[string]Entry) []FileChange {
 	var out []FileChange
-	for p, sum := range now {
-		switch was, ok := old[p]; {
+	for p, e := range now {
+		was, ok := old[p]
+		switch {
 		case !ok:
-			out = append(out, FileChange{"A", p})
-		case was != sum:
-			out = append(out, FileChange{"M", p})
+			out = append(out, FileChange{Op: "A", Path: p, Kind: entryKind(e), Link: e.Link})
+		case was != e:
+			fc := FileChange{Op: "M", Path: p, Kind: entryKind(e), Link: e.Link}
+			switch {
+			case was.Link == "" && e.Link != "":
+				fc.Note = "now a link"
+			case was.Link != "" && e.Link == "":
+				fc.Note = "no longer a link"
+			case was.Sum == e.Sum && e.Sum != "" && !was.Exec && e.Exec:
+				fc.Note = "now executable"
+			case was.Sum == e.Sum && e.Sum != "" && was.Exec && !e.Exec:
+				fc.Note = "no longer executable"
+			}
+			out = append(out, fc)
 		}
 	}
-	for p := range old {
+	for p, e := range old {
 		if _, ok := now[p]; !ok {
-			out = append(out, FileChange{"D", p})
+			out = append(out, FileChange{Op: "D", Path: p, Kind: entryKind(e), Link: e.Link})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
