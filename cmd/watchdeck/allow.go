@@ -29,9 +29,10 @@ exec list of a skill whose PERMISSIONS.yaml restricts exec; it changes
 nothing for a skill that may run anything. Name the real program: watchdeck
 run ignores one that is in, or leads into, a place the sandboxed script may
 write (the run's working directory, a temp dir, a write grant), and allow
-warns when it is under the current directory (unless that is home or above
-it) or a temp dir. Inside a venv, command -v python3 prints the venv's link
-in the project; list what it points to (realpath "$(command -v python3)").
+warns when it is under the current directory (unless that is home, /, or
+on macOS a directory above home, where no run starts) or a temp dir. Inside
+a venv, command -v python3 prints the venv's link in the project; list what
+it points to (realpath "$(command -v python3)").
 A framework build of Python, such as Homebrew's, is a launcher that starts
 Resources/Python.app/Contents/MacOS/Python under the same Versions/3.X
 directory, so list that too (without it the run fails with a posix_spawn
