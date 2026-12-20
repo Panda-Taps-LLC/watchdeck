@@ -26,49 +26,11 @@ func hashSkipDir(name string) bool { return name == ".git" || name == "node_modu
 // equals the vercel lock hash only for all-lowercase-ASCII trees. It is still
 // a stable content fingerprint for change detection.
 func Hash(root string) (string, error) {
-	real, files, err := hashedFiles(root)
+	real, err := realDir(root)
 	if err != nil {
 		return "", err
 	}
-	h := sha256.New()
-	for _, rel := range files {
-		if err := hashFile(h, rel, filepath.Join(real, filepath.FromSlash(rel))); err != nil {
-			return "", fmt.Errorf("inventory: hash: %w", err)
-		}
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// FileHashes is the SHA-256 of the content of each file Hash covers, keyed
-// by its slash-separated path relative to root: which files differ between
-// two trees whose Hash differs. A tree of more than max files gives ok
-// false and no map (the caller says so instead of listing files).
-func FileHashes(root string, max int) (sums map[string]string, ok bool, err error) {
-	real, files, err := hashedFiles(root)
-	if err != nil {
-		return nil, false, err
-	}
-	if len(files) > max {
-		return nil, false, nil
-	}
-	sums = make(map[string]string, len(files))
-	for _, rel := range files {
-		h := sha256.New()
-		if err := hashFile(h, "", filepath.Join(real, filepath.FromSlash(rel))); err != nil {
-			return nil, false, fmt.Errorf("inventory: hash: %w", err)
-		}
-		sums[rel] = hex.EncodeToString(h.Sum(nil))
-	}
-	return sums, true, nil
-}
-
-// hashedFiles lists the files Hash covers, sorted in byte order, with the
-// resolved root they are relative to.
-func hashedFiles(root string) (real string, files []string, err error) {
-	real, err = realDir(root)
-	if err != nil {
-		return "", nil, err
-	}
+	var files []string
 	err = filepath.WalkDir(real, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -90,10 +52,16 @@ func hashedFiles(root string) (real string, files []string, err error) {
 		return nil
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("inventory: hash: %w", err)
+		return "", fmt.Errorf("inventory: hash: %w", err)
 	}
 	sort.Strings(files)
-	return real, files, nil
+	h := sha256.New()
+	for _, rel := range files {
+		if err := hashFile(h, rel, filepath.Join(real, filepath.FromSlash(rel))); err != nil {
+			return "", fmt.Errorf("inventory: hash: %w", err)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // hashFile opens p without blocking and only as a regular file

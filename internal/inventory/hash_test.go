@@ -1,8 +1,6 @@
 package inventory
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"os"
 	"os/exec"
@@ -242,32 +240,6 @@ func mustWrite(t *testing.T, p, content string) {
 	}
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestFileHashes: one SHA-256 per file Hash covers, by relative path; the
-// same content gives the same sum under another name; past max, no map.
-func TestFileHashes(t *testing.T) {
-	root := t.TempDir()
-	for rel, text := range map[string]string{"a.txt": "same", "sub/b.txt": "same", "c.txt": "other", ".git/config": "skipped", "node_modules/x/y.js": "skipped"} {
-		p := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sums, ok, err := FileHashes(root, 10)
-	if err != nil || !ok || len(sums) != 3 {
-		t.Fatalf("FileHashes: ok=%v err=%v %v", ok, err, sums)
-	}
-	want := sha256.Sum256([]byte("same"))
-	if sums["a.txt"] != hex.EncodeToString(want[:]) || sums["a.txt"] != sums["sub/b.txt"] || sums["a.txt"] == sums["c.txt"] {
-		t.Errorf("sums = %v", sums)
-	}
-	if sums, ok, err := FileHashes(root, 2); ok || err != nil || sums != nil {
-		t.Errorf("over max: ok=%v err=%v %v", ok, err, sums)
 	}
 }
 
