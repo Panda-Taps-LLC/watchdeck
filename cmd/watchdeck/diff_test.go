@@ -399,10 +399,12 @@ func TestDiffNamesLinkedFileChange(t *testing.T) {
 	}
 }
 
-// TestDiffNamesLinksOutside (N1): a link whose target leaves the skill is
-// named when the skill is shown, also before it is accepted, since diff
-// compares only where it points. A change behind it is not seen: the
-// limit GUIDE and DESIGN state.
+// TestDiffNamesLinksOutside (N1, R1, R3): a link that leads out of the
+// skill is named when the skill is shown, also before it is accepted and
+// when its record is damaged, since diff compares only where it points;
+// that includes one whose text looks inside but whose ".." climbs out from
+// where another link points. A change behind it is not seen: the limit
+// GUIDE and DESIGN state.
 func TestDiffNamesLinksOutside(t *testing.T) {
 	e := newTestEnv(t)
 	diffSkill(t, e, "SKILL.md", "---\nname: tool\ndescription: Test fixture.\n---\nRun scripts/run.sh.\n")
@@ -417,11 +419,20 @@ func TestDiffNamesLinksOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(e.home, ".claude", "skills", "tool")
+	diffSkill(t, e, "top/x.sh", "echo top\n")
+	if err := os.WriteFile(filepath.Join(e.home, ".claude", "helper.sh"), []byte("echo hi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "scripts", "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for rel, target := range map[string]string{
 		"scripts/lib":     lib,                                        // absolute, outside
 		"scripts/up.sh":   "../../x/up.sh",                            // relative, climbs out
 		"scripts/same.sh": "inside.sh",                                // stays inside: not named
 		"scripts/abs.sh":  filepath.Join(dir, "scripts", "inside.sh"), // the path as found
+		"scripts/deep/p":  "../../top",                                // inside: not named
+		"scripts/deep/q":  "p/../../../helper.sh",                     // out, through p (R1 a)
 	} {
 		if err := os.Symlink(target, filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
 			t.Fatal(err)
@@ -432,7 +443,8 @@ func TestDiffNamesLinksOutside(t *testing.T) {
 	}
 	_, out, _ := runCmd(t, "diff")
 	if !strings.Contains(out, "never accepted\n") || !strings.Contains(out, line("scripts/lib", lib)) || !strings.Contains(out, line("scripts/up.sh", "../../x/up.sh")) ||
-		strings.Contains(out, "scripts/same.sh") || strings.Contains(out, "scripts/abs.sh") {
+		!strings.Contains(out, line("scripts/deep/q", "p/../../../helper.sh")) ||
+		strings.Contains(out, "scripts/same.sh") || strings.Contains(out, "scripts/abs.sh") || strings.Contains(out, "scripts/deep/p ") {
 		t.Errorf("never accepted, with links outside:\n%s", out)
 	}
 	code, out, _ := runCmd(t, "diff", "--accept", "--yes")
@@ -441,7 +453,7 @@ func TestDiffNamesLinksOutside(t *testing.T) {
 	}
 	_, out, _ = runCmd(t, "diff", "--json")
 	var rep diffReport
-	if err := json.Unmarshal([]byte(out), &rep); err != nil || len(rep.Skills) != 1 || len(rep.Skills[0].OutsideLinks) != 2 {
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || len(rep.Skills) != 1 || len(rep.Skills[0].OutsideLinks) != 3 {
 		t.Errorf("--json outside links: %v\n%s", err, out)
 	}
 
@@ -453,6 +465,17 @@ func TestDiffNamesLinksOutside(t *testing.T) {
 	code, out, _ = runCmd(t, "diff", "--strict", "tool")
 	if code != 0 || !strings.Contains(out, "unchanged since") || !strings.Contains(out, line("scripts/lib", lib)) {
 		t.Errorf("a change behind a directory link: exit %d\n%s", code, out)
+	}
+
+	// A damaged record's report names the same links (R3).
+	if err := os.WriteFile(diffRecordPath(t, e), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = runCmd(t, "diff", "tool")
+	if code != 0 || !strings.Contains(out, "cannot be compared: the record is empty") ||
+		!strings.Contains(out, line("scripts/lib", lib)) || !strings.Contains(out, line("scripts/up.sh", "../../x/up.sh")) ||
+		!strings.Contains(out, line("scripts/deep/q", "p/../../../helper.sh")) {
+		t.Errorf("a damaged record of a skill with links outside: exit %d\n%s", code, out)
 	}
 }
 
