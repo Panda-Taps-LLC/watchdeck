@@ -801,8 +801,17 @@ func TestOutsideLinks(t *testing.T) {
 	// A loop cannot be followed: named.
 	f.link("scripts/l1", "l2")
 	f.link("scripts/l2", "l1")
+	// Only ".." steps, or the root: no part is looked at outside the skill,
+	// so only the final check (the lookup must end in the skill's directory
+	// or below it) names these.
+	f.link("scripts/updir", "../..")
+	f.link("scripts/root", "/")
+	// A sibling directory whose name starts with the skill's name is not
+	// the skill's directory: "tool-extra" is not below "tool".
+	f.write("../tool-extra/x.py", "print(3)\n")
+	f.link("scripts/sib.py", "../../tool-extra/x.py")
 	st := f.read()
-	wantOut := []string{"deep/a/b.py", "scripts/case.sh", "scripts/deep/q", "scripts/deep/r", "scripts/deep/s", "scripts/hook.sh", "scripts/l1", "scripts/l2", "scripts/lib", "scripts/round.py", "scripts/up.py"}
+	wantOut := []string{"deep/a/b.py", "scripts/case.sh", "scripts/deep/q", "scripts/deep/r", "scripts/deep/s", "scripts/hook.sh", "scripts/l1", "scripts/l2", "scripts/lib", "scripts/root", "scripts/round.py", "scripts/sib.py", "scripts/up.py", "scripts/updir"}
 	if !reflect.DeepEqual(st.Outside, wantOut) {
 		t.Errorf("outside = %q, want %q", st.Outside, wantOut)
 	}
