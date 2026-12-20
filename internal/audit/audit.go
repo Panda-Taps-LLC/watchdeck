@@ -289,8 +289,12 @@ func totals(rows []Row) Totals {
 	return t
 }
 
-// Table writes the human report.
+// Table writes the human report. Every cell that comes from a skill (its
+// name, a problem, a file name, a line of code, a manifest error) and every
+// warning is passed through manifest.Printable, so an escape sequence in a
+// directory or file name does not reach the terminal.
 func (r Report) Table(w io.Writer, verbose bool) {
+	pr := manifest.Printable
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "SKILL\tSOURCE\tSCRIPTS\tCAPS\tMANIFEST\tPROFILE\tHASH")
 	for _, row := range r.Rows {
@@ -302,13 +306,13 @@ func (r Report) Table(w io.Writer, verbose bool) {
 		if len(h) > 8 {
 			h = h[:8]
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", row.Name, shortSource(row.Source), row.ScriptsSummary, row.CapsSummary, m, row.Profile, h)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", pr(row.Name), pr(shortSource(row.Source)), pr(row.ScriptsSummary), pr(row.CapsSummary), pr(m), pr(row.Profile), pr(h))
 		if verbose {
 			for _, p := range row.Problems {
-				fmt.Fprintf(tw, "  !\t%s\t\t\t\t\t\n", p)
+				fmt.Fprintf(tw, "  !\t%s\t\t\t\t\t\n", pr(p))
 			}
 			for _, ig := range row.Ignored {
-				fmt.Fprintf(tw, "  !\t%s\t\t\t\t\t\n", ig)
+				fmt.Fprintf(tw, "  !\t%s\t\t\t\t\t\n", pr(ig))
 			}
 			seen := map[scan.Category]bool{}
 			for _, h := range row.Hits {
@@ -316,7 +320,7 @@ func (r Report) Table(w io.Writer, verbose bool) {
 					continue
 				}
 				seen[h.Category] = true
-				fmt.Fprintf(tw, "  %s\t%s:%d\t%s\t\t\t\t\n", h.Category, h.File, h.Line, h.Snippet)
+				fmt.Fprintf(tw, "  %s\t%s:%d\t%s\t\t\t\t\n", pr(string(h.Category)), pr(h.File), h.Line, pr(h.Snippet))
 			}
 		}
 	}
@@ -328,14 +332,18 @@ func (r Report) Table(w io.Writer, verbose bool) {
 	}
 	fmt.Fprint(w, ".")
 	if len(t.NetSkills) > 0 {
-		fmt.Fprintf(w, " %d reference network calls: %s.", len(t.NetSkills), strings.Join(t.NetSkills, ", "))
+		names := make([]string, len(t.NetSkills))
+		for i, n := range t.NetSkills {
+			names[i] = pr(n)
+		}
+		fmt.Fprintf(w, " %d reference network calls: %s.", len(t.NetSkills), strings.Join(names, ", "))
 	}
 	if t.WithProblems > 0 {
 		fmt.Fprintf(w, " %d have SKILL.md problems (--verbose).", t.WithProblems)
 	}
 	fmt.Fprintln(w)
 	for _, e := range r.Errors {
-		fmt.Fprintln(w, "warning:", e)
+		fmt.Fprintln(w, "warning:", pr(e))
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/scan"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
 
@@ -329,5 +330,35 @@ func TestBuildOne(t *testing.T) {
 	all.Roots.All = true
 	if row, ok, err := BuildOne("off-one", all); err != nil || !ok || row.Enabled {
 		t.Errorf("off-one with All: ok %v, err %v, enabled %v", ok, err, row.Enabled)
+	}
+}
+
+// TestTableCleansSkillText (D4): text from a skill (a name, a problem, a
+// file name, a line of code, a manifest error) and the report's warnings
+// reach the table with every unprintable rune as '?': no escape sequence,
+// BEL, C1 or bidi control is printed.
+func TestTableCleansSkillText(t *testing.T) {
+	plant := "\x1b]0;pwn\x07\x1b[2J\u009b31m\u0085\u202e\u2066"
+	rep := Report{
+		Rows: []Row{{
+			Name: "ev" + plant, Source: "personal", ScriptsSummary: "py(1)", CapsSummary: "net",
+			ManifestStatus: "invalid", ManifestError: "PERMISSIONS.yaml: " + plant,
+			Profile: "default", Hash: plant + "0123456789",
+			Problems: []string{"SKILL.md: " + plant}, Ignored: []string{plant},
+			Hits: []scan.Hit{{Category: scan.Network, File: "scripts/" + plant + ".py", Line: 1, Pattern: "py-net", Snippet: "requests.get('" + plant + "')"}},
+		}},
+		Errors: []string{"ev" + plant + ": scripts: open /x/ev" + plant + ": permission denied"},
+	}
+	rep.Totals = totals(rep.Rows)
+	rep.Totals.NetSkills = []string{"ev" + plant}
+	var b bytes.Buffer
+	rep.Table(&b, true)
+	for _, u := range []string{"\x1b", "\x07", "\u0085", "\u009b", "\u202e", "\u2066"} {
+		if strings.Contains(b.String(), u) {
+			t.Errorf("the table printed %q:\n%s", u, b.String())
+		}
+	}
+	if !strings.Contains(b.String(), "warning: ev?]0;pwn?") {
+		t.Errorf("the warning is missing or not cleaned:\n%s", b.String())
 	}
 }

@@ -96,7 +96,7 @@ func dispatch(name string, args []string, stdout, stderr io.Writer) (code int, o
 	case "enforce":
 		return cmdEnforce(args), true
 	case "audit":
-		return cmdAudit(args), true
+		return cmdAudit(args, stdout, stderr), true
 	case "init":
 		return cmdInit(args), true
 	case "validate":

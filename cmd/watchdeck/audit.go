@@ -3,9 +3,11 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/audit"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
@@ -25,11 +27,11 @@ case, for scripts and CI. Exit 2 is a discovery error, 3 a usage error.
 
 `
 
-func cmdAudit(args []string) int {
+func cmdAudit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("audit", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, auditUsage)
+		fmt.Fprint(stderr, auditUsage)
 		fs.PrintDefaults()
 	}
 	all := fs.Bool("all", false, "include skills of disabled plugins")
@@ -44,7 +46,7 @@ func cmdAudit(args []string) int {
 	}
 	hp, env, err := hostPaths()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "watchdeck audit:", err)
+		fmt.Fprintln(stderr, "watchdeck audit:", manifest.Printable(err.Error()))
 		return 2
 	}
 	cwd, _ := os.Getwd()
@@ -59,15 +61,15 @@ func cmdAudit(args []string) int {
 		Verbose:     *verbose,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "watchdeck audit:", err)
+		fmt.Fprintln(stderr, "watchdeck audit:", manifest.Printable(err.Error()))
 		return 2
 	}
 	if *asJSON {
-		if err := rep.JSON(os.Stdout); err != nil {
+		if err := rep.JSON(stdout); err != nil {
 			return 2
 		}
 	} else {
-		rep.Table(os.Stdout, *verbose)
+		rep.Table(stdout, *verbose)
 	}
 	if *strict && rep.Totals.Invalid > 0 {
 		return 1
