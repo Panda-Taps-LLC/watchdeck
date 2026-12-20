@@ -386,11 +386,11 @@ Details, tests and limits: [`DESIGN.md`](DESIGN.md), section 21.
 
 ## When a skill changes
 
-A skill is code somebody else can update. `watchdeck diff` says how each installed skill differs from the last state you accepted (added 2026-12-18, after v0.3.0). This is a made-up skill in a throwaway home, after an update that asks for the network and `curl` and adds a script (run on Linux, 2026-12-18):
+A skill is code somebody else can update. `watchdeck diff` says how each installed skill differs from the last state you accepted (added 2026-12-18, after v0.3.0). This is a made-up skill in a throwaway home, after an update that asks for the network and `curl` and adds a script (run on macOS, 2026-12-20):
 
 ```
 $ watchdeck diff
-report  personal  6cb96dc9 → e57da176  accepted 2026-12-18
+report  personal  c9ed5bfa → 62dfee69  accepted 2026-12-20
   asks for (PERMISSIONS.yaml)
     + network: none → all
     + exec: /usr/bin/curl
@@ -411,18 +411,21 @@ Accept them as they are now: watchdeck diff --accept [NAME...]
 
 - **asks for** is the manifest as written, old against new. `+` is more access, `-` is less.
 - **runs under** is what a run would get, the old manifest against the new one, both under your grant as it is today. A request your grant refuses is not here; it is on the "refused" line. A request your grant covers is here, and it is already in effect: a grant of `--network all` means an update that starts asking for the network gets it with no further question. A skill that drops its `PERMISSIONS.yaml` gets all of your grant, and that shows here as `+` lines.
-- **scan** is what the static scan finds now that it did not before, with the first matching line, and what it no longer finds. It compares by file and rule, so a line that only moved is not a change.
-- **files** lists every file added (`A`), modified (`M`) or deleted (`D`). The scan is a set of patterns and can miss a change; this list cannot, short of a hash collision. It does not show the content of a change; use your own diff tool for that.
+- **scan** is what the static scan finds now that it did not before, with the new line itself, and what it no longer finds. Lines are told apart by their text, so a line that only moved is not a change and an edited one is a `+` and a `-`.
+- **files** lists every file and symlink added (`A`), modified (`M`) or deleted (`D`), with a link's target, and says when only the executable bit changed. Files under `node_modules` are in it; `.git` is not. It does not show the content of a change; use your own diff tool for that.
 
-`watchdeck diff --accept` records the skills it lists as they are now, after asking (`--yes` answers yes); with names it records only those. Nothing is recorded by looking. A skill you never accepted is listed as "never accepted" until you do, so the first step on an existing install is to read `watchdeck audit` and then `watchdeck diff --accept`. `--strict` exits 1 when any skill changed, was never accepted or cannot be compared, for a script or a login hook; `--json` prints the same report.
+What counts as a change is everything that can change what a run does: the content and executable bit of every file in the skill, every symlink's target, and `PERMISSIONS.yaml` and `SKILL.md` as they are read, through a symlink when they are one. When either is a link, the report says so in one line, and a change in the file it points at is a change (`TestManifestLinkIsFollowed`, `TestSkillMDLinkIsFollowed`, `TestEveryEntryCounts`). Other links are compared by where they point, not by the file they point at. A skill with more than 20,000 files and links, more than 256 MiB in all or one file over 32 MiB is listed as "too large to compare whole", never as unchanged, and cannot be accepted (`TestDiffTooLarge`). The number after the skill's source is diff's own fingerprint, not the hash `watchdeck audit` prints.
+
+`watchdeck diff --accept` records the skills it lists as they are now, after asking (`--yes` answers yes); with names it records only those. What it records is what it showed you: if a skill changes while the question is open, it says "<name> changed while you were deciding; run watchdeck diff again" and records nothing (`TestDiffAcceptRefusesChangeWhileDeciding`). Nothing is recorded by looking. A skill you never accepted is listed as "never accepted" until you do, so the first step on an existing install is to read `watchdeck audit` and then `watchdeck diff --accept`. `--strict` exits 1 when any skill changed, was never accepted or cannot be compared, for a script or a login hook; `--json` prints the same report.
 
 What to know before relying on it:
 
 - **Nothing runs it for you.** It is a command you run after you update a skill or a plugin. The dashboard, the inbox and notifications do not know about it.
 - **Accepting is trust in what is there.** The record is whatever the skill was when you said yes. Read the report (or the skill) first.
-- **Where the record is.** One file per skill under `baselines/` in watchdeck's state dir (`watchdeck paths`). A sandboxed skill run cannot reach that directory: the state dir is on every run's deny list (`TestToResolvedDeniesStateDir`; under real Seatbelt, `TestSandboxDeniesStateDir`). A command that runs outside the sandbox could edit it: a deleted record shows as "never accepted" and a damaged one as "cannot be compared", never as unchanged, but a record rewritten to match would not be noticed.
-- **The model cannot accept for you unseen.** A `watchdeck diff` in a Bash call asks first, with or without `--accept` (`TestModelTypedMutatingCommandsAsk`).
-- **Which skills.** The ones `watchdeck audit` finds from the directory you are in, so a project's skills are compared when you run it in that project. A plugin's skill is followed by plugin id and name, so a new version in a new directory is compared with the old one; that is tested on made-up rows (`TestKey`), not against a real plugin update. Records of skills that are no longer installed stay on disk and are not listed.
+- **Where the record is.** One file per skill under `baselines/` in watchdeck's state dir (`watchdeck paths`). A sandboxed skill run cannot reach that directory: the state dir is on every run's deny list (`TestToResolvedDeniesStateDir`; under real Seatbelt, `TestSandboxDeniesStateDir`). A command that runs outside the sandbox could edit it: a deleted record shows as "never accepted" and a damaged one as "cannot be compared", never as unchanged, but a record rewritten to match would not be noticed. A record that cannot be read is shown with its path; `watchdeck diff <name> --accept` replaces it after the usual question (`TestDiffDamagedRecord`).
+- **A model's `watchdeck diff` asks first**, with or without `--accept` (`TestModelTypedMutatingCommandsAsk`). That covers the command only. watchdeck has no rule for a model's Bash, Write or Edit call that writes a file into `baselines/`; Claude Code's own permission settings decide those, so a model could still write a record by hand.
+- **Which skills.** The ones `watchdeck audit` finds from the directory you are in, so a project's skills are compared when you run it in that project. A plugin's skill is followed by plugin id and the name of its directory, so a new version in a new directory is compared with the old one, and two skills of one plugin with the same name are kept apart; that is tested on made-up skills (`TestKey`), not against a real plugin update. Records of skills that are no longer installed stay on disk and are not listed.
+- **Names and file names are cleaned.** Control characters, escape sequences and bidi characters from a skill or a record are printed as `?`, and `--json` escapes them (`TestDiffAndAuditPrintNoControls`).
 
 ## Commands
 
