@@ -483,6 +483,36 @@ func DisplayPath(s string) string {
 	return out
 }
 
+// Printable makes text that comes from a skill or from a file watchdeck did
+// not write in this run (a name, a file name, a line of code, an error that
+// carries a path, a field of a stored record) safe to print on a terminal:
+// every rune that is not printable becomes '?'. That covers ESC and BEL
+// (escape sequences), C1 controls, bidi overrides and isolates, other
+// format characters, newlines, tabs, non-ASCII spaces and invalid UTF-8.
+// Unlike DisplayPath it keeps '|', leading '-' and the length, and never
+// quotes. Never use the result as a policy value.
+func Printable(s string) string {
+	clean := true
+	for _, r := range s {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			b.WriteByte('?')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // withinProject reports whether a normalised path is ${CWD}, ${TMP} or under one of them.
 func withinProject(np string) bool {
 	for _, root := range projectSandbox {
