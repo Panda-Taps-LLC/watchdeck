@@ -28,10 +28,13 @@ exec list of a skill whose PERMISSIONS.yaml restricts exec; it changes
 nothing for a skill that may run anything. Name the real program: watchdeck
 run ignores one that is in, or leads into, a place the sandboxed script may
 write (the run's working directory, a temp dir, a write grant), and allow
-warns when it is under the current directory or a temp dir. Inside a venv,
-command -v python3 prints the venv's link in the project; list what it
-points to (realpath "$(command -v python3)"), and the venv's python3 then
-runs. A pyenv or asdf shim is a shell script that runs the tool's own
+warns when it is under the current directory (unless that is home or above
+it) or a temp dir. Inside a venv, command -v python3 prints the venv's link
+in the project; list what it points to (realpath "$(command -v python3)").
+A framework build of Python, such as Homebrew's, is a launcher that starts
+Resources/Python.app/Contents/MacOS/Python under the same Versions/3.X
+directory, so list that too (without it the run fails with a posix_spawn
+error). A pyenv or asdf shim is a shell script that runs the tool's own
 helpers and coreutils: list the real interpreter (pyenv which python3, asdf
 which python3) and call it by that path; the shim itself would need all of
 those listed too. A mise shim is a link to mise, which then starts the real
@@ -189,14 +192,17 @@ func cmdAllow(args []string) int {
 // leads into, the current directory or a temp dir (runner.ExecWritable
 // over runner.HerePlaces). The entry is still written: a run in another
 // directory may keep it, and only run knows its own working directory and
-// write grants (it drops what its script could change). The value is the
-// person's own typing, quoted.
+// write grants (it drops what its script could change). The current
+// directory does not count when it is home or above it: a terminal usually
+// starts in home, a run from home warns about that itself, and the sandbox
+// refuses a run from above home. The value is the person's own typing,
+// quoted.
 func execHereWarnings(execs []string, home string) []string {
 	if len(execs) == 0 {
 		return nil
 	}
 	cwd, err := os.Getwd()
-	if err != nil {
+	if err != nil || manifest.UnderFold(resolvedPath(home), resolvedPath(cwd)) {
 		cwd = ""
 	}
 	places := runner.HerePlaces(cwd, paths.EnvMap(os.Environ()))
@@ -209,10 +215,18 @@ func execHereWarnings(execs []string, home string) []string {
 			}
 		}
 		if runner.ExecWritable(abs, places) {
-			out = append(out, fmt.Sprintf("watchdeck allow: warning: --exec %q is in, or leads into, the current directory or a temp dir. watchdeck run ignores a program the sandboxed script could change (in the run's working directory, a temp dir or a write grant), so list the real program; inside a venv, command -v python3 prints the venv's link, and realpath \"$(command -v python3)\" prints the program it points to.", p))
+			out = append(out, fmt.Sprintf("watchdeck allow: warning: --exec %q is in, or leads into, the current directory or a temp dir. A run whose working directory holds it, and every run for a temp dir, ignores it, because the sandboxed script could change it; list the real program. Inside a venv, command -v python3 prints the venv's link, and realpath \"$(command -v python3)\" prints the program it points to; a framework build of Python, such as Homebrew's, also starts Resources/Python.app/Contents/MacOS/Python under its Versions/3.X directory, so list that too.", p))
 		}
 	}
 	return out
+}
+
+// resolvedPath is p with its symlinks resolved, or p cleaned when that fails.
+func resolvedPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // allowTakesValue reports whether an allow flag is followed by a separate
