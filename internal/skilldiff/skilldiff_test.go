@@ -100,7 +100,7 @@ func (f fixture) skill() Skill {
 // read is one read of the skill as it is now.
 func (f fixture) read() State {
 	f.t.Helper()
-	st, err := ReadSkill(f.skill().RealRoot)
+	st, err := ReadSkill(f.skill().Root)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -208,6 +208,7 @@ func TestBaselineRoundTrip(t *testing.T) {
 		{"other version", `{"v": 99}`, "version 99"},
 		{"no file list", `{"v": 1, "hash": "abc", "manifest": "none"}`, "no file list"},
 		{"bad manifest status", `{"v": 1, "hash": "abc", "manifest": "maybe", "files": {"SKILL.md": {"sum": "x"}}}`, "manifest status"},
+		{"no read-through sums", `{"v": 1, "hash": "abc", "manifest": "none", "files": {"SKILL.md": {"sum": "x"}}}`, "no sum"},
 	} {
 		if err := os.WriteFile(Path(f.state, key), []byte(c.text), 0o600); err != nil {
 			t.Fatal(err)
@@ -503,6 +504,19 @@ func TestManifestLinkIsFollowed(t *testing.T) {
 	if r.ManifestLink != target {
 		t.Errorf("ManifestLink = %q, want %q", r.ManifestLink, target)
 	}
+	want := []string{"M PERMISSIONS.yaml link -> " + target + " (the file it points at changed)"}
+	if got := fileTexts(r.Files); !reflect.DeepEqual(got, want) {
+		t.Errorf("files = %q, want %q", got, want)
+	}
+
+	// A comment-only edit behind the link changes no field, and the files
+	// list still says which file changed (N2).
+	old = f.accept()
+	f.outside("perm.yaml", "version: 1\nnetwork: all\n# a comment\n")
+	r = f.compare(old, wide)
+	if r.Status != Changed || len(r.Declared)+len(r.Effective) != 0 || !reflect.DeepEqual(fileTexts(r.Files), want) {
+		t.Errorf("a comment behind the link: status %q, declared %q, files %q", r.Status, texts(r.Declared), fileTexts(r.Files))
+	}
 }
 
 // TestSkillMDLinkIsFollowed: SKILL.md through a symlink is read and
@@ -516,6 +530,17 @@ func TestSkillMDLinkIsFollowed(t *testing.T) {
 	r := f.compare(old, manifest.Default())
 	if r.Status != Changed || r.SkillMDLink != target {
 		t.Fatalf("status %q, SkillMDLink %q", r.Status, r.SkillMDLink)
+	}
+	// The files list names SKILL.md, though its link did not change (N2).
+	if got, want := fileTexts(r.Files), []string{"M SKILL.md link -> " + target + " (the file it points at changed)"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("files = %q, want %q", got, want)
+	}
+	// A link whose target text changes is one line, not two.
+	other := f.outside("SKILL2.md", "---\nname: tool\ndescription: Test fixture.\n---\nSomething else.\n")
+	f.link("SKILL.md", other)
+	r = f.compare(old, manifest.Default())
+	if got, want := fileTexts(r.Files), []string{"M SKILL.md link -> " + other}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a repointed SKILL.md: files = %q, want %q", got, want)
 	}
 }
 
@@ -723,5 +748,37 @@ func TestReadSkillScanMatchesDir(t *testing.T) {
 	got := f.read().Hits
 	if len(want) == 0 || !reflect.DeepEqual(got, want) {
 		t.Errorf("hits differ\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestOutsideLinks (N1): a link whose target is absolute and not under the
+// skill's directory, climbs out of it, or goes into .git is listed; a link
+// that stays inside (by the resolved path or the path as found), and
+// PERMISSIONS.yaml and SKILL.md (which diff reads through), are not.
+func TestOutsideLinks(t *testing.T) {
+	f := newFixture(t)
+	f.write("scripts/inside.py", "print(1)\n")
+	real, err := filepath.EvalSymlinks(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.link("scripts/lib", "/opt/elsewhere/lib")
+	f.link("scripts/up.py", "../../up.py")
+	f.link("deep/a/b.py", "../../../b.py")
+	f.link("scripts/same.py", "inside.py")
+	f.link("scripts/abs.py", filepath.Join(real, "scripts", "inside.py"))
+	f.link("scripts/dot.py", "../scripts/./inside.py")
+	f.link("scripts/found.py", filepath.Join(f.dir, "scripts", "inside.py"))
+	f.link("scripts/back.py", "../../tool/scripts/inside.py")
+	f.link("scripts/hook.sh", "../.git/hooks/pre-commit")
+	f.link("PERMISSIONS.yaml", f.outside("perm.yaml", "version: 1\n"))
+	st := f.read()
+	if want := []string{"deep/a/b.py", "scripts/hook.sh", "scripts/lib", "scripts/up.py"}; !reflect.DeepEqual(st.Outside, want) {
+		t.Errorf("outside = %q, want %q", st.Outside, want)
+	}
+	r := f.compare(nil, manifest.Default())
+	want := []OutsideLink{{"deep/a/b.py", "../../../b.py"}, {"scripts/hook.sh", "../.git/hooks/pre-commit"}, {"scripts/lib", "/opt/elsewhere/lib"}, {"scripts/up.py", "../../up.py"}}
+	if !reflect.DeepEqual(r.OutsideLinks, want) {
+		t.Errorf("result outside links = %+v, want %+v", r.OutsideLinks, want)
 	}
 }

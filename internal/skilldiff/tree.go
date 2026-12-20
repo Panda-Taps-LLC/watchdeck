@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/inventory"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
@@ -76,17 +77,33 @@ type State struct {
 	// PERMISSIONS.yaml and SKILL.md when either is a symlink.
 	ManifestLink string
 	SkillMDLink  string
+	// ManifestSum and SkillMDSum say what was read at PERMISSIONS.yaml and
+	// SKILL.md, through a link when either is one: "none", a SHA-256 of the
+	// bytes, or why there are none. They are how a change behind a link is
+	// named in the files list.
+	ManifestSum, SkillMDSum string
 
 	// Hits is what the static scan finds, as scan.Dir would.
 	Hits []scan.Hit
+
+	// Outside lists, sorted, the links in Entries whose target is not in
+	// what this read covers: out of the skill's directory (resolved or as
+	// found), or into a .git directory. PERMISSIONS.yaml and SKILL.md are
+	// not in it; they are read through. diff compares such a link by its
+	// target only, so it names them.
+	Outside []string
 }
 
-// ReadSkill reads the skill whose resolved directory is root once. A
-// directory or file that cannot be read is an error: what diff cannot see
-// it cannot compare. A tree past a bound is not an error; State.Over says
-// so.
+// ReadSkill reads the skill at root, the directory as discovery found it,
+// once, below its resolved path. A directory or file that cannot be read is
+// an error: what diff cannot see it cannot compare. A tree past a bound is
+// not an error; State.Over says so.
 func ReadSkill(root string) (State, error) {
 	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return State{}, errors.New("its directory cannot be read")
+	}
+	found, err := filepath.Abs(root)
 	if err != nil {
 		return State{}, errors.New("its directory cannot be read")
 	}
@@ -101,16 +118,21 @@ func ReadSkill(root string) (State, error) {
 	if err := r.readSkillMD(); err != nil {
 		return State{}, err
 	}
+	for rel, e := range r.st.Entries {
+		if e.Link != "" && rel != "PERMISSIONS.yaml" && rel != "SKILL.md" && unread(real, found, rel, e.Link) {
+			r.st.Outside = append(r.st.Outside, rel)
+		}
+	}
+	sort.Strings(r.st.Outside)
 	scan.Sort(r.st.Hits)
-	r.st.Fingerprint = fingerprint(r.st, r.manifestSum, r.skillMDSum)
+	r.st.Fingerprint = fingerprint(r.st)
 	return r.st, nil
 }
 
 type reader struct {
-	real                    string
-	st                      State
-	total                   int64
-	manifestSum, skillMDSum string
+	real  string
+	st    State
+	total int64
 }
 
 // over records the first bound the read passed.
@@ -204,20 +226,20 @@ func (r *reader) readManifest() {
 	b, err := safeio.ReadRegular(p, safeio.MaxUntrusted, false)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		r.st.Manifest, r.manifestSum = "none", "none"
+		r.st.Manifest, r.st.ManifestSum = "none", "none"
 		return
 	case err != nil:
-		r.st.Manifest, r.manifestSum = "invalid", "unreadable"
+		r.st.Manifest, r.st.ManifestSum = "invalid", "unreadable"
 		return
 	}
 	r.total += int64(len(b))
 	sum := sha256.Sum256(b)
 	m, perr := manifest.ParseBytes(b)
 	if perr != nil {
-		r.st.Manifest, r.manifestSum = "invalid", "invalid "+hex.EncodeToString(sum[:])
+		r.st.Manifest, r.st.ManifestSum = "invalid", "invalid "+hex.EncodeToString(sum[:])
 		return
 	}
-	r.st.Manifest, r.manifestSum = "ok", "ok "+hex.EncodeToString(sum[:])
+	r.st.Manifest, r.st.ManifestSum = "ok", "ok "+hex.EncodeToString(sum[:])
 	r.st.ManifestBytes, r.st.Request = b, &m
 }
 
@@ -229,22 +251,22 @@ func (r *reader) readSkillMD() error {
 	b, err := safeio.ReadRegular(p, maxFileBytes, false)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		r.skillMDSum = "none"
+		r.st.SkillMDSum = "none"
 		return nil
 	case errors.Is(err, safeio.ErrTooLarge):
 		r.over(tooBig("SKILL.md"))
-		r.skillMDSum = "too large"
+		r.st.SkillMDSum = "too large"
 		return nil
 	case errors.Is(err, safeio.ErrNotRegular):
 		// Discovery reads no such SKILL.md either (skills.SkillMDIrregular).
-		r.skillMDSum = "not a regular file"
+		r.st.SkillMDSum = "not a regular file"
 		return nil
 	case err != nil:
 		return errors.New("SKILL.md cannot be read")
 	}
 	r.total += int64(len(b))
 	sum := sha256.Sum256(b)
-	r.skillMDSum = hex.EncodeToString(sum[:])
+	r.st.SkillMDSum = hex.EncodeToString(sum[:])
 	r.st.Hits = append(r.st.Hits, scan.Content("skillmd", "SKILL.md", b)...)
 	return nil
 }
@@ -259,6 +281,33 @@ func mib(n int64) string {
 		return fmt.Sprintf("%d MiB", n>>20)
 	}
 	return fmt.Sprintf("%d bytes", n)
+}
+
+// unread says whether the link at rel (below real) with target as written
+// points at something the read does not cover: a path, joined and cleaned
+// without following links, that is under neither real nor found (the
+// directory as discovery found it), or that is inside a .git directory. A
+// link that stays inside but passes through another link is named by that
+// link's own entry.
+func unread(real, found, rel, target string) bool {
+	abs := filepath.Clean(target)
+	if !filepath.IsAbs(target) {
+		abs = filepath.Join(real, filepath.FromSlash(path.Dir(rel)), target)
+	}
+	for _, root := range []string{real, found} {
+		if abs == root {
+			return false
+		}
+		if inner, ok := strings.CutPrefix(abs, root+string(filepath.Separator)); ok {
+			for _, part := range strings.Split(filepath.ToSlash(inner), "/") {
+				if part == ".git" {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return true
 }
 
 // linkTarget is the target of p when p is a symlink, else "".
@@ -289,7 +338,7 @@ func typeName(t fs.FileMode) string {
 // fingerprint is one SHA-256 over every entry, the manifest and SKILL.md
 // as read, and the bound passed, each value quoted so no two states write
 // the same stream.
-func fingerprint(st State, manifestSum, skillMDSum string) string {
+func fingerprint(st State) string {
 	rels := make([]string, 0, len(st.Entries))
 	for rel := range st.Entries {
 		rels = append(rels, rel)
@@ -301,6 +350,6 @@ func fingerprint(st State, manifestSum, skillMDSum string) string {
 		e := st.Entries[rel]
 		fmt.Fprintf(h, "entry %s %s %t %s %s\n", strconv.Quote(rel), e.Sum, e.Exec, strconv.Quote(e.Link), strconv.Quote(e.Other))
 	}
-	fmt.Fprintf(h, "manifest %s\nskill.md %s\nover %s\n", manifestSum, skillMDSum, strconv.Quote(st.Over))
+	fmt.Fprintf(h, "manifest %s\nskill.md %s\nover %s\n", st.ManifestSum, st.SkillMDSum, strconv.Quote(st.Over))
 	return hex.EncodeToString(h.Sum(nil))
 }

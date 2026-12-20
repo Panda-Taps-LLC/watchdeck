@@ -162,7 +162,7 @@ func collectDiff(hp paths.Paths, roots skills.Roots, projectRoot string, names [
 	for i, sk := range list {
 		it := diffItem{skill: sk, key: skilldiff.Key(sk)}
 		base := skilldiff.Result{Name: sk.Name, Source: sk.Source, Root: sk.Root}
-		st, rerr := skilldiff.ReadSkill(sk.RealRoot)
+		st, rerr := skilldiff.ReadSkill(sk.Root)
 		if rerr != nil {
 			base.Status, base.Problem = skilldiff.Unreadable, rerr.Error()
 			it.result, items[i] = base, it
@@ -175,6 +175,7 @@ func collectDiff(hp paths.Paths, roots skills.Roots, projectRoot string, names [
 		case lerr != nil && st.Over == "":
 			base.Status, base.Problem, base.NewHash = skilldiff.Damaged, lerr.Error(), st.Fingerprint
 			base.ManifestLink, base.SkillMDLink = st.ManifestLink, st.SkillMDLink
+			base.OutsideLinks = skilldiff.OutsideLinks(st)
 			it.result, it.record = base, skilldiff.Path(hp.StateDir, it.key)
 		case lerr != nil || !ok:
 			it.result = skilldiff.Compare(nil, sk, st, grant)
@@ -245,7 +246,7 @@ func acceptDiff(c *console, stateDir string, items []diffItem, named bool, stder
 	moved := false
 	for _, i := range pick {
 		it := items[i]
-		st, err := skilldiff.ReadSkill(it.skill.RealRoot)
+		st, err := skilldiff.ReadSkill(it.skill.Root)
 		if err != nil || st.Fingerprint != it.state.Fingerprint {
 			fmt.Fprintf(stderr, "watchdeck diff: %s changed while you were deciding; run watchdeck diff again\n", manifest.DisplayPath(it.skill.Name))
 			moved = true
@@ -377,6 +378,7 @@ func writeDiff(w io.Writer, items []diffItem, home string, tot diffTotals, named
 		case skilldiff.Damaged:
 			fmt.Fprintf(w, "%s  cannot be compared: %s (%s)\n", head, manifest.Printable(r.Problem), manifest.Printable(displayHome(it.record, home)))
 			fmt.Fprintf(w, "  to replace it with the skill as it is now: watchdeck diff --accept %s\n", manifest.DisplayPath(r.Name))
+			writeLinks(w, r)
 		case skilldiff.Changed:
 			fmt.Fprintf(w, "%s  %s → %s  accepted %s\n", head, short(r.OldHash), short(r.NewHash), r.Accepted.Local().Format("2006-01-02"))
 			writeLinks(w, r)
@@ -404,13 +406,22 @@ func writeDiff(w io.Writer, items []diffItem, home string, tot diffTotals, named
 }
 
 // writeLinks says, one line each, when PERMISSIONS.yaml or SKILL.md is a
-// symlink: diff reads the file it points at, as a run does.
+// symlink: diff reads the file it points at, as a run does. Then it names
+// each other link that points out of what diff reads: diff compares those
+// by target only, so a change behind one is not seen.
 func writeLinks(w io.Writer, r skilldiff.Result) {
 	if r.ManifestLink != "" {
 		fmt.Fprintf(w, "  PERMISSIONS.yaml is a link to %s; diff reads the file it points at\n", manifest.DisplayPath(r.ManifestLink))
 	}
 	if r.SkillMDLink != "" {
 		fmt.Fprintf(w, "  SKILL.md is a link to %s; diff reads the file it points at\n", manifest.DisplayPath(r.SkillMDLink))
+	}
+	for i, l := range r.OutsideLinks {
+		if i == maxDiffLines {
+			fmt.Fprintf(w, "  … and %d more such links (--json lists them)\n", len(r.OutsideLinks)-i)
+			break
+		}
+		fmt.Fprintf(w, "  %s links to %s, which diff does not read: a change there is not seen\n", manifest.DisplayPath(l.Path), manifest.DisplayPath(l.Link))
 	}
 }
 
