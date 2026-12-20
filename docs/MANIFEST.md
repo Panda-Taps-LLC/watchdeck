@@ -58,7 +58,7 @@ skills:
   "pdf":
     network: all
     write: ["~/Library/Caches/pip"]
-    exec: ["~/.pyenv/shims/python3"]   # added to pdf's exec list, if its manifest has one
+    exec: ["~/.pyenv/versions/3.12.1/bin/python3"]   # added to pdf's exec list, if its manifest has one
     caches: true          # ~/Library/Caches, ~/.cache, ~/.npm/_cacache
     auto_allow: true      # run this skill's scripts without asking
 ```
@@ -79,8 +79,8 @@ watchdeck allow <skill|*> [--network none|localhost|all] [--write PATH]... [--re
 | `--network none` | Take the network grant back. |
 | `--write PATH` (repeatable) | Add a write path. |
 | `--remove-write PATH` (repeatable) | Remove a write path you added. |
-| `--exec PATH` (repeatable) | Add one program to the skill's exec list. An absolute path or one under `~/`; a bare name such as `python3` exits 3. |
-| `--remove-exec PATH` (repeatable) | Remove a program you added. |
+| `--exec PATH` (repeatable) | Add one program to the skill's exec list. An absolute path or one under `~/`; a bare name such as `python3` exits 3. It warns, and still writes, when the program is in, or leads into, the current directory or a temp dir. |
+| `--remove-exec PATH` (repeatable) | Remove a program you added. `~/x` and the same path spelled with your home are one program. |
 | `--caches` / `--no-caches` | Allow or stop writes to the usual cache dirs (`~/Library/Caches`, `~/.cache`, `~/.npm/_cacache`). |
 | `--auto` / `--no-auto` | Run this skill's scripts without asking, or ask again. |
 | `--reset` | Delete the skill's whole block. |
@@ -88,7 +88,15 @@ watchdeck allow <skill|*> [--network none|localhost|all] [--write PATH]... [--re
 
 The result is re-parsed strictly and written atomically, so the file is never left invalid. The skill name must be `*` (every skill) or match `^[A-Za-z0-9._][A-Za-z0-9._-]{0,127}$` (no leading `-`, at most 128 characters, not `.` or `..`); anything else, or an unknown flag, exits 3. There is no flag for `env` or `read`: edit the file for those.
 
-**`exec` in an override** (added 2026-12-18, after v0.3.0). A skill's manifest may narrow `exec` to a list; your `exec` entries are added to that list and change nothing for a skill that may run anything. Each entry is one program, named by an absolute path or one under `~/`; a relative name, a glob or another variable makes the file invalid. Only the user file can add a program: `exec` in a project's `.watchdeck.yaml` is ignored and reported. A `command` subject and an MCP `launch` grant refuse the key, since nothing restricts exec for them. The case it is for: a manifest lists `/usr/bin/python3`, and `python3` on your PATH is a pyenv, asdf or mise shim. The shim is a script, so the run needs the shim, the program its first line names (`/usr/bin/env` and `bash`, usually) and the real interpreter, each with its own `--exec`. With `--for 1h` the programs are added for that long only. Exec lists are enforced on macOS only; on Linux the entries are stored and `run` warns that the list is not enforced. The merge and the file format are tested on both systems (`internal/manifest/exec_override_test.go`); the macOS run under Seatbelt (`TestRunExecAllowlist`) is written and, as of 2026-12-18, has not been run on a Mac.
+**`exec` in an override** (added 2026-12-18, after v0.3.0). A skill's manifest may narrow `exec` to a list; your `exec` entries are added to that list and change nothing for a skill that may run anything. Each entry is one program, named by an absolute path or one under `~/`; a relative name, a glob or another variable makes the file invalid. Only the user file can add a program: `exec` in a project's `.watchdeck.yaml` is ignored and reported. A `command` subject and an MCP `launch` grant refuse the key, since nothing restricts exec for them. The case it is for: a manifest lists `/usr/bin/python3`, and `python3` on your PATH is a pyenv, asdf or mise shim, or a venv's.
+
+Name the real program. `run` drops, with a warning on stderr, a program you added that is in, or leads into, a place the sandboxed script may write: the run's working directory, its temp dir and `TMPDIR`, `/tmp`, `/private/tmp`, `/var/folders` (both spellings) and every write grant. It looks at the path as you wrote it, each directory on its way once resolved, each symlink on the way and the program it ends at, because the script could replace or repoint any of those and the allow would then cover whatever it put there (`TestDropWritableUserExec`; under Seatbelt, `TestRunExecUserEntryWritableRefused`). `allow --exec` warns when the program is under the current directory or a temp dir; it cannot know a later run's working directory or write grants. A manifest's own `exec` entries are not checked this way.
+
+- **A venv.** Inside an active venv, `command -v python3` prints the venv's link in the project, which `run` ignores. List the program it points to, `realpath "$(command -v python3)"`. The venv's `python3` then runs, because Seatbelt matches the program a link resolves to (`TestRunExecUserEntryWritableRefused` runs a link in the working directory to a listed program).
+- **pyenv and asdf.** A shim is a shell script that runs the tool's own helpers and coreutils (`pyenv exec` is a bash script; asdf's shim runs `asdf exec`). List the real interpreter, `pyenv which python3` or `asdf which python3`, and have the command call it by that path. Allowing the shim itself means listing everything it runs.
+- **mise.** A shim is a symlink to the `mise` program itself, which then starts the real one (mise's documentation, read 2026-12-20). Listing the shim allows `mise`; list `mise which python3` instead and call it by that path.
+
+With `--for 1h` the programs are added for that long only; the dashboard shows such a program with its end time and no Remove button. Exec lists are enforced on macOS only; on Linux the entries are stored and `run` warns that the list is not enforced. The merge and the file format are tested on both systems (`internal/manifest/exec_override_test.go`); the macOS run under Seatbelt (`TestRunExecAllowlist`) passed on a Mac on 2026-12-20 (darwin/arm64, Go 1.27.2, not skipped).
 
 ### The project file
 
