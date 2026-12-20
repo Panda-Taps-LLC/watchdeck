@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -205,13 +206,16 @@ func TestAllowExecWarnsHere(t *testing.T) {
 	}
 }
 
-// TestAllowExecHomeIsNotHere: run from the home directory, or from a
-// directory above it, allow --exec does not count the current directory.
-// A terminal usually starts in home, and every program under ~ (what
-// `pyenv which python3` prints, say) would warn there. A run from home
-// warns about its own working directory, and the sandbox refuses a run
-// from above home. From a project under home, a program in that project
-// still warns and one elsewhere under home does not.
+// TestAllowExecHomeIsNotHere: run from the home directory, allow --exec
+// does not count the current directory: a terminal usually starts in home,
+// every program under ~ (what `pyenv which python3` prints, say) would
+// warn there, and a run from home warns about its own working directory.
+// Nor does it count a directory no run starts in (runner.WorkdirRefused):
+// / on both systems, and on macOS every directory above home, which the
+// Seatbelt profile refuses. bwrap refuses only /, so on Linux a directory
+// above home counts: a run from there may write under it and drops the
+// program. From a project under home, a program in that project still
+// warns and one elsewhere under home does not.
 func TestAllowExecHomeIsNotHere(t *testing.T) {
 	newTestEnv(t)
 	// Home outside every temp dir, so only the current directory can warn.
@@ -232,7 +236,8 @@ func TestAllowExecHomeIsNotHere(t *testing.T) {
 	}{
 		{home, py, false},
 		{home, "~/bin/py", false},
-		{filepath.Dir(home), py, false},
+		{filepath.Dir(home), py, runtime.GOOS == "linux"},
+		{"/", py, false},
 		{proj, py, false},
 		{proj, filepath.Join(proj, "tool"), true},
 		{proj, "~/proj/tool", true},
@@ -245,6 +250,23 @@ func TestAllowExecHomeIsNotHere(t *testing.T) {
 		}
 		if got := strings.Contains(errb, "warning"); got != c.warn {
 			t.Errorf("from %s, --exec %s: warned %v, want %v: %q", c.dir, c.exec, got, c.warn, errb)
+		}
+	}
+	// Each system's rule on every OS: from above home, a Linux run goes
+	// ahead, so the directory counts; a macOS run is refused, so it does
+	// not. From /, no run starts on either.
+	for _, c := range []struct {
+		dir, goos string
+		want      int
+	}{
+		{filepath.Dir(home), "darwin", 0},
+		{filepath.Dir(home), "linux", 1},
+		{"/", "darwin", 0},
+		{"/", "linux", 0},
+	} {
+		t.Chdir(c.dir)
+		if got := execHereWarnings([]string{py}, home, c.goos); len(got) != c.want {
+			t.Errorf("%s, from %s: %d warnings, want %d: %q", c.goos, c.dir, len(got), c.want, got)
 		}
 	}
 }
