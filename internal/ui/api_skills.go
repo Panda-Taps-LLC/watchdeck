@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/audit"
@@ -173,6 +175,62 @@ type skillDetail struct {
 	Defaults     *OverrideJSON `json:"defaults"`             // the user file's defaults block
 	ManifestText *string       `json:"manifestText"`         // PERMISSIONS.yaml as written; null without one
 	ParseError   string        `json:"parseError,omitempty"` // overrides.yaml does not parse: override/defaults are null and row ignores the user file
+	Timed        []timedEntry  `json:"timed,omitempty"`      // write paths and programs only a timed grant in force adds
+}
+
+// timedEntry is one write path or program that a timed grant in force
+// (`watchdeck allow --for`) adds to a skill and its permanent block does
+// not hold. Override shows it, since it is in force; Remove edits the
+// permanent block, where it is not, so the skill page shows it with its end
+// and no Remove button. It ends by itself; `watchdeck rules resume <id>`
+// or End now under Rules, Temporary, ends it early.
+type timedEntry struct {
+	Field string `json:"field"` // "write" | "exec"
+	Value string `json:"value"` // as in the file, like override's values
+	Until string `json:"until"` // RFC 3339, UTC; the latest when several grants add it
+	ID    string `json:"id"`    // the temporary that ends last
+}
+
+// timedEntries lists the timedEntry values of skill name at now, sorted by
+// field, then value.
+func timedEntries(f manifest.PolicyFile, name string, now time.Time) []timedEntry {
+	base := f.BaseSkillOverrides().Skills[name]
+	at := map[[2]string]int{}
+	var out []timedEntry
+	add := func(field, v string, t manifest.Temporary) {
+		k := [2]string{field, v}
+		until := t.Until.UTC().Format(time.RFC3339)
+		if i, ok := at[k]; ok {
+			if until > out[i].Until {
+				out[i].Until, out[i].ID = until, t.ID
+			}
+			return
+		}
+		at[k] = len(out)
+		out = append(out, timedEntry{Field: field, Value: v, Until: until, ID: t.ID})
+	}
+	for _, t := range f.Temporary {
+		if t.Kind != manifest.TempGrant || t.Grant == nil || t.Skill != name || !t.Active(now) {
+			continue
+		}
+		for _, w := range t.Grant.Write {
+			if !slices.Contains(base.Write, w) {
+				add("write", w, t)
+			}
+		}
+		for _, x := range t.Grant.Exec {
+			if !slices.Contains(base.Exec, x) {
+				add("exec", x, t)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Field != out[j].Field {
+			return out[i].Field < out[j].Field
+		}
+		return out[i].Value < out[j].Value
+	})
+	return out
 }
 
 func (s *Server) handleSkill(w http.ResponseWriter, r *http.Request) {
@@ -207,6 +265,10 @@ func (s *Server) handleSkill(w http.ResponseWriter, r *http.Request) {
 		d.ParseError = perr.Error()
 	} else {
 		d.Override, d.Defaults = overrideJSON(ov.Skills[name]), overrideJSON(ov.Defaults)
+		// The file parsed just above; read again for its temporary: list.
+		if f, _, err := policy.LoadFile(s.opts.Paths.OverridesFile()); err == nil {
+			d.Timed = timedEntries(f, name, s.opts.Now())
+		}
 	}
 	if row.ManifestPath != "" {
 		if text, ok := readCapped(row.ManifestPath, maxManifestText); ok {

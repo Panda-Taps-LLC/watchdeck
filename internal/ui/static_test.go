@@ -496,6 +496,44 @@ func TestPredictCommandMirrorsExecFlags(t *testing.T) {
 	}
 }
 
+// TestSkillPageTimedGrantsHaveNoRemove: on the skill page a write path or
+// program that only a timed grant adds (detail.timed, TestSkillDetailTimedEntries)
+// is drawn by timedTag, with its end time and no Remove button, before the
+// code that draws a removable tag; the strings are COPY's and name the real
+// ways to end it early (End now under Rules, `watchdeck rules resume <id>`).
+func TestSkillPageTimedGrantsHaveNoRemove(t *testing.T) {
+	read := func(name string) string {
+		b, err := StaticFS.ReadFile("static/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	js := read("skill-detail.js")
+	def := `const timedTag = (t, value) => h("span", { class: "tag", title: D.timedTitle(t.id) }, value, D.timedUntil(untilTime(t.until)));`
+	if !strings.Contains(js, def) {
+		t.Fatal("skill-detail.js: timedTag is missing or changed")
+	}
+	for _, pair := range [][2]string{
+		{"if (tw) return timedTag(tw, p);", `dataset: { k: ` + "`rmw:${p}`" + ` }`},
+		{"if (tx) return timedTag(tx, p);", `dataset: { k: ` + "`rmx:${p}`" + ` }`},
+	} {
+		i, j := strings.Index(js, pair[0]), strings.Index(js, pair[1])
+		if i < 0 || j < 0 || i > j {
+			t.Errorf("skill-detail.js: %q missing or not before the Remove button %q", pair[0], pair[1])
+		}
+	}
+	if !strings.Contains(js, "(detail && detail.timed) || []") {
+		t.Error("skill-detail.js does not read detail.timed")
+	}
+	copyJS := read("copy.js")
+	for _, want := range []string{"timedUntil: (time) => ` · until ${time}`", "End now under Rules, Temporary", "watchdeck rules resume ${id}"} {
+		if !strings.Contains(copyJS, want) {
+			t.Errorf("copy.js lacks %q", want)
+		}
+	}
+}
+
 // TestHomeGroupsLikeNeeds: Needs you shows items that share a signature as
 // one row (groupNeeds), a budget item never among them; the row says how
 // many, its sheet acknowledges them all with one write (group: true), and
