@@ -26,9 +26,11 @@ import (
 //   - more than MaxLinkHops links on the way (a loop), or a part that
 //     exists but cannot be looked at.
 //
-// A part that does not exist is taken as an empty directory and the lookup
-// goes on: an empty directory can be made later without a change to any
-// entry, so a link that dangles is judged by where it would then lead.
+// A part that does not exist, or a file where the lookup needs a
+// directory, is taken as an empty directory and the lookup goes on: an
+// empty directory can be made later without a change to any entry (and a
+// file replaced by one is a change), so a link that dangles is judged by
+// where it would then lead.
 // The lookup must end in the skill's directory or below it.
 type linkCheck struct {
 	real string
