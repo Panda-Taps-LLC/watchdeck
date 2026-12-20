@@ -791,6 +791,8 @@ func TestOutsideLinks(t *testing.T) {
 	// as an empty directory later, with no change to any entry, and then
 	// r leads out the way q does.
 	f.link("scripts/deep/r", "gone/../p/../../../z.sh")
+	// A file where a directory is needed counts the same way.
+	f.link("scripts/deep/s", "../inside.py/x/../../deep/p/../../../z.sh")
 	// Out of the skill and back in through a directory outside it, which
 	// could become a link without any change here.
 	f.link("scripts/round.py", f.root+"/elsewhere/../home/.claude/skills/tool/scripts/inside.py")
@@ -800,7 +802,7 @@ func TestOutsideLinks(t *testing.T) {
 	f.link("scripts/l1", "l2")
 	f.link("scripts/l2", "l1")
 	st := f.read()
-	wantOut := []string{"deep/a/b.py", "scripts/case.sh", "scripts/deep/q", "scripts/deep/r", "scripts/hook.sh", "scripts/l1", "scripts/l2", "scripts/lib", "scripts/round.py", "scripts/up.py"}
+	wantOut := []string{"deep/a/b.py", "scripts/case.sh", "scripts/deep/q", "scripts/deep/r", "scripts/deep/s", "scripts/hook.sh", "scripts/l1", "scripts/l2", "scripts/lib", "scripts/round.py", "scripts/up.py"}
 	if !reflect.DeepEqual(st.Outside, wantOut) {
 		t.Errorf("outside = %q, want %q", st.Outside, wantOut)
 	}
