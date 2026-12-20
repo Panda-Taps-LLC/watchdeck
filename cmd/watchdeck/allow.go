@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/runner"
 )
 
 const allowUsage = `usage: watchdeck allow <skill|*> [--network none|localhost|all] [--write PATH]... [--remove-write PATH]... [--exec PATH]... [--remove-exec PATH]... [--caches|--no-caches] [--auto|--no-auto] [--reset] [--show] [--for DURATION]
@@ -23,9 +25,17 @@ whole block. Only the user file can grant beyond the project; a project
 .watchdeck.yaml is clipped.
 --exec PATH adds one program (an absolute path, or one under ~/) to the
 exec list of a skill whose PERMISSIONS.yaml restricts exec; it changes
-nothing for a skill that may run anything. A version-manager shim (pyenv,
-asdf, mise) needs the shim, the program its first line names and the real
-interpreter, each with its own --exec. Enforced on macOS only.
+nothing for a skill that may run anything. Name the real program: watchdeck
+run ignores one that is in, or leads into, a place the sandboxed script may
+write (the run's working directory, a temp dir, a write grant), and allow
+warns when it is under the current directory or a temp dir. Inside a venv,
+command -v python3 prints the venv's link in the project; list what it
+points to (realpath "$(command -v python3)"), and the venv's python3 then
+runs. A pyenv or asdf shim is a shell script that runs the tool's own
+helpers and coreutils: list the real interpreter (pyenv which python3, asdf
+which python3) and call it by that path; the shim itself would need all of
+those listed too. A mise shim is a link to mise, which then starts the real
+program: list mise which python3 the same way. Enforced on macOS only.
 --show prints the file. --for 1h (at most 8h) widens the grant for that
 long only: it is written as a timed entry that ends by itself (watchdeck
 rules pause --list shows it, rules resume ends it early), never with
@@ -110,9 +120,12 @@ func cmdAllow(args []string) int {
 		// The parser's own rule, said here with the flag's name; the value
 		// is the person's own typing, so it may be repeated.
 		if !manifest.ValidExecPath(p) {
-			fmt.Fprintf(os.Stderr, "watchdeck allow: --exec %q: name the program by an absolute path or one under ~/ (find it with: command -v NAME)\n", p)
+			fmt.Fprintf(os.Stderr, "watchdeck allow: --exec %q: name the program by an absolute path or one under ~/ (the real one: realpath \"$(command -v NAME)\", or pyenv, asdf or mise which NAME behind a shim)\n", p)
 			return 3
 		}
+	}
+	for _, w := range execHereWarnings(execs, hp.Home) {
+		fmt.Fprintln(os.Stderr, w)
 	}
 	e.AddExec = []string(execs)
 	e.RemoveExec = []string(removeExecs)
@@ -170,6 +183,36 @@ func cmdAllow(args []string) int {
 	}
 	fmt.Println()
 	return 0
+}
+
+// execHereWarnings returns one warning per --exec program that is in, or
+// leads into, the current directory or a temp dir (runner.ExecWritable
+// over runner.HerePlaces). The entry is still written: a run in another
+// directory may keep it, and only run knows its own working directory and
+// write grants (it drops what its script could change). The value is the
+// person's own typing, quoted.
+func execHereWarnings(execs []string, home string) []string {
+	if len(execs) == 0 {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
+	}
+	places := runner.HerePlaces(cwd, paths.EnvMap(os.Environ()))
+	var out []string
+	for _, p := range execs {
+		abs := p
+		for _, root := range []string{"~/", "${HOME}/"} {
+			if rest, ok := strings.CutPrefix(p, root); ok {
+				abs = filepath.Join(home, rest)
+			}
+		}
+		if runner.ExecWritable(abs, places) {
+			out = append(out, fmt.Sprintf("watchdeck allow: warning: --exec %q is in, or leads into, the current directory or a temp dir. watchdeck run ignores a program the sandboxed script could change (in the run's working directory, a temp dir or a write grant), so list the real program; inside a venv, command -v python3 prints the venv's link, and realpath \"$(command -v python3)\" prints the program it points to.", p))
+		}
+	}
+	return out
 }
 
 // allowTakesValue reports whether an allow flag is followed by a separate

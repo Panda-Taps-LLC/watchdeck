@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,5 +132,74 @@ func TestAllowExecFor(t *testing.T) {
 	}
 	if code := cmdAllow([]string{"pdf", "--remove-exec", "/opt/shim", "--for", "1h"}); code != 3 {
 		t.Errorf("--remove-exec --for exit %d, want 3", code)
+	}
+}
+
+// stderrOf runs fn with os.Stderr going to a pipe and returns what it wrote.
+func stderrOf(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	defer func() { os.Stderr = old }()
+	fn()
+	w.Close()
+	os.Stderr = old
+	return <-done
+}
+
+// TestAllowExecWarnsHere: allow --exec writes the entry and warns when the
+// program is in, or leads into, the current directory or a temp dir (a run
+// whose script may write there ignores it). A venv's python3 in the project
+// is the case the warning is for, and its text says how to find the real
+// program. A program elsewhere gets no warning. The same holds with --for.
+func TestAllowExecWarnsHere(t *testing.T) {
+	e := newTestEnv(t)
+	venv := filepath.Join(e.proj, ".venv", "bin")
+	if err := os.MkdirAll(venv, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	py := filepath.Join(venv, "python3")
+	if err := os.Symlink("/usr/bin/env", py); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "py") // a temp dir either way
+	if err := os.Symlink(py, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"pdf", "--exec", py},
+		{"pdf", "--exec", "/tmp/tool"},
+		{"pdf", "--exec", link},
+		{"pdf", "--exec", py, "--for", "1h"},
+	} {
+		var code int
+		errb := stderrOf(t, func() { code = cmdAllow(args) })
+		if code != 0 {
+			t.Errorf("%q: exit %d", args, code)
+		}
+		if !strings.Contains(errb, "warning: --exec \""+args[2]+"\" is in, or leads into, the current directory or a temp dir") ||
+			!strings.Contains(errb, `realpath "$(command -v python3)"`) {
+			t.Errorf("%q: no warning: %q", args, errb)
+		}
+	}
+	user, _, err := manifest.LoadOverrides(filepath.Join(e.cfg, "watchdeck"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := user.Skills["pdf"].Exec; len(got) != 3 {
+		t.Errorf("the warned entries were not written: %q", got)
+	}
+	errb := stderrOf(t, func() { cmdAllow([]string{"pdf", "--exec", "/usr/bin/env"}) })
+	if strings.Contains(errb, "warning") {
+		t.Errorf("a program outside warned: %q", errb)
 	}
 }
