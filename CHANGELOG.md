@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The plugin has its own `README.md`: that it needs the `watchdeck` program installed separately, and what each of its parts runs, reads and may change. Plugin version 0.1.2; nothing else in the plugin changed.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added
