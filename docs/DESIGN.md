@@ -69,7 +69,7 @@ The hook also attaches `additionalContext` to the tool call: *"This command runs
 
 ### `watchdeck diff` (v0.2)
 
-(Built on 2026-12-18, after v0.3.0: section 23, "`watchdeck diff`". What follows is the sketch from before it existed; the output it prints is in GUIDE, "When a skill changes".)
+(Built for v0.4.0: section 23, "`watchdeck diff`". What follows is the sketch from before it existed; the output it prints is in GUIDE, "When a skill changes".)
 
 Runs after a skill update and compares old and new capability sets, declared and inferred:
 
@@ -2911,7 +2911,7 @@ Section 21 is what the release adds, with the shell parser update in its "Shell 
 
 ## 23. After v0.3.0: `allow --exec`, like items in Needs you, `watchdeck diff`, and a run in a Linux container (2026-12-18)
 
-Four changes, not released. They were first built and run on 2026-12-18 in a Linux container (amd64, kernel 6.18, Go 1.27.2, bubblewrap 0.9.0 from the distribution, the process running as root), where no Seatbelt test could run. A review on 2026-12-20 found problems in each of the three features; they were fixed and reviewed again on a Mac (darwin arm64, macOS 27.2, Go 1.27.2), where the Seatbelt tests ran, and each subsection below says what changed after that review and what ran where. On that Mac the whole suite, staticcheck for darwin and linux, the plugin tests, the installer, release and budget script tests, the route walk, the keyboard walk and the axe runs passed on the merged branch (2026-12-20). Since then nothing has run on Linux beyond `GOOS=linux go vet` and staticcheck, except what CI runs.
+Four changes, released in v0.4.0. They were first built and run on 2026-12-18 in a Linux container (amd64, kernel 6.18, Go 1.27.2, bubblewrap 0.9.0 from the distribution, the process running as root), where no Seatbelt test could run. A review on 2026-12-20 found problems in each of the three features; they were fixed and reviewed again on a Mac (darwin arm64, macOS 27.2, Go 1.27.2), where the Seatbelt tests ran, and each subsection below says what changed after that review and what ran where. On that Mac the whole suite, staticcheck for darwin and linux, the plugin tests, the installer, release and budget script tests, the route walk, the keyboard walk and the axe runs passed on the merged branch (2026-12-20). Since then nothing has run on Linux beyond `GOOS=linux go vet` and staticcheck, except what CI runs.
 
 ### `allow --exec`
 
@@ -3018,3 +3018,14 @@ A second round on 2026-12-20 (macOS, Playwright's Chromium, headless), after the
 `go test ./...` on a Linux machine with no bubblewrap failed in `TestRunSubjectFlag`: its two cases that reach the runner wanted exit 125, and the runner exits 3 before it looks a name up when there is no sandbox. Those two cases are now checked only where `sandbox.Available()`; the test passes with `bwrap` hidden and with it present. With bubblewrap installed, all 44 test packages pass in the container, the sandbox tests included (`TestRunCanaryBasicLinux`, `TestDoctorProveDeniesCanary`). `go vet` for linux and darwin and staticcheck 0.8.2 for both are clean. Also run here, as CI runs them: `claude plugin validate plugin --strict` and `claude plugin test plugin` under Claude Code 2.1.337 with a temporary `CLAUDE_CONFIG_DIR` (validation passed, 50 tests pass), and `scripts/test-install.sh`, `scripts/test-release-scripts.sh` and `scripts/test-budget-e2e.sh` (each PASS). Not run here: govulncheck (the container's network does not reach the vulnerability database; no dependency changed), the fuzz and latency jobs.
 
 `SECURITY.md` said no release existed; GUIDE said "in v0.1" for the network limit; section 3 above read as if Windows had three working commands. `GOOS=windows go build ./...` stops in `internal/safeio` at `syscall.O_NOFOLLOW`. All three are corrected in place.
+
+### For the 0.4.0 tag (2026-12-21)
+
+Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at the v0.3.0 tag and AFTER at the commit before the release commit (this section's changes; darwin arm64, go1.27.2, 200 spawns a row, a load average of 8 to 9). Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.3.0 → now | 6.22 → 6.28 (+0.06) | 6.30 → 6.17 (−0.13) | 6.25 → 5.94 (−0.31) |
+| No-opinion p95, v0.3.0 → now | 7.16 → 7.58 (+0.42) | 7.26 → 7.03 (−0.23) | 7.07 → 6.79 (−0.28) |
+
+Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary is 12,424,498 bytes, 184,352 more than the v0.3.0 release binary. No module package has init work.
