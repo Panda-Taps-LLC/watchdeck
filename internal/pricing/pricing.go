@@ -11,7 +11,7 @@
 package pricing
 
 // TableDate is the day the prices were read from the pricing page.
-const TableDate = "2026-11-26"
+const TableDate = "2026-12-27"
 
 // Variants of a model's usage that the page prices differently; they are
 // the counting's (tally.VariantLong, tally.VariantFast).
@@ -115,7 +115,7 @@ func base(id string) (entry, bool) {
 		return entry{in: 10, out: 50, read: 0.025}, true
 	case "claude-fable-5", "claude-mythos-5":
 		return entry{in: 10, out: 50, read: 0.1}, true
-	case "claude-opus-5-5":
+	case "claude-opus-5-6", "claude-opus-5-5":
 		return entry{in: 4, out: 20, read: 0.05, fastIn: 8, fastOut: 40}, true
 	case "claude-opus-5", "claude-opus-4-8":
 		return entry{in: 5, out: 25, read: 0.1, fastIn: 10, fastOut: 50}, true
@@ -123,7 +123,7 @@ func base(id string) (entry, bool) {
 		return entry{in: 5, out: 25, read: 0.1}, true
 	case "claude-opus-4-1", "claude-opus-4":
 		return entry{in: 15, out: 75, read: 0.1}, true
-	case "claude-sonnet-5-5":
+	case "claude-sonnet-5-6", "claude-sonnet-5-5":
 		return entry{in: 2, out: 10, read: 0.05}, true
 	case "claude-sonnet-5":
 		return entry{in: 2, out: 10, read: 0.1}, true
