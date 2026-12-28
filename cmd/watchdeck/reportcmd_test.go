@@ -50,6 +50,15 @@ func TestReportNothingToReport(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "No Claude Code sessions in the last 30 days under ") {
 		t.Errorf("exit %d: %s", code, out)
 	}
+	// the shared form names no directory here either, and an escape in the
+	// configured one does not reach the terminal
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir()+"/\x1b[31mred")
+	if _, out, _ := call(t, reportCmd, "--share"); out != "No Claude Code sessions in the last 30 days.\n" {
+		t.Errorf("--share: %q", out)
+	}
+	if _, out, _ := call(t, reportCmd); strings.Contains(out, "\x1b") || !strings.Contains(out, "?[31mred") {
+		t.Errorf("escape: %q", out)
+	}
 }
 
 func TestReportUsageErrors(t *testing.T) {

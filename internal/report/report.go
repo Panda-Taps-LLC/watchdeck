@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/leakscan"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mapmodel"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/pricing"
@@ -120,10 +121,10 @@ type Secret struct {
 
 // Build reads the window's sessions and adds them up.
 func Build(o Options) (*Report, error) {
-	loc := o.Now.Location()
+	win := window{loc: o.Now.Location(), first: dayNumber(o.Now.Date()) - int64(o.Days-1), days: o.Days}
+	// noon of the day before the window: early enough whatever its clock did
 	y, m, d := o.Now.Date()
-	from := time.Date(y, m, d-o.Days+1, 0, 0, 0, 0, loc)
-	to := time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+	from := time.Date(y, m, d-o.Days, 12, 0, 0, 0, win.loc)
 	// a relative dir would lose the subagent files and the model-calls
 	// records, which are checked against the resolved projects dir
 	if abs, err := filepath.Abs(o.ProjectsDir); err == nil && o.ProjectsDir != "" {
@@ -133,7 +134,7 @@ func Build(o Options) (*Report, error) {
 	if err != nil && !errors.Is(err, transcript.ErrUnlisted) {
 		return nil, err
 	}
-	r := &Report{Days: o.Days, From: from.Format(time.DateOnly), To: o.Now.Format(time.DateOnly), PricesOf: pricing.TableDate, Partial: err != nil}
+	r := &Report{Days: o.Days, From: win.date(0), To: win.date(o.Days - 1), PricesOf: pricing.TableDate, Partial: err != nil}
 	// oldest first, so a fork's copied messages count for the parent
 	slices.Reverse(files)
 	if o.Progress != nil {
@@ -146,20 +147,20 @@ func Build(o Options) (*Report, error) {
 		}
 		o.Progress(len(files), n)
 	}
-	r.merge(files, readAll(files, o.Home, from, to), o, from)
+	r.merge(files, readAll(files, o.Home, win), o, win)
 	return r, nil
 }
 
 // readAll reads the sessions on every processor; the result keeps the order
 // of files, so the sums do not depend on which finished first.
-func readAll(files []transcript.SessionFiles, home string, from, to time.Time) []*session {
+func readAll(files []transcript.SessionFiles, home string, w window) []*session {
 	out := make([]*session, len(files))
 	next := make(chan int)
 	var wg sync.WaitGroup
 	for range min(runtime.GOMAXPROCS(0), 8, max(len(files), 1)) {
 		wg.Go(func() {
 			for i := range next {
-				out[i] = readSession(&files[i], home, from, to)
+				out[i] = readSession(&files[i], home, w)
 			}
 		})
 	}
@@ -178,14 +179,11 @@ type counted struct {
 	project, day int
 }
 
-func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options, from time.Time) {
-	loc := o.Now.Location()
+func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options, win window) {
+	unlisted := r.Partial   // whole sessions may be missing
+	lossy := map[int]bool{} // projects with a session that lost tokens
 	for i := range o.Days {
-		r.ByDay = append(r.ByDay, Day{Date: from.AddDate(0, 0, i).Format(time.DateOnly)})
-	}
-	dayAt := map[string]int{}
-	for i := range r.ByDay {
-		dayAt[r.ByDay[i].Date] = i
+		r.ByDay = append(r.ByDay, Day{Date: win.date(i)})
 	}
 	projectAt := map[string]int{}
 	msgAt := map[msgKey]int{}
@@ -208,7 +206,10 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 		if !ok {
 			pi = len(r.ByProject)
 			projectAt[name] = pi
-			r.ByProject = append(r.ByProject, Project{Name: manifest.Printable(projectscope.Display(name, o.Home))})
+			r.ByProject = append(r.ByProject, Project{Name: safeName(projectscope.Display(name, o.Home))})
+		}
+		if s.usageLost {
+			lossy[pi] = true
 		}
 		r.Sessions++
 		r.ByProject[pi].Sessions++
@@ -220,8 +221,12 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 				}
 				continue
 			}
+			day, ok := win.day(m.ts)
+			if !ok {
+				continue // readSession keeps none outside the window
+			}
 			msgAt[k] = len(msgs)
-			msgs = append(msgs, counted{m, pi, dayAt[m.ts.In(loc).Format(time.DateOnly)]})
+			msgs = append(msgs, counted{m, pi, day})
 		}
 		for _, c := range s.calls {
 			if c.id != "" {
@@ -281,18 +286,39 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 	}
 	modelAt := map[string]int{}
 	for _, m := range msgs {
-		at, ok := modelAt[m.use.Model]
+		// a listed model goes under the table's own name for it, so nothing a
+		// transcript wrote into an id's suffix is printed
+		name, listed := pricing.Canonical(m.use.Model)
+		if !listed {
+			name = m.use.Model
+		}
+		at, ok := modelAt[name]
 		if !ok {
 			at = len(r.ByModel)
-			modelAt[m.use.Model] = at
-			_, listed := pricing.Lookup(m.use.Model, "")
-			r.ByModel = append(r.ByModel, Model{Name: manifest.Printable(m.use.Model), Listed: listed})
+			modelAt[name] = at
+			if !listed {
+				name = safeName(name)
+			}
+			r.ByModel = append(r.ByModel, Model{Name: name, Listed: listed})
 		}
 		for _, s := range []*Spend{&r.Spend, &r.ByDay[m.day].Spend, &r.ByProject[m.project].Spend, &r.ByModel[at].Spend} {
 			s.add(m.use)
 		}
 	}
-	r.Spend.Floor = r.Spend.Floor || r.Partial
+	if r.Partial {
+		// which day and model the lost tokens belong to is not known; which
+		// project is, unless whole sessions could not be listed
+		r.Spend.Floor = true
+		for i := range r.ByDay {
+			r.ByDay[i].Floor = true
+		}
+		for i := range r.ByModel {
+			r.ByModel[i].Floor = true
+		}
+		for i := range r.ByProject {
+			r.ByProject[i].Floor = r.ByProject[i].Floor || unlisted || lossy[i]
+		}
+	}
 	r.Projects = len(r.ByProject)
 	slices.SortStableFunc(r.ByProject, func(a, b Project) int { return bySpend(a.Spend, b.Spend, a.Name, b.Name) })
 	slices.SortStableFunc(r.ByModel, func(a, b Model) int { return bySpend(a.Spend, b.Spend, a.Name, b.Name) })
@@ -302,6 +328,15 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 	})
 	slices.SortFunc(r.Refused, func(a, b Refused) int { return cmp.Or(cmp.Compare(b.Calls, a.Calls), cmp.Compare(a.By, b.By)) })
 	slices.SortFunc(r.Secrets, func(a, b Secret) int { return cmp.Or(b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.Label, b.Label)) })
+}
+
+// safeName is a project path or model name fit to print: unprintable
+// characters replaced, and withheld whole when it is itself secret-shaped.
+func safeName(s string) string {
+	if len(leakscan.Scan(s)) > 0 {
+		return "(name withheld: it looks like a secret)"
+	}
+	return manifest.Printable(s)
 }
 
 func bySpend(a, b Spend, an, bn string) int {

@@ -84,6 +84,17 @@ func Lookup(model, variant string) (Rates, bool) {
 	return Rates{Input: in, Output: out, CacheWrite5m: in * write5m, CacheWrite1h: in * write1h, CacheRead: in * e.read}, true
 }
 
+// Canonical is the table's own name for a model id Lookup prices, without
+// the date or long-context suffix; ok is false for an id it does not price.
+// The name is one of the table's, whatever digits the suffix held.
+func Canonical(id string) (name string, ok bool) {
+	name = canonical(id)
+	if _, ok = base(name); !ok {
+		return "", false
+	}
+	return name, true
+}
+
 // canonical strips one trailing "[1m]" (the long-context form of an id) and
 // one trailing date of this century ("-20YYMMDD" or "@20YYMMDD"). Anything
 // else is left as it is, so it matches no row.

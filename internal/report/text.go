@@ -203,7 +203,7 @@ func (s Spend) amount() string {
 	if s.Floor {
 		sign = "at least "
 	}
-	if s.USD > 0 && s.USD < 0.005 {
+	if s.USD > 0 && s.USD < 0.005 && !s.Floor {
 		return "under $0.01"
 	}
 	whole, cents, _ := strings.Cut(strconv.FormatFloat(s.USD, 'f', 2, 64), ".")
