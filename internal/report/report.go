@@ -26,6 +26,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mapmodel"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/pricing"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/projectscope"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/rules"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
@@ -61,8 +62,11 @@ type Report struct {
 	ByProject   []Project `json:"by_project"`
 	ByModel     []Model   `json:"by_model"`
 	RuleMatches []Match   `json:"rule_matches"`
-	Refused     []Refused `json:"refused"`
-	Secrets     []Secret  `json:"secrets"`
+	// AskCalls counts the calls that match a rule that asks, each once
+	// however many rules it matches.
+	AskCalls int       `json:"ask_calls"`
+	Refused  []Refused `json:"refused"`
+	Secrets  []Secret  `json:"secrets"`
 }
 
 // Spend is an amount at list price. Floor is set when tokens without a list
@@ -242,7 +246,9 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 				calls[c.id] = true
 			}
 			r.Calls++
+			asks := false
 			for _, h := range c.hits {
+				asks = asks || h.Action != rules.Log
 				id := h.Pack + "/" + h.Rule
 				at, ok := matchAt[id]
 				if !ok {
@@ -251,6 +257,9 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 					r.RuleMatches = append(r.RuleMatches, Match{Rule: id, Action: string(h.Action), Description: h.Description})
 				}
 				r.RuleMatches[at].Calls++
+			}
+			if asks {
+				r.AskCalls++
 			}
 		}
 		for _, f := range s.refusals {
