@@ -214,7 +214,7 @@ func readOnlySub(sub string, rest []string) bool {
 	}
 	switch sub {
 	case "version", "paths", "status", "doctor", "audit", "validate",
-		"sessions", "activity", "help", "index", "demo",
+		"sessions", "report", "activity", "help", "index", "demo",
 		"--help", "-h", "--version", "-v":
 		return true
 	case "rules":

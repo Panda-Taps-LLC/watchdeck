@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
 
 // Policies, one per tool call (§3.3).
@@ -426,6 +427,15 @@ func authorityOf(c *call) (authority string, rejected bool) {
 		return AuthorityHook, true
 	case decision == PolicyAsk || (decision != "" && rewrite != ""):
 		return AuthorityHook, rej
+	}
+	return verdictOf(a, c.res != nil && c.res.isError, c.errText, rej)
+}
+
+// verdictOf is the part of authorityOf that rests on the transcript's result
+// row alone: the recorded verdict, whether the result is an error, and its
+// text. rej is the caller's reading of "refused before anything ran".
+func verdictOf(a transcript.Authority, isError bool, errText string, rej bool) (authority string, rejected bool) {
+	switch {
 	case a.Rejected() && (a.DenialKind == "permission-rule" || a.ReasonType == "subcommandResults"):
 		return AuthorityDenyRule, true
 	case a.Rejected() && (a.DenialKind == "automode-blocked" || a.ReasonType == "classifier"):
@@ -442,14 +452,29 @@ func authorityOf(c *call) (authority string, rejected bool) {
 	case a.Rejected():
 		// A rejection this reader does not recognise: never "none".
 		return AuthorityBlocked, true
-	case c.res != nil && c.res.isError && strings.Contains(c.errText, deniedBySettings):
+	case isError && strings.Contains(errText, deniedBySettings):
 		return AuthorityDenyRule, true
-	case !a.Known() && c.res != nil && c.res.isError && !strings.HasPrefix(c.errText, "Exit code"):
+	case !a.Known() && isError && !strings.HasPrefix(errText, "Exit code"):
 		// No decision fields at all, and not an ordinary failed command
 		// (Claude Code starts those with "Exit code N").
 		return AuthorityBlocked, rej
 	}
 	return AuthorityNone, false
+}
+
+// Refusal names who refused a call, from its transcript alone and by the
+// rules the session map uses (authorityOf): AuthorityHook when a hook's
+// recorded answer was deny, else the verdict on the result row. It is ""
+// when the call was not refused. An error with no verdict that only might be
+// a refusal is "": it is not counted as one.
+func Refusal(a transcript.Authority, hookDenied, isError bool, errText string) string {
+	if hookDenied {
+		return AuthorityHook
+	}
+	if who, rejected := verdictOf(a, isError, errText, a.Rejected()); rejected {
+		return who
+	}
+	return ""
 }
 
 // sandboxRefused reports whether the call's script ran under the sandbox
