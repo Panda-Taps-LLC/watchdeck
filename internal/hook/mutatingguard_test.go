@@ -186,6 +186,8 @@ func TestModelTypedReadOnlyCommandsPass(t *testing.T) {
 	for _, cmd := range []string{
 		"watchdeck status",
 		"watchdeck doctor --json",
+		"watchdeck report",
+		"watchdeck report --days 7 --share",
 		"watchdeck rules list",
 		"watchdeck rules shadow",
 		"watchdeck rules pause --list",

@@ -12,13 +12,16 @@ import (
 // version is set at build time via -ldflags "-X main.version=...".
 var version = "dev"
 
-// usage documents the six commands a person needs; advancedUsage
+// usage documents the seven commands a person needs; advancedUsage
 // (advanced.go) lists the rest, which are still accepted bare.
 const usage = `usage: watchdeck [command] [args]
 
   watchdeck  open the dashboard in your browser (127.0.0.1 only), starting
              it in the background when it is not running; without a
              terminal it prints this help
+  report     your last 30 days of Claude Code: estimated spend, calls the
+             built-in rules match, refusals, possible secrets; needs no setup
+             and writes nothing (--days, --json; --share leaves out names)
   setup      first run: sandbox self-test, skill summary, recommended rules,
              the Claude Code settings watchdeck needs, dashboard autostart;
              asks before each write
@@ -109,6 +112,8 @@ func dispatch(name string, args []string, stdout, stderr io.Writer) (code int, o
 		return cmdIndex(args), true
 	case "sessions":
 		return cmdSessions(args, stdout, stderr), true
+	case "report":
+		return cmdReport(args, stdout, stderr), true
 	case "allow":
 		return cmdAllow(args), true
 	case "diff":

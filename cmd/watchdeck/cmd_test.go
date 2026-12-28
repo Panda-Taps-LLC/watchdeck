@@ -388,17 +388,17 @@ func runCmd(t *testing.T, args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-// TestUsageListsSix: the documented usage names the six commands, one line
+// TestUsageListsSeven: the documented usage names the seven commands, one line
 // each, points at "help advanced" for the rest, and names none of the
 // advanced commands as a command line.
-func TestUsageListsSix(t *testing.T) {
+func TestUsageListsSeven(t *testing.T) {
 	var cmds []string
 	for _, line := range strings.Split(usage, "\n") {
 		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
 			cmds = append(cmds, strings.Fields(line)[0])
 		}
 	}
-	want := []string{"watchdeck", "setup", "status", "rules", "doctor", "uninstall"}
+	want := []string{"watchdeck", "report", "setup", "status", "rules", "doctor", "uninstall"}
 	if strings.Join(cmds, " ") != strings.Join(want, " ") {
 		t.Fatalf("command lines %q, want %q\n%s", cmds, want, usage)
 	}
