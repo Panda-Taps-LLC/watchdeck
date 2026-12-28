@@ -9,7 +9,8 @@ import (
 // Anthropic's pricing page as read on TableDate, in USD per million tokens:
 // input, 5-minute cache write, 1-hour cache write, cache read, output.
 //
-// Read again on 2026-12-14 (DESIGN section 21): every cell below equals the
+// Read again on 2026-12-14 (DESIGN section 21) and 2026-12-27 (section 25,
+// which added Opus 5.6 and Sonnet 5.6): every cell below equals the
 // page except that its fast mode table no longer lists claude-opus-4-8. That
 // row stays: usage from when it was offered was billed at it, and without a
 // price a session's spend would count nothing for it.
@@ -24,6 +25,7 @@ func TestTableMatchesThePricingPage(t *testing.T) {
 		{"claude-mythos-5-1", "", 10, 12.50, 20, 0.25, 50},
 		{"claude-fable-5", "", 10, 12.50, 20, 1, 50},
 		{"claude-mythos-5", "", 10, 12.50, 20, 1, 50},
+		{"claude-opus-5-6", "", 4, 5, 8, 0.20, 20},
 		{"claude-opus-5-5", "", 4, 5, 8, 0.20, 20},
 		{"claude-opus-5", "", 5, 6.25, 10, 0.50, 25},
 		{"claude-opus-4-8", "", 5, 6.25, 10, 0.50, 25},
@@ -32,6 +34,7 @@ func TestTableMatchesThePricingPage(t *testing.T) {
 		{"claude-opus-4-5", "", 5, 6.25, 10, 0.50, 25},
 		{"claude-opus-4-1", "", 15, 18.75, 30, 1.50, 75},
 		{"claude-opus-4", "", 15, 18.75, 30, 1.50, 75},
+		{"claude-sonnet-5-6", "", 2, 2.50, 4, 0.10, 10},
 		{"claude-sonnet-5-5", "", 2, 2.50, 4, 0.10, 10},
 		{"claude-sonnet-5", "", 2, 2.50, 4, 0.20, 10},
 		{"claude-sonnet-4-6", "", 3, 3.75, 6, 0.30, 15},
@@ -45,6 +48,7 @@ func TestTableMatchesThePricingPage(t *testing.T) {
 		// fast mode: its own input and output prices, the caching multipliers on top
 		{"claude-fable-5-2", "fast", 16, 20, 32, 0.40, 80},
 		{"claude-mythos-5-2", "fast", 16, 20, 32, 0.40, 80},
+		{"claude-opus-5-6", "fast", 8, 10, 16, 0.40, 40},
 		{"claude-opus-5-5", "fast", 8, 10, 16, 0.40, 40},
 		{"claude-opus-5", "fast", 10, 12.50, 20, 1, 50},
 		{"claude-opus-4-8", "fast", 10, 12.50, 20, 1, 50},
@@ -80,7 +84,7 @@ func TestLookupModelIDForms(t *testing.T) {
 		}
 	}
 	// fast mode only where the page lists it
-	for _, id := range []string{"claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-opus-4-7"} {
+	for _, id := range []string{"claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-opus-4-7"} {
 		if _, ok := Lookup(id, "fast"); ok {
 			t.Errorf("%s fast: priced, but the page lists no fast price", id)
 		}
