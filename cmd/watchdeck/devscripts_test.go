@@ -500,6 +500,44 @@ func TestDemoGifRefusesEnvOutsideFixture(t *testing.T) {
 	}
 }
 
+// TestReportImageRefusesEnvOutsideFixture: report-image.sh runs the report
+// only in a fixture's env, and makes no picture of text that names this
+// machine's home.
+func TestReportImageRefusesEnvOutsideFixture(t *testing.T) {
+	devScriptsTools(t)
+	for _, mode := range []string{"empty", "outside", "partial", "fail"} {
+		h := newFixtureScriptHarness(t, "report-image.sh")
+		r := runDevScript(t, h.root, append(h.env, "STUB_FIXTURE="+mode), "report-image.sh", filepath.Join(t.TempDir(), "r.png"))
+		if r.code == 0 || (mode != "fail" && (r.code != 2 || !strings.Contains(r.output, "fixture-env-check:"))) {
+			t.Errorf("%s: exit %d, want 2 from the env check (3 for fail)\n%s", mode, r.code, r.output)
+		}
+		if log := readLog(t, h.binLog); log != "" {
+			t.Errorf("%s: the report ran: %q", mode, log)
+		}
+	}
+	for _, c := range []struct {
+		line string
+		code int
+	}{{"Read from /Users/you; nothing was sent or saved.", 0}, {"Read from " + "$REAL" + "/p; nothing was sent or saved.", 1}} {
+		h := newFixtureScriptHarness(t, "report-image.sh")
+		line := strings.Replace(c.line, "$REAL", h.real, 1)
+		stub := filepath.Join(t.TempDir(), "stub")
+		writeExec(t, stub, "#!/bin/sh\nprintf '%s HOME=%s\\n' \"$*\" \"$HOME\" >>\"$STUB_BIN_LOG\"\nprintf '%s\\n\\nNext: more\\n' '"+line+"'\n")
+		out := filepath.Join(t.TempDir(), "r.png")
+		if err := os.WriteFile(out, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := runDevScript(t, h.root, append(h.env, "STUB_FIXTURE=inside", "STUB_BIN="+stub), "report-image.sh", out)
+		rendered := strings.Contains(readLog(t, h.nodeLog), "report.mjs")
+		if r.code != c.code || rendered != (c.code == 0) || strings.Contains(r.output, "Next: more") {
+			t.Errorf("%q: exit %d, rendered %v, want exit %d\n%s", line, r.code, rendered, c.code, r.output)
+		}
+		if log := readLog(t, h.binLog); !strings.HasPrefix(log, "report --now ") || strings.Contains(log, "HOME="+h.real+"\n") {
+			t.Errorf("the report ran as %q", log)
+		}
+	}
+}
+
 // fixtureAStart is fixture A's start (its sessions.jsonl record): the plain
 // walk's installed_at, so the inbox reads A's own records of 2026-10-13
 // whatever the date.

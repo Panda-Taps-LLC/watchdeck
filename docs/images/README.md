@@ -54,6 +54,10 @@ Both were read by eye before they were committed: fixture paths and fixture amou
 
 Every image was reviewed by eye for login names, real paths, tokens and the fake Slack token. They show only fixture paths (`/Users/you/...`, `~/...`), fixture commands and the fixture's own times; no part of the token appears in any of them.
 
+## report.png (2026-12-28 UTC)
+
+`scripts/report-image.sh --now 2026-12-28T06:00:00Z` made it, on a Mac in UTC−10, which is why the last day is 27 Dec. The script builds the binary, builds a fixture home (`fixture-home.sh --many 400 --seed 7`), runs `watchdeck report` in that fixture's environment only (`fixture-env-check.sh`), and refuses to go on when the output names this machine's home, user or checkout (`TestReportImageRefusesEnvOutsideFixture`). `scripts/demo/report.mjs` puts that output into a page drawn as a terminal and takes it at twice the size with Playwright 1.63.0 Chromium. The words and figures are the program's own; the window frame, the "demo: synthetic sessions" tag, the prompt line and the colours are added. The report's closing lines, which say what to run next, are cut. Read by eye before it was committed: fixture paths only, and no part of the fake Slack token.
+
 ## Earlier captures (2026-10-14, removed 2026-10-20)
 
 Eight images of the pre-2026-10-19 surface (Overview, Skills, Flow and Enforce) were taken from fixture homes between 2026-10-12 and 2026-10-14 with Playwright MCP at 1280×800.
