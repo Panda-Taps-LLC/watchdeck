@@ -245,6 +245,9 @@ main() {
 		return 0
 	fi
 	if [ -z "$setup" ]; then
+		if "$dir/watchdeck" help 2>/dev/null | grep -q '^  report '; then
+			echo "Try:  watchdeck report   (your last 30 days of Claude Code; changes nothing)"
+		fi
 		echo "Next: watchdeck setup"
 	elif [ -n "$yes" ]; then
 		echo "Running: watchdeck setup --yes"

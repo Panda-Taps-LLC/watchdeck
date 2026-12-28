@@ -317,6 +317,23 @@ The Sessions page has a Cost column, and a session's page shows its tokens besid
 
 Details and limits: [`DESIGN.md`](DESIGN.md), section 18.
 
+## The report
+
+`watchdeck report` prints what Claude Code did on this machine over the last 30 days. It needs no `setup`, no hooks and no dashboard: it reads the transcripts Claude Code keeps under `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), read-only, and writes no file.
+
+- **Spend** by day, project and model, an estimate at API list prices ([Tokens and cost](#tokens-and-cost)). Each API message is counted once across all sessions, on the day it began, so a forked session does not count its parent's messages again. "at least" means some tokens have no list price or some data could not be read.
+- **Calls that match the built-in rules.** Past tool calls are run through watchdeck's built-in rules at their defaults. "ask" is a call watchdeck would ask you about once it is set up, "note" one it would only write down. The match is on the text of the call, so a command that only mentions `rm -rf /` counts too, and so does a call that was refused.
+- **Refused calls**, by who refused them. Your own "No" to a prompt is not counted.
+- **Possible secrets**: how many places in your sessions hold a string shaped like a key, and the latest session. The string itself is never shown or kept.
+
+| Flag | What it does |
+|---|---|
+| `--days N` | The last N days, today included (1 to 365, default 30). Only what is still on disk can be read |
+| `--share` | A version to post: totals, a bar per day, models on the public price list and rule descriptions. No project, path, session, prompt or other model name, and nothing about possible secrets |
+| `--json` | Everything, for scripts. It holds project paths and session ids; do not post it |
+
+Details, tests and limits: [`DESIGN.md`](DESIGN.md), section 25.
+
 ## Notifications
 
 watchdeck can show a desktop notification when something new lands in Needs you. It is off until you turn it on: `watchdeck setup` asks, and Settings has a switch.
@@ -435,7 +452,7 @@ What to know before relying on it:
 
 ## Commands
 
-`watchdeck help` documents six commands. Everything else is listed by `watchdeck help advanced` and runs as `watchdeck advanced <command>` or, as before, bare (`watchdeck paths` and `watchdeck advanced paths` are the same command, with the same exit codes).
+`watchdeck help` documents seven commands. Everything else is listed by `watchdeck help advanced` and runs as `watchdeck advanced <command>` or, as before, bare (`watchdeck paths` and `watchdeck advanced paths` are the same command, with the same exit codes).
 
 | Command | What it does |
 |---|---|
