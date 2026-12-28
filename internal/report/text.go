@@ -63,8 +63,18 @@ func (r *Report) WriteText(w io.Writer) {
 		p("%s could not be read.\n", plural(r.UnreadFiles, "session file"))
 	}
 	p("Read from this machine's transcripts; nothing was sent or saved.\n")
-	p("\nNext:  watchdeck report --share   the same numbers without names or paths\n")
-	p("       watchdeck setup            be asked before calls like the ones above\n")
+	setup := "be asked before risky calls, such as a download piped into a shell"
+	if r.AskCalls > 0 {
+		verb := "are"
+		if r.AskCalls == 1 {
+			verb = "is"
+		}
+		// rules that ask are listed first, the most frequent of them on top
+		p("\n%s of the calls above %s the kind watchdeck asks you about first.\nMost often: %s\n", count(r.AskCalls), verb, r.RuleMatches[0].Description)
+		setup = "be asked next time; it asks before changing anything"
+	}
+	p("\nNext:  watchdeck setup            %s\n", setup)
+	p("       watchdeck report --share   the same numbers without names or paths\n")
 	p("       watchdeck                  every session, live, in your browser\n")
 }
 
@@ -126,10 +136,10 @@ func (r *Report) projects(p func(string, ...any)) {
 				rest.USD += y.USD
 				rest.Floor = rest.Floor || y.Floor
 			}
-			p("  %14s  %s more\n", rest.amount(), count(len(r.ByProject)-i))
+			p("  %18s  %s more\n", rest.amount(), count(len(r.ByProject)-i))
 			return
 		}
-		p("  %14s  %s (%s)\n", x.amount(), x.Name, plural(x.Sessions, "session"))
+		p("  %18s  %s (%s)\n", x.amount(), x.Name, plural(x.Sessions, "session"))
 	}
 }
 
@@ -148,10 +158,10 @@ func (r *Report) models(p func(string, ...any), public bool) {
 			continue
 		}
 		shown++
-		p("  %14s  %s (%s tokens)\n", x.amount(), x.Name, short(x.Tokens))
+		p("  %18s  %s (%s tokens)\n", x.amount(), x.Name, short(x.Tokens))
 	}
 	if n > 0 {
-		p("  %14s  %s (%s tokens)\n", other.amount(), plural(n, "other model"), short(other.Tokens))
+		p("  %18s  %s (%s tokens)\n", other.amount(), plural(n, "other model"), short(other.Tokens))
 	}
 }
 
