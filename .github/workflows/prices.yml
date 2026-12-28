@@ -1,0 +1,35 @@
+name: prices
+
+# Once a week: does the price table (internal/pricing) still equal Anthropic's
+# public pricing page? A red run means a new model or a changed price: update
+# pricing.go, its tests, testdata/page.md and TableDate. Not part of ci.yml, so
+# an edit of that page never blocks a pull request. GitHub runs a schedule on
+# the default branch only, and turns it off after 60 days without repository
+# activity.
+
+on:
+  schedule:
+    - cron: "37 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prices:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: true
+      - name: Read the pricing page
+        run: curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 60 -o "$RUNNER_TEMP/pricing.md" https://platform.claude.com/docs/en/about-claude/pricing.md
+      - name: Compare it with the price table
+        # -v and the grep: a skipped or renamed test must not pass for a check
+        run: |
+          set -o pipefail
+          WATCHDECK_PRICING_PAGE="$RUNNER_TEMP/pricing.md" go test ./internal/pricing -count=1 -run '^TestLivePricingPage$' -v | tee "$RUNNER_TEMP/out.txt"
+          grep -q -- '--- PASS: TestLivePricingPage' "$RUNNER_TEMP/out.txt"

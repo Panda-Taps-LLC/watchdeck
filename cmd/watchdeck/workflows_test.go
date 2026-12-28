@@ -21,8 +21,8 @@ func repoFile(t *testing.T, rel ...string) string {
 func workflowFiles(t *testing.T) []string {
 	t.Helper()
 	m, _ := filepath.Glob(filepath.Join("..", "..", ".github", "workflows", "*.yml"))
-	if len(m) < 3 { // ci, release, walk
-		t.Fatalf("expected at least three workflows, found %v", m)
+	if len(m) < 4 { // ci, prices, release, walk
+		t.Fatalf("expected at least four workflows, found %v", m)
 	}
 	return m
 }
@@ -65,7 +65,7 @@ func TestWorkflowActionsArePinned(t *testing.T) {
 }
 
 // TestWorkflowsDeclarePermissions: one workflow-level permissions block before
-// jobs:, none at job level; ci.yml and walk.yml are read-only.
+// jobs:, none at job level; ci.yml, prices.yml and walk.yml are read-only.
 func TestWorkflowsDeclarePermissions(t *testing.T) {
 	for _, f := range workflowFiles(t) {
 		b, err := os.ReadFile(f)
@@ -95,7 +95,7 @@ func TestWorkflowsDeclarePermissions(t *testing.T) {
 			t.Errorf("%s: want exactly one permissions: key (no job-level widening), found %d", f, count)
 		}
 		base := filepath.Base(f)
-		if (base == "ci.yml" || base == "walk.yml") && perm >= 0 {
+		if (base == "ci.yml" || base == "prices.yml" || base == "walk.yml") && perm >= 0 {
 			got := permissionLines(lines, perm)
 			if len(got) != 1 || got[0] != "contents: read" {
 				t.Errorf("%s: permissions must be exactly contents: read, got %v", f, got)
@@ -120,6 +120,31 @@ func permissionLines(lines []string, start int) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// TestPricesWorkflowChecksThePage: the weekly run reads the page and fails
+// unless the comparison itself ran and passed; the env name is the test's.
+func TestPricesWorkflowChecksThePage(t *testing.T) {
+	wf := repoFile(t, ".github", "workflows", "prices.yml")
+	for _, want := range []string{
+		"  schedule:\n    - cron: ",
+		"https://platform.claude.com/docs/en/about-claude/pricing.md",
+		"set -o pipefail",
+		`WATCHDECK_PRICING_PAGE="$RUNNER_TEMP/pricing.md" go test ./internal/pricing`,
+		"-run '^TestLivePricingPage$' -v",
+		"grep -q -- '--- PASS: TestLivePricingPage'",
+	} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("prices.yml does not contain %q", want)
+		}
+	}
+	if strings.Contains(wf, "continue-on-error") {
+		t.Error("prices.yml swallows a failure")
+	}
+	src := repoFile(t, "internal", "pricing", "page_test.go")
+	if !strings.Contains(src, `"WATCHDECK_PRICING_PAGE"`) || !strings.Contains(src, "func TestLivePricingPage(") {
+		t.Error("page_test.go no longer has the test or the variable prices.yml names")
+	}
 }
 
 func TestReleaseWorkflowPermissions(t *testing.T) {
