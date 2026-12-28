@@ -301,6 +301,102 @@ func TestNoSessions(t *testing.T) {
 	both(r) // must not divide by a zero top day
 }
 
+// Santiago's clocks skip midnight on 6 September 2026: that day begins at
+// 01:00. Every day still has one row and its own spend.
+func TestDayWithoutMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Skip(err)
+	}
+	root := t.TempDir()
+	put(t, root, "-p", "s1",
+		asst("2026-09-05T23:30:00-04:00", "/p", "m1", opus, `"a"`),
+		asst("2026-09-06T10:00:00-03:00", "/p", "m2", opus, `"b"`),
+		asst("2026-09-08T08:00:00-03:00", "/p", "m3", opus, `"c"`))
+	at := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC).In(loc)
+	for days, want := range map[int]map[string]float64{
+		10: {"2026-09-05": 20, "2026-09-06": 20, "2026-09-08": 20},
+		3:  {"2026-09-06": 20, "2026-09-08": 20},
+	} {
+		r := build(t, Options{ProjectsDir: root, Now: at, Days: days})
+		seen, sum := map[string]bool{}, 0.0
+		for _, d := range r.ByDay {
+			if seen[d.Date] || !near(d.USD, want[d.Date]) {
+				t.Errorf("%d days: %s %v (seen before: %v), want %v", days, d.Date, d.USD, seen[d.Date], want[d.Date])
+			}
+			seen[d.Date] = true
+			sum += d.USD
+		}
+		if len(seen) != days || !near(sum, r.Spend.USD) || r.To != "2026-09-08" || r.From != r.ByDay[0].Date {
+			t.Errorf("%d days: %d rows, sum %v of %v, %s to %s", days, len(seen), sum, r.Spend.USD, r.From, r.To)
+		}
+	}
+}
+
+// A listed model's id can carry any digits as its date: the table's name is
+// printed, and the forms of one model are one row.
+func TestModelIDSuffixIsNotPrinted(t *testing.T) {
+	root := t.TempDir()
+	at := "2026-12-27T10:00:00Z"
+	put(t, root, "-p", "s1", asst(at, "/p", "m1", opus+"-20424242", `"a"`), asst(at, "/p", "m2", opus+"@20999999[1m]", `"b"`), asst(at, "/p", "m3", opus, `"c"`))
+	r := build(t, Options{ProjectsDir: root})
+	full, share := both(r)
+	if len(r.ByModel) != 1 || r.ByModel[0].Name != opus || !near(r.ByModel[0].USD, 60) || strings.Contains(full+share, "424242") || strings.Contains(full+share, "999999") {
+		t.Errorf("%+v\n%s", r.ByModel, share)
+	}
+}
+
+// Lost tokens mark every figure they may belong to, and only when the row
+// is from the window.
+func TestLostTokensMarkTheirFigures(t *testing.T) {
+	root := t.TempDir()
+	at := "2026-12-27T10:00:00Z"
+	odd := func(ts string) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":"x","model":"claude-opus-5-5","usage":[1]}}`, ts)
+	}
+	put(t, root, "-p", "s1", asst(at, "/p", "m1", opus, `"a"`), odd(at))
+	put(t, root, "-q", "s2", odd("2025-01-01T00:00:00Z"), asst(at, "/q", "m2", opus, `"a"`))
+	r := build(t, Options{ProjectsDir: root})
+	if !r.Spend.Floor || !r.ByDay[29].Floor || !r.ByModel[0].Floor {
+		t.Errorf("total %v, day %v, model %v; want floors", r.Spend.Floor, r.ByDay[29].Floor, r.ByModel[0].Floor)
+	}
+	for _, p := range r.ByProject {
+		if p.Floor != (p.Name == "/p") {
+			t.Errorf("project %s floor %v", p.Name, p.Floor)
+		}
+	}
+}
+
+// A message belongs to the day of its first row, also when another message
+// comes between its rows.
+func TestSplitMessageKeepsItsDay(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "-p", "s1",
+		asst("2026-12-26T23:59:00Z", "/p", "a", opus, `"a"`),
+		asst("2026-12-27T00:00:05Z", "/p", "b", opus, `"b"`),
+		asst("2026-12-27T00:00:10Z", "/p", "a", opus, `"a"`))
+	if r := build(t, Options{ProjectsDir: root, Days: 1}); !near(r.Spend.USD, 20) {
+		t.Errorf("spend %v, want b's 20", r.Spend.USD)
+	}
+}
+
+func TestSecretsInPromptsAndNames(t *testing.T) {
+	root := t.TempDir()
+	key := "ghp" + "_" + strings.Repeat("A1b2", 9)
+	put(t, root, "-p", "s1", asst("2026-12-27T10:00:00Z", "/w/"+key, "m1", "x-"+key, `"a"`),
+		`{"type":"user","timestamp":"2026-12-27T10:00:00Z","uuid":"u1","message":{"content":"use `+key+`"}}`,
+		`{"type":"user","timestamp":"2026-12-27T10:00:00Z","uuid":"u2","message":{"content":[{"type":"text","text":"use `+key+`"}]}}`)
+	r := build(t, Options{ProjectsDir: root})
+	full, _ := both(r)
+	js, _ := json.Marshal(r)
+	if len(r.Secrets) != 1 || r.Secrets[0].Places != 2 {
+		t.Errorf("secrets %+v, want one kind in 2 places", r.Secrets)
+	}
+	if strings.Contains(full+string(js), key) {
+		t.Errorf("the key was printed:\n%s", full)
+	}
+}
+
 func TestFigures(t *testing.T) {
 	for n, want := range map[int64]string{0: "0", 812: "812", 999: "999", 1000: "1.0k", 9400: "9.4k", 167000: "167k", 999600: "1.0M", 1200000000: "1.2B"} {
 		if got := short(n); got != want {
@@ -312,6 +408,7 @@ func TestFigures(t *testing.T) {
 		"at least $999.99": {USD: 999.99, Floor: true},
 		"under $0.01":      {USD: 0.0001},
 		"≈ $0.00":          {},
+		"at least $0.00":   {USD: 0.0001, UnpricedTokens: 5, Floor: true},
 		"no list price":    {UnpricedTokens: 5, Floor: true},
 	} {
 		if got := s.amount(); got != want {

@@ -102,17 +102,44 @@ type session struct {
 // reader reads one session. It keeps nothing of a transcript's text.
 type reader struct {
 	home       string
-	from, to   time.Time
+	w          window
 	s          *session
 	last       tally.MsgUsage // the message being counted in this file
 	lastTS     time.Time
 	scratch    tally.Tally
 	ts, fallTS time.Time
 	hookDenied map[string]bool
+	// before holds the messages whose first row is outside the window, so a
+	// later row of one inside it does not bring it in.
+	before map[msgKey]bool
 }
 
-func readSession(sf *transcript.SessionFiles, home string, from, to time.Time) *session {
-	r := &reader{home: home, from: from, to: to, s: &session{id: sf.ID}, hookDenied: map[string]bool{}}
+// window is a run of whole local days, by calendar date and not by
+// instants: some zones change their clocks at midnight, so a day need not
+// begin at 00:00.
+type window struct {
+	loc   *time.Location
+	first int64 // dayNumber of the first day
+	days  int
+}
+
+// dayNumber numbers calendar dates: the days since 1 January 1970.
+func dayNumber(y int, m time.Month, d int) int64 {
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
+}
+
+// day is t's place in the window, 0 the first day; ok is false outside it.
+func (w window) day(t time.Time) (i int, ok bool) {
+	n := dayNumber(t.In(w.loc).Date()) - w.first
+	return int(n), n >= 0 && n < int64(w.days)
+}
+
+func (w window) date(i int) string {
+	return time.Unix((w.first+int64(i))*86400, 0).UTC().Format(time.DateOnly)
+}
+
+func readSession(sf *transcript.SessionFiles, home string, w window) *session {
+	r := &reader{home: home, w: w, s: &session{id: sf.ID}, hookDenied: map[string]bool{}, before: map[msgKey]bool{}}
 	r.file(&sf.Main, false)
 	for i := range sf.SubagentFiles {
 		r.file(&sf.SubagentFiles[i], false)
@@ -135,7 +162,10 @@ func readSession(sf *transcript.SessionFiles, home string, from, to time.Time) *
 	return r.s
 }
 
-func (r *reader) in(t time.Time) bool { return !t.Before(r.from) && t.Before(r.to) }
+func (r *reader) in(t time.Time) bool {
+	_, ok := r.w.day(t)
+	return ok
+}
 
 func (r *reader) file(ref *transcript.FileRef, record bool) {
 	f, err := safeio.OpenRegular(ref.Resolved)
@@ -166,7 +196,7 @@ func (r *reader) file(ref *transcript.FileRef, record bool) {
 				Timestamp string `json:"timestamp"`
 			}
 			cur, res := pairing.Line(line)
-			if res == tally.Count && json.Unmarshal(line, &t) == nil {
+			if res != tally.None && json.Unmarshal(line, &t) == nil {
 				r.setTime(t.Timestamp)
 			}
 			r.count(cur, res)
@@ -263,17 +293,23 @@ func (r *reader) count(cur tally.MsgUsage, res tally.Result) {
 		before, beforeTS := r.last, r.lastTS
 		_, fresh, ok := r.scratch.Add(&r.last, cur)
 		if !ok {
-			r.s.usageLost = true
+			r.lost()
 			return
 		}
 		if fresh {
 			r.put(before, beforeTS)
 			r.lastTS = r.ts
 		}
-	case tally.Skip, tally.BadLine:
-		r.s.usageLost = true
+	case tally.Skip:
+		r.lost()
+	case tally.BadLine:
+		r.s.usageLost = true // no time to tell by
 	}
 }
+
+// lost notes tokens the current row held and could not be counted; a row
+// from outside the window loses nothing of it.
+func (r *reader) lost() { r.s.usageLost = r.s.usageLost || r.in(r.ts) }
 
 func (r *reader) flush() {
 	r.put(r.last, r.lastTS)
@@ -281,7 +317,13 @@ func (r *reader) flush() {
 }
 
 func (r *reader) put(m tally.MsgUsage, ts time.Time) {
-	if m.ID != "" && r.in(ts) {
+	if m.ID == "" {
+		return
+	}
+	k := msgKey{m.ID, m.Model}
+	if !r.in(ts) {
+		r.before[k] = true
+	} else if !r.before[k] {
 		r.s.messages = append(r.s.messages, message{use: m, ts: ts})
 	}
 }
@@ -314,7 +356,11 @@ func (r *reader) assistant(w *row) {
 
 func (r *reader) user(w *row) {
 	c := bytes.TrimSpace(w.Message.Content)
-	if len(c) == 0 || c[0] != '[' {
+	if len(c) == 0 {
+		return
+	}
+	if c[0] == '"' {
+		r.leaks(text(c), "prompt", w.UUID)
 		return
 	}
 	a := transcript.Authority{DenialKind: w.ToolDenialKind}
@@ -322,6 +368,9 @@ func (r *reader) user(w *row) {
 		a.Decision, a.Source, a.ReasonType = d.Decision, d.Source, d.ReasonType
 	}
 	for _, b := range blocks(c) {
+		if b.Type == "text" {
+			r.leaks(b.Text, "prompt", w.UUID)
+		}
 		if b.Type != "tool_result" {
 			continue
 		}

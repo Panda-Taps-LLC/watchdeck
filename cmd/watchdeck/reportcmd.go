@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/report"
 )
 
@@ -76,7 +77,7 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 	}
 	r, err := report.Build(o)
 	if err != nil {
-		fmt.Fprintln(stderr, "watchdeck report:", err)
+		fmt.Fprintln(stderr, "watchdeck report:", manifest.Printable(err.Error()))
 		return 2
 	}
 	switch {
@@ -88,7 +89,11 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	case r.Sessions == 0:
-		fmt.Fprintf(stdout, "No Claude Code sessions in the last %d days under %s.\n", *days, o.ProjectsDir)
+		where := ""
+		if !*share {
+			where = " under " + manifest.Printable(o.ProjectsDir)
+		}
+		fmt.Fprintf(stdout, "No Claude Code sessions in the last %d days%s.\n", *days, where)
 		if r.Partial {
 			fmt.Fprintln(stdout, "Some session files there could not be read.")
 		}
