@@ -397,6 +397,30 @@ func TestSecretsInPromptsAndNames(t *testing.T) {
 	}
 }
 
+// Up to three sessions are named per kind of key, newest first, each with
+// the kinds of text it was in; the rest are counted.
+func TestSecretSessionsAreNamed(t *testing.T) {
+	root := t.TempDir()
+	key := "ghp" + "_" + strings.Repeat("A1b2", 9)
+	for i := 1; i <= 5; i++ {
+		ts := fmt.Sprintf("2026-12-2%dT12:00:00Z", i)
+		put(t, root, "-p", fmt.Sprintf("s%d", i), asst(ts, "/p", fmt.Sprintf("m%d", i), opus, tool(fmt.Sprintf("t%d", i), "Bash", `{"command":"echo `+key+`"}`)),
+			fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":"t%d","content":%q}]}}`, ts, i, key))
+	}
+	r := build(t, Options{ProjectsDir: root})
+	full, share := both(r)
+	a, b, c := strings.Index(full, "--resume s5"), strings.Index(full, "--resume s4"), strings.Index(full, "--resume s3")
+	if a < 0 || b < a || c < b || strings.Contains(full, "--resume s2") || !strings.Contains(full, "and 2 sessions more") {
+		t.Errorf("sessions:\n%s", full)
+	}
+	if !strings.Contains(full, "25 Dec, /p, in a tool's input and a tool's result") || len(r.Secrets[0].Sessions) != 5 || r.Secrets[0].Places != 10 {
+		t.Errorf("where or counts: %+v\n%s", r.Secrets, full)
+	}
+	if strings.Contains(share, "resume") || strings.Contains(full, key) {
+		t.Error("a session reached the shared form, or the key was printed")
+	}
+}
+
 func TestFigures(t *testing.T) {
 	for n, want := range map[int64]string{0: "0", 812: "812", 999: "999", 1000: "1.0k", 9400: "9.4k", 167000: "167k", 999600: "1.0M", 1200000000: "1.2B"} {
 		if got := short(n); got != want {

@@ -324,7 +324,7 @@ Details and limits: [`DESIGN.md`](DESIGN.md), section 18.
 - **Spend** by day, project and model, an estimate at API list prices ([Tokens and cost](#tokens-and-cost)). Each API message is counted once across all sessions, on the day it began, so a forked session does not count its parent's messages again. "at least" means some tokens have no list price or some data could not be read.
 - **Calls that match the built-in rules.** Past tool calls are run through watchdeck's built-in rules at their defaults. "ask" is a call watchdeck would ask you about once it is set up, "note" one it would only write down. The match is on the text of the call, so a command that only mentions `rm -rf /` counts too, and so does a call that was refused.
 - **Refused calls**, by who refused them. Your own "No" to a prompt is not counted.
-- **Possible secrets**: how many prompts, replies, tool inputs and tool results hold a string shaped like a key, and the latest session. The first 64 KiB of each text is checked, for eight kinds of key ([Leak watch](#leak-watch)), so "none found" is not proof. The string itself is never shown or kept.
+- **Possible secrets**: how many prompts, replies, tool inputs and tool results hold a string shaped like a key, with the three newest sessions for each kind of key and what kind of text it was in. The first 64 KiB of each text is checked, for eight kinds of key ([Leak watch](#leak-watch)), so "none found" is not proof. The string itself is never shown or kept.
 
 | Flag | What it does |
 |---|---|

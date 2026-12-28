@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ const (
 	maxProjects = 8
 	maxModels   = 8
 	maxRules    = 8
+	// sessions named per kind of secret
+	maxSightings = 3
 )
 
 // WriteText prints the full report. It names projects and sessions, so it
@@ -43,8 +46,14 @@ func (r *Report) WriteText(w io.Writer) {
 		p("  none found\n")
 	}
 	for _, s := range r.Secrets {
-		p("  %6s  %s, in %s; last %s in %s\n          claude --resume %s\n", count(s.Places), s.Label, plural(s.Sessions, "session"),
-			s.LastSeen.Local().Format("2 Jan"), s.LastProject, s.LastSession)
+		p("  %6s  %s, in %s\n", count(s.Places), s.Label, plural(len(s.Sessions), "session"))
+		for i, g := range s.Sessions {
+			if i == maxSightings {
+				p("          and %s more\n", plural(len(s.Sessions)-i, "session"))
+				break
+			}
+			p("          %s, %s, in %s\n            claude --resume %s\n", g.LastSeen.Local().Format("2 Jan"), g.Project, whereWords(g.Where), g.Session)
+		}
 	}
 	if len(r.Secrets) > 0 {
 		p("  Matched by shape, so an example key counts too. The keys themselves are not kept or shown.\n")
@@ -179,6 +188,18 @@ func (r *Report) fineprint() string {
 		s += "\n\"at least\": some session data could not be read."
 	}
 	return s
+}
+
+// whereWords says in what kinds of text a string was seen, always in the
+// same order.
+func whereWords(where []string) string {
+	var out []string
+	for _, w := range [][2]string{{"prompt", "your prompt"}, {"reply", "a reply"}, {"input", "a tool's input"}, {"result", "a tool's result"}} {
+		if slices.Contains(where, w[0]) {
+			out = append(out, w[1])
+		}
+	}
+	return strings.Join(out, " and ")
 }
 
 func refusedBy(who string) string {
