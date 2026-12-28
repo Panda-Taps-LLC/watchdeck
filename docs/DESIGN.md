@@ -3039,7 +3039,7 @@ Section 23 is what the release adds. The annotated tag `v0.4.0` was pushed on 20
 - **`watchdeck doctor --prove` on the owner's install proves nothing yet.** Run on 2026-12-21 against the Homebrew 0.4.0 binary, the sandbox self-test passed, but no watchdeck hooks are registered in that Claude Code configuration, so the registration leg failed and the rewrite, sandbox and read-rule legs did not run.
 - Section 23's list is unchanged: Linux beyond CI, a real asdf or mise install, a python.org framework Python, Safari and a screen reader; and section 21's, above all what an interactive session shows when a budget stops or blocks it.
 
-## 25. `watchdeck report` (2026-12-27; unreleased)
+## 25. `watchdeck report` (2026-12-27; for v0.5.0)
 
 A report on the last days of Claude Code that needs no setup, so a person can see something true about their own sessions before letting watchdeck change any setting. `internal/report` builds it and `cmd/watchdeck/reportcmd.go` prints it.
 
@@ -3073,3 +3073,14 @@ The pricing page gained Claude Opus 5.6 and Claude Sonnet 5.6, at the prices of 
 5. The person's own "No" is not counted: how a transcript records it is not verified.
 6. A secret in two tool results counts as two places: matched text is never kept, so equal strings cannot be told.
 7. Everything of the window is held in memory: ids, times and token counts, no text.
+
+### For the 0.5.0 tag (2026-12-28 UTC)
+
+Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.4.0 and AFTER at the commit before the release commit (darwin arm64, 200 spawns a row, a load average of 3 to 5). Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.4.0 → now | 5.76 → 5.87 (+0.11) | 5.72 → 5.70 (−0.02) | 6.63 → 6.30 (−0.33) |
+| No-opinion p95, v0.4.0 → now | 6.55 → 6.71 (+0.16) | 6.42 → 6.35 (−0.07) | 7.44 → 7.08 (−0.36) |
+
+Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary grew 169,248 bytes. No module package has init work. The report has run on one person's real history (180 sessions, 6 billion tokens); on a synthetic 1.4 GB history it took 1.6 s.
