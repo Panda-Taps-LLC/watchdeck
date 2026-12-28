@@ -1,7 +1,5 @@
 # watchdeck
 
-![Demo: on the left, a rendering of a terminal opens watchdeck and shows a Claude Code excerpt where auto mode blocks curl piped into sh; on the right, the real dashboard Home on a fixture home, where that denial's suggested rule is added in one step and the Needs you count drops](docs/images/demo.gif)
-
 watchdeck shows every Claude Code session on your machine as a live map, every tool call with who decided it, and turns a denial into a rule in one click. Local, private, one binary.
 
 ## Try it in a minute
@@ -13,19 +11,9 @@ brew install Panda-Taps-LLC/tap/watchdeck
 watchdeck report
 ```
 
-```text
-Claude Code on this machine, last 30 days (28 Nov 2026 to 27 Dec 2026)
+![watchdeck report in a terminal, on synthetic sessions: at least $195.46 over 403 sessions with a bar per day, spend by project and by model, calls that match built-in rules such as a download piped into a shell, refused calls, and one session holding a Slack-shaped token](docs/images/report.png)
 
-  at least $194.67   402 sessions, 10 projects, 3,084 tool calls, 361M tokens
-  ▄▆▄▃▂▄▄▅▄▃▄▃▆▄▃▄▃▃▃▅▃▄▂▂▄▃▄▃▅█   busiest day 27 Dec, at least $15.44
-
-Calls that match watchdeck's built-in rules
-      11  ask   A download is piped straight into a shell (curl ... | sh).
-      11  ask   A command reads or copies ~/.aws/credentials.
-      10  ask   git push --force (or -f) to main or master.
-```
-
-<sub>Shortened, and from a fixture home with synthetic sessions. The full report also lists spend by project and model, refused calls and possible secrets. Amounts are estimates at API list prices; a subscription is billed differently.</sub>
+<sub>A rendering of the command's real output on a fixture home with synthetic sessions, without its closing lines. Amounts are estimates at API list prices; a subscription is billed differently.</sub>
 
 `watchdeck report --share` prints a version to post, without project names, paths or prompts. Without Homebrew, use the installer below with `| sh -s -- --no-setup`. If the report is all you ran, `brew uninstall watchdeck` leaves nothing behind.
 
@@ -50,8 +38,6 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 `setup` tests the sandbox, offers the recommended rules and adds the Claude Code settings watchdeck needs, asking before each write. `watchdeck uninstall` removes all of it in one confirmed step.
 
-<sub>The left half of the GIF is a rendering of a terminal, labelled demo. The right half is the dashboard on a fixture home with synthetic sessions. How both were made: [docs/images/README.md](docs/images/README.md).</sub>
-
 **Status:** v0.5.0, 2026-12-28. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
 
 ## What it does
@@ -67,6 +53,10 @@ Besides the map and the one-click rule:
 - **Spend budgets.** A cap per session and per day, in dollars at API list prices; a subscription is billed differently, and the caps are in those list-price dollars. A session that reaches one is warned on the way and then stopped: its tool call is refused, its turn ends, and its next prompts are refused until you raise the cap from Home or `watchdeck rules budget`. The hook refuses a budget change the model types in a form it can read; other spellings get an ask or no answer, and a model with unsandboxed shell access can edit the policy file. An estimate that stops runaway spend, not a lock. [Guide](docs/GUIDE.md#budgets).
 
 ## What you see
+
+![Demo: on the left, a rendering of a terminal opens watchdeck and shows a Claude Code excerpt where auto mode blocks curl piped into sh; on the right, the real dashboard Home on a fixture home, where that denial's suggested rule is added in one step and the Needs you count drops](docs/images/demo.gif)
+
+<sub>The left half of the GIF is a rendering of a terminal, labelled demo. The right half is the dashboard on a fixture home with synthetic sessions. How the images were made: [docs/images/README.md](docs/images/README.md).</sub>
 
 ![Sessions: a live strip of each running session's recent calls, a row per live session with its denial count and Open map, and the list of every session behind them](docs/images/sessions-live.png)
 

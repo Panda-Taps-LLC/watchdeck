@@ -3083,4 +3083,21 @@ Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.4.0 and AFTER 
 | No-opinion median, v0.4.0 → now | 5.76 → 5.87 (+0.11) | 5.72 → 5.70 (−0.02) | 6.63 → 6.30 (−0.33) |
 | No-opinion p95, v0.4.0 → now | 6.55 → 6.71 (+0.16) | 6.42 → 6.35 (−0.07) | 7.44 → 7.08 (−0.36) |
 
-Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary grew 169,248 bytes. No module package has init work. The report has run on one person's real history (180 sessions, 6 billion tokens); on a synthetic 1.4 GB history it took 1.6 s.
+Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary grew 169,248 bytes. No module package has init work. The report has also run on one person's real history; on a synthetic 1.4 GB history it took 1.6 s.
+
+## 26. The v0.5.0 release (2026-12-28)
+
+Section 25 is what the release adds. The annotated tag `v0.5.0` was pushed on 2026-12-28 UTC at the dated commit, after the `ci` run on that commit was green (run 52230187443). The release workflow ran green (run 52230506784) and left a draft with ten assets. `scripts/verify-release.sh v0.5.0 --draft` on this Mac: PASS (the cosign bundle over `checksums.txt`, four attestations, eight sha256 lines, four archives unpacked, `watchdeck version` from the darwin_arm64 archive printing 0.5.0). The draft was published on 2026-12-28 at 05:20 UTC with the CHANGELOG's section as its notes. `verify-release.sh v0.5.0 --keep` repeated the check against the published release (PASS), and `scripts/tap-formula.sh` filled the formula from the kept `checksums.txt` (`ruby -c` OK, each of its four sha256 lines found in the kept file). After it was pushed to the tap, `brew upgrade` on this Mac gave `watchdeck 0.5.0`. The installer line from CONTRIBUTING step 10, in a throwaway `HOME` with no GitHub token, exited 0 with `signature ok (cosign bundle)` and `sha256 ok`; the installed binary printed `watchdeck 0.5.0`, and its `report` said there were no sessions.
+
+### Not verified at this release
+
+- The marketplace install was not run again; the plugin is 0.1.2.
+- `watchdeck doctor --prove` with watchdeck's hooks registered on the owner's install (section 24).
+- The fixes after the review of the report, and the later change that names several sessions per kind of key, had no second review.
+- Neither install route was run by hand on Linux; CI runs the installer's tests there. Section 24's list is otherwise unchanged.
+
+## 27. After v0.5.0: the report's ending, its picture, and a weekly price check (2026-12-28; unreleased)
+
+- **The ending leads to setup.** The report closes with the number of calls that match a rule that asks, the most frequent such rule, and `watchdeck setup` first among the next steps. Calls are counted, not matches, so one that matches two rules is one, and calls that are only noted are left out; without any, the line speaks of risky calls in general (`TestClosingLeadsToSetup`). It does not look at whether watchdeck is already set up: the report reads transcripts only.
+- **The picture.** `docs/images/report.png` comes from the program's own output in a fixture home (`scripts/report-image.sh`, `docs/images/README.md`). It leaves out the closing lines, so it is true of v0.5.0 too, but for the width of the amounts column.
+- **Weekly price check.** `.github/workflows/prices.yml` reads Anthropic's pricing page every Monday and compares its two price tables with `internal/pricing` (`TestLivePricingPage`, skipped without the page, so `go test ./...` stays off the network). A model the table does not price, a different price, or a page that changed its form fails the run; a model only the table has does not, since old usage still needs its price. `TestComparePage` breaks a saved sample in thirteen ways and sees each one. Run by hand on 2026-12-28, the page and the table are equal, and the same check against v0.4.0's table names Opus 5.6 and Sonnet 5.6, the two models that release missed. The workflow itself has not run on GitHub yet: a schedule starts only once the file is on `main`. GitHub turns a schedule off after 60 days without activity in a public repository, and sends its notifications to whoever last changed the schedule line.

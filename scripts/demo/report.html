@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- A rendering of a terminal for docs/images/report.png: report.mjs puts the
+  report's real output into #out as text. System monospace, no network. -->
+<meta charset="utf-8">
+<title>watchdeck report</title>
+<style>
+body { margin: 0; background: #0d1117; display: inline-block; }
+.win { display: inline-block; margin: 20px; background: #12181f; border: 1px solid #2a333d; border-radius: 10px; overflow: hidden; }
+.bar { height: 34px; background: #1a222b; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid #2a333d; }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: #3a4552; }
+.tag { margin-left: auto; font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #e3b341; border: 1px solid currentColor; border-radius: 4px; padding: 1px 6px; }
+pre { margin: 0; padding: 16px 20px 20px; color: #d5dde6; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.p { color: #2dd4bf; } .h { color: #fff; font-weight: 600; } .b { color: #2dd4bf; }
+</style>
+<div class="win">
+<div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="tag">demo: synthetic sessions</span></div>
+<pre id="out"></pre>
+</div>

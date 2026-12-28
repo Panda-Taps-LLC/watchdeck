@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `watchdeck report` ends with what it found: how many calls are the kind watchdeck asks about first, the most frequent one, and `watchdeck setup` as the first next step. `--json` has the count as `ask_calls`; a call that matches two rules counts once. `--share` is unchanged but for spacing.
+- Amounts in the report line up when one of them reads "at least".
+
 ## [0.5.0] - 2026-12-28
 
 ### Added
