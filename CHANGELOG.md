@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
 ### Added
 
 - `watchdeck report`: what Claude Code did on this machine over the last 30 days (`--days N`), with no setup and nothing written. It shows estimated spend by day, project and model, past calls that match the built-in rules, refused calls by who refused them, and how many places hold a secret-shaped string. Every API message is counted once across sessions, so a forked session is not counted twice. `--share` prints a version to post, built only from totals, public model names and rule descriptions; `--json` prints everything. A `watchdeck report` typed by the model passes without a question, like the other read-only commands.
