@@ -4,6 +4,33 @@
 
 watchdeck shows every Claude Code session on your machine as a live map, every tool call with who decided it, and turns a denial into a rule in one click. Local, private, one binary.
 
+## Try it in a minute
+
+See what Claude Code did on your machine in the last 30 days. This changes no settings, reads your transcripts on this machine only, and sends and saves nothing:
+
+```sh
+brew install Panda-Taps-LLC/tap/watchdeck
+watchdeck report
+```
+
+```text
+Claude Code on this machine, last 30 days (28 Nov 2026 to 27 Dec 2026)
+
+  at least $194.67   402 sessions, 10 projects, 3,084 tool calls, 361M tokens
+  ▄▆▄▃▂▄▄▅▄▃▄▃▆▄▃▄▃▃▃▅▃▄▂▂▄▃▄▃▅█   busiest day 27 Dec, at least $15.44
+
+Calls that match watchdeck's built-in rules
+      11  ask   A download is piped straight into a shell (curl ... | sh).
+      11  ask   A command reads or copies ~/.aws/credentials.
+      10  ask   git push --force (or -f) to main or master.
+```
+
+<sub>Shortened, and from a fixture home with synthetic sessions. The full report also lists spend by project and model, refused calls and possible secrets. Amounts are estimates at API list prices; a subscription is billed differently.</sub>
+
+`watchdeck report --share` prints a version to post, without project names, paths or prompts. Without Homebrew, use the installer below with `| sh -s -- --no-setup`. If the report is all you ran, `brew uninstall watchdeck` leaves nothing behind.
+
+## Install
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Panda-Taps-LLC/watchdeck/main/scripts/install.sh | sh
 ```
@@ -35,7 +62,7 @@ Besides the map and the one-click rule:
 - **Rules that cover every route.** One rule for a path, a domain or a command is written as every rule that reaches it (Claude Code's own rule, a search rule, a shell rule) and removed as one; skill scripts are not covered.
 - **Allow for a while.** Pause one of watchdeck's own rules for an hour or a session, or widen a skill's sandbox for up to eight hours; it ends by itself and never allows what Claude Code refused.
 - **Rule counts and a try box.** Each rule shows how often it fired and when, and you can try a command, a path or a URL against your saved rules before a session does.
-- **Tokens and cost.** Each session shows its tokens and an estimated cost at Anthropic's API list prices as read on 2026-11-26, subagents included; a model the price table does not list shows tokens only. [Guide](docs/GUIDE.md#tokens-and-cost).
+- **Tokens and cost.** Each session shows its tokens and an estimated cost at Anthropic's API list prices as read on 2026-12-27, subagents included; a model the price table does not list shows tokens only. [Guide](docs/GUIDE.md#tokens-and-cost).
 - **Notifications.** A desktop notification when Needs you gains an item, off until you say yes in `setup` or Settings; one fixed sentence and the project's name, never a command, a path or a secret, and at most one a minute. macOS is checked by hand; Linux is untested. [Guide](docs/GUIDE.md#notifications).
 - **Spend budgets.** A cap per session and per day, in dollars at API list prices; a subscription is billed differently, and the caps are in those list-price dollars. A session that reaches one is warned on the way and then stopped: its tool call is refused, its turn ends, and its next prompts are refused until you raise the cap from Home or `watchdeck rules budget`. The hook refuses a budget change the model types in a form it can read; other spellings get an ask or no answer, and a model with unsandboxed shell access can edit the policy file. An estimate that stops runaway spend, not a lock. [Guide](docs/GUIDE.md#budgets).
 
@@ -77,7 +104,7 @@ What the models actually did when told no, in 18 headless sessions on 2026-10-20
 
 ## Privacy
 
-Everything stays on this machine. The dashboard listens on 127.0.0.1 only, behind a token, and there is no telemetry. Transcripts are read read-only: when the dashboard builds its session index over `~/.claude/projects` and when you open a session. Of them, watchdeck keeps only a local search index, and `watchdeck ui --no-transcripts` turns both off. Once you set a spend budget, the hook reads the token counts in transcripts too and keeps model names, message and tool call ids, and token counts, never text; removing the budget stops that. The index, the spend counts and watchdeck's own activity log are files in your state directory, mode 0600.
+Everything stays on this machine. The dashboard listens on 127.0.0.1 only, behind a token, and there is no telemetry. Transcripts are read read-only: when the dashboard builds its session index over `~/.claude/projects`, when you open a session, and when you run `watchdeck report`, which keeps nothing. Of them, watchdeck keeps only a local search index, and `watchdeck ui --no-transcripts` turns both off. Once you set a spend budget, the hook reads the token counts in transcripts too and keeps model names, message and tool call ids, and token counts, never text; removing the budget stops that. The index, the spend counts and watchdeck's own activity log are files in your state directory, mode 0600.
 
 ## Verify a release
 
@@ -97,6 +124,7 @@ A second channel, Rekor plus the workflow identity rather than a second download
 | Command | What it does |
 |---|---|
 | `watchdeck` | Opens the dashboard in your browser, starting it in the background if needed |
+| `watchdeck report` | Your last 30 days: estimated spend, calls the built-in rules match, refusals, possible secrets; needs no setup |
 | `watchdeck setup` | First run: sandbox self-test, recommended rules, the Claude Code settings watchdeck needs; asks before each write |
 | `watchdeck status` | One screen: protection, live sessions, what needs you, the dashboard and the install checks |
 | `watchdeck rules` | Every rule on this machine, strongest first, and one place to add one |

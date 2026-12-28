@@ -1592,7 +1592,7 @@ The items Plan 03 left for this plan (section 9's spec "Carry-forward from Plan 
 
 ### CLI
 
-`watchdeck help` documents six commands: `watchdeck` (on a terminal, the same as `ui --ensure --open`; without one, the usage and exit 3), `setup`, `status`, `rules`, `doctor` and `uninstall`. `watchdeck help advanced` lists the rest, which run as `watchdeck advanced <command>` or bare with the same output and exit codes; `hook` and `run` are not listed but still dispatched, since the rewrite and the sandbox exclusion depend on their exact argv (`TestUsageListsSix`, `TestBareNoTTYUsageExit3`, `TestAdvancedDispatch`, `TestHelpAdvanced`, `TestHookAndRunStillAccepted`). `watchdeck status` prints protection, live and idle sessions, what needs you, whether the dashboard runs and the doctor's checks with one line per warning or failure; `--json` has exactly eight keys; it exits 1 on a failed check unless `--exit-zero`; with the plugin, the sandbox exclusion alone reads Protected (`TestStatusText`, `TestStatusOffSources`, `TestStatusJSON`, `TestStatusExitOnDoctorFail`, `TestStatusPluginProtected`, `TestStatusPluginNoExclusion`). `/watchdeck:status` runs `watchdeck status --plugin --exit-zero`. New forms: `rules set <id> on|off` (`TestRulesSetPackRule` in `cmd/watchdeck`), `rules recommended --decline|--undecline|--all`, `rules reconcile` and `inbox resolve <id> undo`. The bare `watchdeck` terminal branch has no Go test; it was run by hand on 2026-10-19.
+`watchdeck help` documents seven commands: `watchdeck` (on a terminal, the same as `ui --ensure --open`; without one, the usage and exit 3), `report` (since 2026-12-27, section 25), `setup`, `status`, `rules`, `doctor` and `uninstall`. `watchdeck help advanced` lists the rest, which run as `watchdeck advanced <command>` or bare with the same output and exit codes; `hook` and `run` are not listed but still dispatched, since the rewrite and the sandbox exclusion depend on their exact argv (`TestUsageListsSeven`, `TestBareNoTTYUsageExit3`, `TestAdvancedDispatch`, `TestHelpAdvanced`, `TestHookAndRunStillAccepted`). `watchdeck status` prints protection, live and idle sessions, what needs you, whether the dashboard runs and the doctor's checks with one line per warning or failure; `--json` has exactly eight keys; it exits 1 on a failed check unless `--exit-zero`; with the plugin, the sandbox exclusion alone reads Protected (`TestStatusText`, `TestStatusOffSources`, `TestStatusJSON`, `TestStatusExitOnDoctorFail`, `TestStatusPluginProtected`, `TestStatusPluginNoExclusion`). `/watchdeck:status` runs `watchdeck status --plugin --exit-zero`. New forms: `rules set <id> on|off` (`TestRulesSetPackRule` in `cmd/watchdeck`), `rules recommended --decline|--undecline|--all`, `rules reconcile` and `inbox resolve <id> undo`. The bare `watchdeck` terminal branch has no Go test; it was run by hand on 2026-10-19.
 
 ### The hook and watchdeck's own commands
 
@@ -3038,3 +3038,34 @@ Section 23 is what the release adds. The annotated tag `v0.4.0` was pushed on 20
 
 - **`watchdeck doctor --prove` on the owner's install proves nothing yet.** Run on 2026-12-21 against the Homebrew 0.4.0 binary, the sandbox self-test passed, but no watchdeck hooks are registered in that Claude Code configuration, so the registration leg failed and the rewrite, sandbox and read-rule legs did not run.
 - Section 23's list is unchanged: Linux beyond CI, a real asdf or mise install, a python.org framework Python, Safari and a screen reader; and section 21's, above all what an interactive session shows when a budget stops or blocks it.
+
+## 25. `watchdeck report` (2026-12-27; unreleased)
+
+A report on the last days of Claude Code that needs no setup, so a person can see something true about their own sessions before letting watchdeck change any setting. `internal/report` builds it and `cmd/watchdeck/reportcmd.go` prints it.
+
+### What it reads
+
+One pass over the transcripts whose main file changed inside the window (`transcript.ModifiedSince`), on up to eight goroutines, results merged in a fixed order. It uses neither the session index nor the activity log and writes nothing: `TestReportFirstRun` runs it in a home without watchdeck's directories and finds none afterwards. The session index was not usable: it has one total per session, with no days, and a fork copies its parent's messages, so a sum over sessions counts them twice.
+
+- **Spend.** `internal/tally` counts each file; across files a message is counted once per id and model, with its largest reading, on the local day of its first row. The real fork and compaction capture gives Claude Code's own 0.00859823 USD for both sessions together (`TestForkCountsEachMessageOnce`; also `TestWindowEdge`, `TestRepeatedRowsCountOnce`). Tokens without a list price, or rows that may have held tokens and could not be read, turn the total into "at least" (`TestUnpricedModelMakesAFloor`, `TestOddRows`, `TestUnreadableSessionIsReported`). Lines up to 16 MiB are read and files are read whole, so a floor is rarer here than on the Sessions page.
+- **Rule matches.** `hook.PackHits` builds a past call's input as the hook does and evaluates the built-in packs at their defaults, without looking at the disk (`TestRuleMatches`).
+- **Refused calls.** `mapmodel.Refusal` shares `verdictOf` with the session map, so there is one classification. The deny capture gives two by a deny rule, one of them a Read known only by its error text, and one by the auto check (`TestRefusalsOfTheDenyCapture`, `TestRefusalKinds`).
+- **Possible secrets.** `internal/leakscan` over tool results, replies and tool inputs, counted once per pattern, place and tool use.
+
+### `--share`
+
+The shared form is built from a list of what may appear, not by removing names from the full report: numbers, dates, fixed words, built-in rule descriptions, and model ids the price table names. Any other model name is folded into "other models", since it can be private. Possible secrets are left out, so a post does not say that a transcript holds one. `TestShareHoldsNothingFromTranscripts` plants a marker in every field a transcript carries and finds none in the shared form, and the planted token in no form. The estimate and subscription sentence is part of the shared text. In the full report, project paths and model names have unprintable characters replaced (`TestTextFromTranscriptsIsPrintable`).
+
+### Prices read again (2026-12-27)
+
+The pricing page gained Claude Opus 5.6 and Claude Sonnet 5.6, at the prices of 5.5; Opus 5.6 also has a fast row. Both were missing from the table, so v0.4.0 shows tokens only for them and its budgets do not count their spend. Every other row equals the page; the Opus 4.8 fast row stays for the reason in section 21. `TableDate` is 2026-12-27.
+
+### Known limits
+
+1. A session is listed by its main file's modification time, so a transcript whose times were reset (a restored backup) can be missed or read for nothing.
+2. Only what is still on disk is counted.
+3. Projects are the directory a session started in; two directories of one repository are two projects.
+4. A rule match is lexical and says nothing about whether the call ran. Paths are judged as written, so a symlink to a credentials file is not seen, which the hook would see.
+5. The person's own "No" is not counted: how a transcript records it is not verified.
+6. A secret in two tool results counts as two places: matched text is never kept, so equal strings cannot be told.
+7. Everything of the window is held in memory: ids, times and token counts, no text.

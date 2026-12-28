@@ -65,6 +65,7 @@ grep -q "Next: watchdeck setup" "$tmp/out1" || fail "next-step hint missing"
 grep -q "To remove everything later: watchdeck uninstall" "$tmp/out1" || fail "uninstall hint missing"
 grep -q "Not verified against the release signature; add --verify" "$tmp/out1" || fail "no not-verified line without --verify"
 [ ! -e "$CLAUDE_CONFIG_DIR/settings.json" ] || fail "--no-setup wrote settings"
+grep -q "^Try:  watchdeck report " "$tmp/out1" || fail "--no-setup does not name watchdeck report"
 echo "ok: install from a local directory"
 
 # 2. file:// base

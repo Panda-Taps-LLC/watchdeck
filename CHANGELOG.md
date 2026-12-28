@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `watchdeck report`: what Claude Code did on this machine over the last 30 days (`--days N`), with no setup and nothing written. It shows estimated spend by day, project and model, past calls that match the built-in rules, refused calls by who refused them, and how many places hold a secret-shaped string. Every API message is counted once across sessions, so a forked session is not counted twice. `--share` prints a version to post, built only from totals, public model names and rule descriptions; `--json` prints everything. A `watchdeck report` typed by the model passes without a question, like the other read-only commands.
 - The plugin has its own `README.md`: that it needs the `watchdeck` program installed separately, and what each of its parts runs, reads and may change. Plugin version 0.1.2; nothing else in the plugin changed.
+
+### Fixed
+
+- Claude Opus 5.6 and Claude Sonnet 5.6 have a price (list prices read on 2026-12-27). Sessions on them showed tokens without a cost, and a spend budget did not count what they spent.
 
 ## [0.4.0] - 2026-12-21
 
