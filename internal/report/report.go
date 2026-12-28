@@ -108,15 +108,21 @@ type Refused struct {
 	Calls int    `json:"calls"`
 }
 
-// Secret is one kind of secret-shaped string and where it was last seen. It
-// never holds the string.
+// Secret is one kind of secret-shaped string and the sessions that hold
+// one, newest first. It never holds the string.
 type Secret struct {
-	Label       string    `json:"label"`
-	Places      int       `json:"places"`
-	Sessions    int       `json:"sessions"`
-	LastSeen    time.Time `json:"last_seen"`
-	LastProject string    `json:"last_project"`
-	LastSession string    `json:"last_session"`
+	Label    string     `json:"label"`
+	Places   int        `json:"places"`
+	Sessions []Sighting `json:"sessions"`
+}
+
+// Sighting is one session with a secret-shaped string in it. Where lists
+// the kinds of text it was in: prompt, reply, input or result.
+type Sighting struct {
+	Session  string    `json:"session"`
+	Project  string    `json:"project"`
+	LastSeen time.Time `json:"last_seen"`
+	Where    []string  `json:"where"`
 }
 
 // Build reads the window's sessions and adds them up.
@@ -260,7 +266,7 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 			}
 			r.Refused[at].Calls++
 		}
-		here := map[string]bool{}
+		here := map[string]int{} // pattern -> this session's sighting
 		for _, f := range s.findings {
 			k := seenKey{f.pattern, f.where, f.ref}
 			if found[k] {
@@ -275,12 +281,18 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 			}
 			x := &r.Secrets[at]
 			x.Places++
-			if !here[f.pattern] {
-				here[f.pattern] = true
-				x.Sessions++
+			si, ok := here[f.pattern]
+			if !ok {
+				si = len(x.Sessions)
+				here[f.pattern] = si
+				x.Sessions = append(x.Sessions, Sighting{Session: s.id, Project: r.ByProject[pi].Name})
 			}
-			if !f.ts.Before(x.LastSeen) {
-				x.LastSeen, x.LastProject, x.LastSession = f.ts, r.ByProject[pi].Name, s.id
+			g := &x.Sessions[si]
+			if f.ts.After(g.LastSeen) {
+				g.LastSeen = f.ts
+			}
+			if !slices.Contains(g.Where, f.where) {
+				g.Where = append(g.Where, f.where)
 			}
 		}
 	}
@@ -327,7 +339,14 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 		return cmp.Or(cmp.Compare(a.Action, b.Action), cmp.Compare(b.Calls, a.Calls), cmp.Compare(a.Rule, b.Rule))
 	})
 	slices.SortFunc(r.Refused, func(a, b Refused) int { return cmp.Or(cmp.Compare(b.Calls, a.Calls), cmp.Compare(a.By, b.By)) })
-	slices.SortFunc(r.Secrets, func(a, b Secret) int { return cmp.Or(b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.Label, b.Label)) })
+	for i := range r.Secrets {
+		slices.SortFunc(r.Secrets[i].Sessions, func(a, b Sighting) int {
+			return cmp.Or(b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.Session, b.Session))
+		})
+	}
+	slices.SortFunc(r.Secrets, func(a, b Secret) int {
+		return cmp.Or(b.Sessions[0].LastSeen.Compare(a.Sessions[0].LastSeen), cmp.Compare(a.Label, b.Label))
+	})
 }
 
 // safeName is a project path or model name fit to print: unprintable
