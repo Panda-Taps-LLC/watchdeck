@@ -21,7 +21,8 @@ const usage = `usage: watchdeck [command] [args]
              terminal it prints this help
   report     your last 30 days of Claude Code: estimated spend, calls the
              built-in rules match, refusals, possible secrets; needs no setup
-             and writes nothing (--days, --json; --share leaves out names)
+             and writes nothing (--days, --json; --share leaves out names,
+             --share --copy puts that on the clipboard)
   setup      first run: sandbox self-test, skill summary, recommended rules,
              the Claude Code settings watchdeck needs, dashboard autostart;
              asks before each write

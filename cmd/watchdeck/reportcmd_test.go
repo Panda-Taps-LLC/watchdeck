@@ -44,6 +44,39 @@ func TestReportFirstRun(t *testing.T) {
 	}
 }
 
+// --copy puts exactly the shared text on the clipboard, only for a person at a
+// terminal, and says so when it could not.
+func TestReportCopy(t *testing.T) {
+	src := fixtureASrc(t)
+	e := newTestEnv(t)
+	seedFixtureA(t, e, src)
+	oldSet, oldTTY := setClipboard, stdinIsTerminal
+	t.Cleanup(func() { setClipboard, stdinIsTerminal = oldSet, oldTTY })
+	var copied []string
+	var fail error
+	tty := true
+	setClipboard = func(s string) error { copied = append(copied, s); return fail }
+	stdinIsTerminal = func() bool { return tty }
+	args := []string{"--days", "365", "--now", "2026-10-13T12:00:00Z", "--share"}
+	_, share, _ := call(t, reportCmd, args...)
+	if len(copied) != 0 {
+		t.Fatal("--share alone reached the clipboard")
+	}
+	args = append(args, "--copy")
+	code, out, errb := call(t, reportCmd, args...)
+	if code != 0 || out != share || len(copied) != 1 || copied[0] != share || !strings.Contains(errb, "Copied") {
+		t.Errorf("exit %d, copied %q, stderr %q\n%s", code, copied, errb, out)
+	}
+	fail = errNoClipboard
+	if code, out, errb := call(t, reportCmd, args...); code != 1 || out != share || !strings.Contains(errb, "not copied") {
+		t.Errorf("no clipboard: exit %d %q", code, errb)
+	}
+	copied, tty = nil, false
+	if code, out, errb := call(t, reportCmd, args...); code != 1 || out != share || !strings.Contains(errb, "not copied") || len(copied) != 0 {
+		t.Errorf("no terminal: exit %d %q, copied %q", code, errb, copied)
+	}
+}
+
 func TestReportNothingToReport(t *testing.T) {
 	newTestEnv(t)
 	code, out, _ := call(t, reportCmd)
@@ -63,7 +96,7 @@ func TestReportNothingToReport(t *testing.T) {
 
 func TestReportUsageErrors(t *testing.T) {
 	newTestEnv(t)
-	for _, a := range [][]string{{"--days", "0"}, {"--days", "366"}, {"--share", "--json"}, {"--now", "yesterday"}, {"extra"}, {"--nope"}} {
+	for _, a := range [][]string{{"--days", "0"}, {"--days", "366"}, {"--share", "--json"}, {"--copy"}, {"--copy", "--json"}, {"--now", "yesterday"}, {"extra"}, {"--nope"}} {
 		if code, out, errb := call(t, reportCmd, a...); code != 3 || out != "" || errb == "" {
 			t.Errorf("%v: exit %d out %q err %q", a, code, out, errb)
 		}

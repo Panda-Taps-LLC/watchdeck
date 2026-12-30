@@ -168,9 +168,17 @@ async function probeVersion($: Engine, path: string): Promise<WatchdeckBinary> {
 // ---------------------------------------------------------------------------
 // state maintenance
 
+/** What to do when the plugin is there and the program is not. */
+const INSTALL_HINT = 'Run `brew install Panda-Taps-LLC/tap/watchdeck`, then `watchdeck setup`, and start a new session. Without Homebrew: github.com/Panda-Taps-LLC/watchdeck#install'
+
 async function statusText($: Engine): Promise<string> {
   const binary = await read($, binaryAtom)
-  if (binary.state === 'missing') return 'watchdeck: binary not found (hook inactive)'
+  if (binary.state === 'missing') {
+    // a program that is there but did not answer needs another fix than none at all
+    return binary.path
+      ? `watchdeck is inactive: ${binary.path} did not run. Try it in a terminal, or install it again`
+      : `watchdeck is inactive: program not found. ${INSTALL_HINT}`
+  }
   const nodes = await read($, nodesAtom)
   const counts = countsOf(nodes)
   const runs = nodes.filter(n => n.kind === 'call' && n.skills.length > 0).length

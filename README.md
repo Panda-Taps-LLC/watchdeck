@@ -15,7 +15,7 @@ watchdeck report
 
 <sub>A rendering of the command's real output on a fixture home with synthetic sessions, without its closing lines. Amounts are estimates at API list prices; a subscription is billed differently.</sub>
 
-`watchdeck report --share` prints a version to post, without project names, paths or prompts. Without Homebrew, use the installer below with `| sh -s -- --no-setup`. If the report is all you ran, `brew uninstall watchdeck` leaves nothing behind.
+`watchdeck report --share` prints a version to post, without project names, paths or prompts; add `--copy` to put it on the clipboard. Without Homebrew, use the installer below with `| sh -s -- --no-setup`. If the report is all you ran, `brew uninstall watchdeck` leaves nothing behind.
 
 ## Install
 
