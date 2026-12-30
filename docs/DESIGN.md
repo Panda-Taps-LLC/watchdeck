@@ -3113,7 +3113,7 @@ Section 25 is what the release adds. The annotated tag `v0.5.0` was pushed on 20
 
 ### For the 0.5.1 tag (2026-12-30 UTC)
 
-Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.5.0 and AFTER at c512af4, the release commit before these numbers were added (darwin arm64, Go 1.27.2, 200 spawns a row). The Mac was in use, with a 1-minute load average of 5 to 13. Times in ms:
+Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.5.0 and AFTER at the release commit, before these numbers were added (darwin arm64, Go 1.27.2, 200 spawns a row). The Mac was in use, with a 1-minute load average of 5 to 13. Times in ms:
 
 | | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
