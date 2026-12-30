@@ -3108,4 +3108,18 @@ Section 25 is what the release adds. The annotated tag `v0.5.0` was pushed on 20
 - **`report --share --copy`.** The clipboard gets the bytes `--share` prints (`TestReportCopy`). The clipboard program is run by absolute path from `/usr/bin`, never through PATH (`TestClipboardArgv`, `TestPipeTo`). A model-typed `watchdeck report` passes without a question because it only reads, so `--copy` refuses without a terminal on standard input; the command guard is unchanged. A model that gives the command a terminal of its own (`script`, or `</dev/ptmx`) gets past this; what it can then copy is the shared text only.
 - **Feedback.** The full report ends with the address of the issues page; the shared one does not (`TestFeedbackLine`).
 - **By hand, 2026-12-30:** in a fixture home on Linux under Xvfb, `xclip` gave back the shared text byte for byte, also after the terminal that copied it had closed (the clipboard program gets its own session for that; without it the clipboard was empty). Without a terminal and without a display it said "not copied" and exited 1; so it does with nothing to share (`TestReportNothingToReport`).
-- **Not verified:** `pbcopy` on a Mac, `wl-copy`, `xsel`. The tests use stand-ins, so no run touches a real clipboard.
+- **On a Mac, 2026-12-30** (macOS 27.2.1): with synthetic sessions, what `pbcopy` left on the clipboard equalled the `--share` output.
+- **Not verified:** `wl-copy`, and `xsel` run by watchdeck. The tests use stand-ins, so no test touches a real clipboard.
+
+### For the 0.5.1 tag (2026-12-30 UTC)
+
+Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.5.0 and AFTER at c512af4, the release commit before these numbers were added (darwin arm64, Go 1.27.2, 200 spawns a row). The Mac was in use, with a 1-minute load average of 5 to 13. Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.5.0 → now | 6.74 → 6.89 (+0.15) | 6.33 → 5.60 (−0.73) | 5.62 → 5.61 (−0.01) |
+| No-opinion p95, v0.5.0 → now | 7.54 → 7.63 (+0.09) | 7.16 → 6.61 (−0.55) | 6.70 → 6.56 (−0.14) |
+
+Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary grew 80 bytes. No module package has init work.
+
+`watchdeck doctor --prove` with this build passed all five checks in a temporary home with its hooks installed. On that Mac's own install, v0.5.0, it exits 1: the hooks were never registered there, so the registration check fails, the rewrite, sandbox and read rule checks do not run, and only the shadow check passes. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.
