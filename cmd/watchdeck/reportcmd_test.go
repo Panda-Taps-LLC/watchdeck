@@ -44,7 +44,7 @@ func TestReportFirstRun(t *testing.T) {
 	}
 }
 
-// --copy puts exactly the shared text on the clipboard, only for a person at a
+// --copy puts exactly the shared text on the clipboard, only from a
 // terminal, and says so when it could not.
 func TestReportCopy(t *testing.T) {
 	src := fixtureASrc(t)

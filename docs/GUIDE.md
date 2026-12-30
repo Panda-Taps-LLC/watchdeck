@@ -330,10 +330,10 @@ Added in v0.5.0. `watchdeck report` prints what Claude Code did on this machine 
 |---|---|
 | `--days N` | The last N days, today included (1 to 365, default 30). Only what is still on disk can be read |
 | `--share` | A version to post: totals, a bar per day, models on the public price list and rule descriptions. No project, path, session, prompt or other model name, and nothing about possible secrets |
-| `--share --copy` | Prints the same version and puts it on the clipboard, replacing what is there. It needs a terminal, and on Linux `wl-copy`, `xclip` or `xsel` in `/usr/bin` |
+| `--share --copy` | Since v0.5.1. Prints the same version and puts it on the clipboard, replacing what is there. It needs a terminal, and on Linux a display (so not over plain SSH) and `wl-copy` (Wayland), `xclip` or `xsel` (X11) in `/usr/bin` |
 | `--json` | Everything, for scripts. It holds project paths and session ids; do not post it |
 
-Details, tests and limits: [`DESIGN.md`](DESIGN.md), section 25.
+Details, tests and limits: [`DESIGN.md`](DESIGN.md), section 25; `--copy` is in section 28.
 
 ## Notifications
 
@@ -630,6 +630,7 @@ Start with `watchdeck doctor` (`/watchdeck:status` runs it inside a session); it
 - **v0.3.0 (2026-12-17):** spend budgets, per session and per day ([Budgets](#budgets)).
 - **v0.4.0 (2026-12-21):** `allow --exec`, like items grouped in Needs you, and `watchdeck diff` ([When a skill changes](#when-a-skill-changes)).
 - **v0.5.0 (2026-12-28):** `watchdeck report` ([The report](#the-report)) and list prices for Claude Opus 5.6 and Sonnet 5.6.
+- **v0.5.1 (2026-12-30):** `watchdeck report --share --copy`, a report that ends with what to do next, and a plugin that says how to install the missing program.
 - **Later:** `watchdeck diff` shown in the dashboard and run for you when a skill's hash changes, proxy-based domain allow-lists, `localhost` on Linux, manifests contributed for the most-installed public skills, session-state heuristics for copy-then-run; `infer` (Python AST, JS/TS, shell) and a declared-versus-actual report per skill.
 
 ## Development

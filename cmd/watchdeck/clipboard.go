@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -12,7 +13,7 @@ import (
 )
 
 // errNoClipboard means this machine has no clipboard program watchdeck knows.
-var errNoClipboard = errors.New("no clipboard program found (macOS has pbcopy; on Linux install wl-clipboard, xclip or xsel)")
+var errNoClipboard = errors.New("no clipboard program found (macOS has pbcopy; on Linux install wl-clipboard for Wayland, or xclip or xsel for X11)")
 
 // errNoDisplay means a Linux session without a desktop, such as one over SSH:
 // installing a clipboard program would not help.
@@ -82,5 +83,9 @@ func pipeTo(argv []string, text string) error {
 		// it outlives the terminal, else closing the window empties it
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	}
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		// most often a display that is named but gone, in an old tmux session
+		return fmt.Errorf("%s could not reach the clipboard (%w); select the text above instead", argv[0], err)
+	}
+	return nil
 }
