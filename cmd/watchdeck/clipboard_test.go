@@ -40,6 +40,19 @@ func TestClipboardArgv(t *testing.T) {
 	}
 }
 
+func TestWhyNoClipboard(t *testing.T) {
+	none := func(string) string { return "" }
+	x11 := func(k string) string {
+		if k == "DISPLAY" {
+			return ":0"
+		}
+		return ""
+	}
+	if whyNoClipboard("linux", none) != errNoDisplay || whyNoClipboard("linux", x11) != errNoClipboard || whyNoClipboard("darwin", none) != errNoClipboard {
+		t.Error("the wrong reason for a missing clipboard")
+	}
+}
+
 // The text reaches the program byte for byte, and its failure is reported.
 // A stand-in is used: no test touches the real clipboard.
 func TestPipeTo(t *testing.T) {

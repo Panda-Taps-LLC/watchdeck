@@ -602,7 +602,7 @@ Start with `watchdeck doctor` (`/watchdeck:status` runs it inside a session); it
 
 **Typing a letter on the band does nothing.** Band keys are digits, from an empty prompt: `1` grant, `2` open the dashboard, `3` fix. While a denial is pending, a digit typed as the first character of a prompt presses the band key. (From the mod API's documented key rules and the plugin's tests; not yet checked in an interactive session.)
 
-**The status line says "watchdeck is inactive: program not found".** The plugin needs the `watchdeck` program: install it, run `watchdeck setup` and start a new session ([Install](#install-set-up-uninstall)). The plugin looks for `watchdeck` on PATH, then in `~/.local/share/watchdeck/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Without it the hooks do nothing and Bash is never blocked.
+**The status line says "watchdeck is inactive".** With "did not run", the program at the path it names is there but failed: run `watchdeck version` in a terminal to see why, or install it again. With "program not found", the plugin needs the `watchdeck` program: install it, run `watchdeck setup` and start a new session ([Install](#install-set-up-uninstall)). The plugin looks for `watchdeck` on PATH, then in `~/.local/share/watchdeck/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Without it the hooks do nothing and Bash is never blocked.
 
 **Where is the activity log?** `watchdeck paths` prints it, with every other location. `watchdeck activity` shows the newest records; `--summary` counts them.
 

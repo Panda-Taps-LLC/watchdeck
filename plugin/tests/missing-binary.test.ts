@@ -95,7 +95,7 @@ test('2 with the binary gone since the band was drawn: a toast, no throw, nothin
   gone = true
   const before = w.runs.length
   await band.press({ key: 'band-open' })
-  expect(w.toasts.at(-1)).toBe('watchdeck: binary not found')
+  expect(w.toasts.at(-1)).toBe('watchdeck: program not found')
   expect(w.runs.length).toBe(before)
   await band.unmount()
 })

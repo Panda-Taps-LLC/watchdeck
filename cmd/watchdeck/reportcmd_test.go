@@ -89,6 +89,9 @@ func TestReportNothingToReport(t *testing.T) {
 	if _, out, _ := call(t, reportCmd, "--share"); out != "No Claude Code sessions in the last 30 days.\n" {
 		t.Errorf("--share: %q", out)
 	}
+	if code, _, errb := call(t, reportCmd, "--share", "--copy"); code != 1 || !strings.Contains(errb, "not copied") {
+		t.Errorf("--copy with nothing to share: exit %d %q", code, errb)
+	}
 	if _, out, _ := call(t, reportCmd); strings.Contains(out, "\x1b") || !strings.Contains(out, "?[31mred") {
 		t.Errorf("escape: %q", out)
 	}

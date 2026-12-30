@@ -24,11 +24,11 @@ transcripts read-only, and sends and saves nothing.
 --share prints a version made to be posted: no project, path, session or
 prompt, only totals, model names on the public price list and rule
 descriptions. It leaves possible secrets out. --share --copy also puts that
-version on the clipboard, replacing what is there; it needs a terminal, so
-only you can do it. --json is the full report, with project paths and session
-ids.
-Exit 0 on success, also when there is nothing to report; 1 when --copy could
-not copy; 2 when the transcripts cannot be listed; 3 usage.
+version on the clipboard, replacing what is there; it needs a terminal, which
+a command Claude types normally does not have. --json is the full report, with
+project paths and session ids.
+Exit 0 on success, also when there is nothing to report; 1 when --copy copied
+nothing; 2 when the transcripts cannot be listed; 3 usage.
 
 `
 
@@ -112,13 +112,17 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 		if r.Partial {
 			fmt.Fprintln(stdout, "Some session files there could not be read.")
 		}
+		if *toCopy {
+			fmt.Fprintln(stderr, "\nwatchdeck report: not copied: there is nothing to share")
+			return 1
+		}
 	case *share:
 		var b bytes.Buffer
 		r.WriteShare(&b)
 		fmt.Fprint(stdout, b.String())
 		if *toCopy {
 			// A report the model types passes without a question because it
-			// only reads, so the clipboard is left to a person at a terminal.
+			// only reads, so the clipboard is meant for a person at a terminal.
 			if !stdinIsTerminal() {
 				fmt.Fprintln(stderr, "\nwatchdeck report: not copied: --copy needs a terminal")
 				return 1

@@ -14,6 +14,10 @@ import (
 // errNoClipboard means this machine has no clipboard program watchdeck knows.
 var errNoClipboard = errors.New("no clipboard program found (macOS has pbcopy; on Linux install wl-clipboard, xclip or xsel)")
 
+// errNoDisplay means a Linux session without a desktop, such as one over SSH:
+// installing a clipboard program would not help.
+var errNoDisplay = errors.New("this session has no display (over SSH, for example), so it has no clipboard; select the text above instead")
+
 // clipboardArgv picks the system's clipboard program, by absolute path from a
 // system directory, never through PATH: a project can put a directory there.
 // On Linux a program counts only when the display it talks to is named in the
@@ -49,9 +53,16 @@ func copyToClipboard(text string) error {
 		return err == nil && fi.Mode().IsRegular()
 	})
 	if argv == nil {
-		return errNoClipboard
+		return whyNoClipboard(runtime.GOOS, os.Getenv)
 	}
 	return pipeTo(argv, text)
+}
+
+func whyNoClipboard(goos string, env func(string) string) error {
+	if goos == "linux" && env("WAYLAND_DISPLAY") == "" && env("DISPLAY") == "" {
+		return errNoDisplay
+	}
+	return errNoClipboard
 }
 
 // pipeTo runs argv with text on its standard input. Its output is not read:

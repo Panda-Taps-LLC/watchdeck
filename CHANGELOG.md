@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `watchdeck report --share --copy` also puts the version to post on the clipboard, with `pbcopy` on macOS and `wl-copy`, `xclip` or `xsel` on Linux. It needs a terminal, so a report the model types cannot replace what you copied. Exit 1 when it could not copy; the text is printed either way.
+- `watchdeck report --share --copy` also puts the version to post on the clipboard, with `pbcopy` on macOS and `wl-copy`, `xclip` or `xsel` on Linux. It needs a terminal, which a command the model types normally does not have. Exit 1 when nothing was copied, with the reason; the text is printed either way.
 
 ### Changed
 

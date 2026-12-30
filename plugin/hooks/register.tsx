@@ -502,7 +502,7 @@ async function grantFromCard($: Engine, toolUseId: string | null): Promise<void>
   }
   const binary = await read($, binaryAtom)
   if (binary.state !== 'ok' || !binary.path) {
-    toast($, 'watchdeck: binary not found; nothing can be granted from here')
+    toast($, 'watchdeck: program not found; nothing can be granted from here')
     return
   }
   let card = await read($, cardAtom)
@@ -526,7 +526,7 @@ async function grantFromCard($: Engine, toolUseId: string | null): Promise<void>
 async function openDashboard($: Engine): Promise<void> {
   const binary = await read($, binaryAtom)
   if (binary.state !== 'ok' || !binary.path) {
-    toast($, 'watchdeck: binary not found')
+    toast($, 'watchdeck: program not found')
     return
   }
   try {
@@ -555,7 +555,7 @@ async function openDashboard($: Engine): Promise<void> {
 async function fixExclusion($: Engine): Promise<void> {
   const binary = await read($, binaryAtom)
   if (binary.state !== 'ok' || !binary.path) {
-    toast($, 'watchdeck: binary not found; nothing can be fixed from here')
+    toast($, 'watchdeck: program not found; nothing can be fixed from here')
     return
   }
   const argv = [binary.path, 'setup', '--exclusion-only', '--yes', '--plugin']
