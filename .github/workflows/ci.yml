@@ -110,6 +110,9 @@ jobs:
           bwrap --ro-bind / / --dev /dev --proc /proc --unshare-net -- /bin/true && echo "bwrap ok"
       - name: Installer test
         run: sh scripts/test-install.sh
+      - name: Linux check test
+        if: runner.os == 'Linux'
+        run: sh scripts/test-linux-check.sh
       - name: Release scripts test
         run: sh scripts/test-release-scripts.sh
       - name: Budget e2e script test

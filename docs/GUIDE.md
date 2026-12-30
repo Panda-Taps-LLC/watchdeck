@@ -537,6 +537,15 @@ Limits:
 | Linux | bubblewrap (`bwrap`) | CI on `ubuntu-24.04` only. Not yet run on a developer's machine. |
 | Windows | none | Not built: since the session lifecycle and `safeio` (M5, 2026-10-13) the binary does not compile for Windows (`O_NOFOLLOW`, `flock`); releases are macOS and Linux only |
 
+**Help test Linux.** If you use Linux on your own computer, this script installs the latest release in a throwaway home and checks setup, the sandbox, `doctor --prove`, `report` and uninstall. It takes a few seconds, needs bubblewrap and python3 but no sudo and no Claude Code, and does not touch your own settings or sessions:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/Panda-Taps-LLC/watchdeck/main/scripts/linux-check.sh
+sh linux-check.sh
+```
+
+Paste what it prints into [an issue](https://github.com/Panda-Taps-LLC/watchdeck/issues), whether it passes or fails. It sends nothing itself, and the result leaves out your user name, home and host name. On a desktop, `--clipboard` also tests `report --share --copy`; that replaces what is on your clipboard. It does not test notifications, the dashboard or a live Claude Code session.
+
 Linux is weaker than macOS, and `run` prints a warning for each gap: `exec` allow-lists are not enforced; `network: localhost` is treated as `none` because an unprivileged network namespace has no usable loopback; deny patterns such as `**/.env` cannot be hidden, only literal paths can.
 
 ## What this does not do

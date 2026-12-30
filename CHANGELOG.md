@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/linux-check.sh` tests a release on a real Linux machine, in a throwaway home, and prints a result to paste into an issue. The guide's platform section says how to run it.
+
 ### Changed
 
 - The plugin is ready for Anthropic's plugin directory: an icon (the dashboard's own mark), links to the guide, the issues page and the privacy section, and a declaration that it reaches no host itself. Its `README.md` has the plugin install line, three things to try and where to get help. Plugin version 0.1.4.
