@@ -67,7 +67,7 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 ### Plugin instead of hooks in settings
 
-`claude --plugin-dir <repo>/plugin` loads the Claude Code plugin today (hooks, slash commands, the band above the prompt). It registers the hooks itself, so do not also register them from settings: that would run them twice. It cannot set Claude Code's `sandbox.excludedCommands`: if Claude Code's own Bash sandbox is on, add `"watchdeck run *"` there yourself (or run `watchdeck setup --plugin`, which adds only that), or every skill run exits 126. A marketplace install comes when the repository is public.
+`claude --plugin-dir <repo>/plugin` loads the Claude Code plugin today (hooks, slash commands, the band above the prompt). It registers the hooks itself, so do not also register them from settings: that would run them twice. It cannot set Claude Code's `sandbox.excludedCommands`: if Claude Code's own Bash sandbox is on, add `"watchdeck run *"` there yourself (or run `watchdeck setup --plugin`, which adds only that), or every skill run exits 126.
 
 ## How it works
 
