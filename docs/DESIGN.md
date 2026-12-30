@@ -3123,3 +3123,27 @@ Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.5.0 and AFTER 
 Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary grew 80 bytes. No module package has init work.
 
 `watchdeck doctor --prove` with this build passed all five checks in a temporary home with its hooks installed. On that Mac's own install, v0.5.0, it exits 1: the hooks were never registered there, so the registration check fails, the rewrite, sandbox and read rule checks do not run, and only the shadow check passes. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.
+
+## 29. The v0.5.1 release (2026-12-30)
+
+Sections 27 and 28 are what the release adds. The annotated tag `v0.5.1` was pushed on 2026-12-30 UTC at the dated commit, after the `ci` run on that commit was green (run 52679013951). The release workflow ran green (run 52680381678) and left a draft with ten assets. `scripts/verify-release.sh v0.5.1 --draft` on a Mac: PASS (the cosign bundle over `checksums.txt`, four attestations, eight sha256 lines). The draft was published on 2026-12-30 at 04:40 UTC, and the same check passed on the published release. The formula in the tap names v0.5.1, and each of its four sha256 lines is in the published `checksums.txt`.
+
+The public installer, in a throwaway `HOME`, gave a binary that prints `watchdeck 0.5.1`, on a Mac and on Linux (Ubuntu, in a container). On the Mac, `report --share --copy` with that binary worked. The plugin install line, run as `claude plugin install watchdeck --marketplace Panda-Taps-LLC/watchdeck` with an empty Claude Code config on Linux (Claude Code 2.1.358), exited 0 and listed plugin 0.1.3 as enabled.
+
+### Not verified at this release
+
+- `watchdeck doctor --prove` on a real install (section 28).
+- `brew install` or `brew upgrade` with the new formula.
+- The installed plugin in an interactive session, the new status line included.
+
+## 30. The plugin for Anthropic's directory (2026-12-30; unreleased, plugin 0.1.4)
+
+Read against the directory's pre-submission checklist and its software policy. `plugin.json` gains the icon, the listing's links and `network.hosts`, which is empty: the plugin's own code reaches no host. The icon is the dashboard's brand mark on its gradient, drawn at 1024 by 1024 pixels. The plugin's README has the install line, three uses and the support links the policy asks for.
+
+What a reviewer is likely to stop at, and why it stays:
+
+- **`hooks/hook.sh` uses shell variables and command substitutions.** The checklist holds that for a person to read when the plugin is a subfolder. They are what keeps a copy of `watchdeck` planted under the project or the temp directory from being run.
+- **watchdeck reads Claude Code's session files.** The policy limits software that takes data from chat history. The reading is done by the separate program, on the machine, and nothing is sent; whether that satisfies the policy is Anthropic's call.
+- **The band's `3: fix` adds `watchdeck run *` to `sandbox.excludedCommands`.** That command brings its own sandbox, and nothing changes without the person's key press and confirm.
+
+Not verified: the developer portal's own validation, which only a signed-in submitter can run.

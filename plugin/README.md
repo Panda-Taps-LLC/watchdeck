@@ -16,7 +16,21 @@ curl -fsSL https://raw.githubusercontent.com/Panda-Taps-LLC/watchdeck/main/scrip
 
 Releases are signed and attested; the installer can check both before it installs anything (`--verify`). Source, docs and release notes: https://github.com/Panda-Taps-LLC/watchdeck.
 
-Without the program the plugin does nothing: its hook exits at once with no answer, so no tool call is blocked by an incomplete install.
+Then install the plugin, inside Claude Code, and start a new session:
+
+```
+/plugin install watchdeck --marketplace Panda-Taps-LLC/watchdeck
+```
+
+macOS and Linux only. Without the program the plugin does nothing: its hook exits at once with no answer, so no tool call is blocked by an incomplete install, and the status line says what to install.
+
+## Try it
+
+1. Type `/watchdeck:status`. You see whether this machine is protected, how many items need you, and the fix for anything that is wrong.
+2. Type `/watchdeck:open`. The dashboard opens in your browser with your live sessions and what each one was allowed or refused.
+3. Ask Claude "What are my installed skills allowed to do?" It runs `watchdeck audit` and explains each skill's scripts and permissions.
+
+To see a refusal without touching your own setup, run `watchdeck demo` in a terminal. It runs a test skill in a throwaway directory, where the sandbox refuses its network request.
 
 ## What the plugin runs
 
@@ -32,7 +46,13 @@ Without the program the plugin does nothing: its hook exits at once with no answ
 
 ## Data
 
-watchdeck reads Claude Code's session files and its own logs on your machine. It sends nothing to any service, and the dashboard listens on your machine's loopback address only. Its logs and index stay until you remove them with `watchdeck uninstall --purge`.
+watchdeck reads Claude Code's session files and its own logs on your machine. It sends nothing to any service, and the dashboard listens on your machine's loopback address only. What it keeps of a session is a local search index, and token counts when you set a spend budget; `watchdeck ui --no-transcripts` turns transcript reading off in the dashboard. Its logs and index stay until you remove them with `watchdeck uninstall --purge`.
+
+## Help
+
+- [Troubleshooting](https://github.com/Panda-Taps-LLC/watchdeck/blob/main/docs/GUIDE.md#troubleshooting), or run `watchdeck doctor` in a terminal.
+- Questions and bugs: https://github.com/Panda-Taps-LLC/watchdeck/issues
+- Security reports: https://github.com/Panda-Taps-LLC/watchdeck/blob/main/SECURITY.md
 
 ## License
 
