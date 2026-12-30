@@ -38,7 +38,7 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 `setup` tests the sandbox, offers the recommended rules and adds the Claude Code settings watchdeck needs, asking before each write. `watchdeck uninstall` removes all of it in one confirmed step.
 
-**Status:** v0.5.0, 2026-12-28. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
+**Status:** v0.5.1, 2026-12-30. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
 
 ## What it does
 

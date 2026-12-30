@@ -3096,16 +3096,30 @@ Section 25 is what the release adds. The annotated tag `v0.5.0` was pushed on 20
 - The fixes after the review of the report, and the later change that names several sessions per kind of key, had no second review.
 - Neither install route was run by hand on Linux; CI runs the installer's tests there. Section 24's list is otherwise unchanged.
 
-## 27. After v0.5.0: the report's ending, its picture, and a weekly price check (2026-12-28; unreleased)
+## 27. After v0.5.0: the report's ending, its picture, and a weekly price check (2026-12-28; released in v0.5.1)
 
 - **The ending leads to setup.** The report closes with the number of calls that match a rule that asks, the most frequent such rule, and `watchdeck setup` first among the next steps. Calls are counted, not matches, so one that matches two rules is one, and calls that are only noted are left out; without any, the line speaks of risky calls in general (`TestClosingLeadsToSetup`). It does not look at whether watchdeck is already set up: the report reads transcripts only.
 - **The picture.** `docs/images/report.png` comes from the program's own output in a fixture home (`scripts/report-image.sh`, `docs/images/README.md`). It leaves out the closing lines, so it is true of v0.5.0 too, but for the width of the amounts column.
 - **Weekly price check.** `.github/workflows/prices.yml` reads Anthropic's pricing page every Monday and compares its two price tables with `internal/pricing` (`TestLivePricingPage`, skipped without the page, so `go test ./...` stays off the network). A model the table does not price, a different price, or a page that changed its form fails the run; a model only the table has does not, since old usage still needs its price. `TestComparePage` breaks a saved sample in thirteen ways and sees each one. Run by hand on 2026-12-28, the page and the table are equal, and the same check against v0.4.0's table names Opus 5.6 and Sonnet 5.6, the two models that release missed. The workflow itself has not run on GitHub yet: a schedule starts only once the file is on `main`. GitHub turns a schedule off after 60 days without activity in a public repository, and sends its notifications to whoever last changed the schedule line.
 
-## 28. First run: the missing program, a report to paste, and feedback (2026-12-30; unreleased)
+## 28. First run: the missing program, a report to paste, and feedback (2026-12-30; released in v0.5.1)
 
 - **Plugin without the program.** The status line names the install command, `watchdeck setup` and a new session, since the program is looked for at session start. A program that is there but does not answer `version` gets another sentence with its path (`plugin/tests/missing-binary.test.ts`).
 - **`report --share --copy`.** The clipboard gets the bytes `--share` prints (`TestReportCopy`). The clipboard program is run by absolute path from `/usr/bin`, never through PATH (`TestClipboardArgv`, `TestPipeTo`). A model-typed `watchdeck report` passes without a question because it only reads, so `--copy` refuses without a terminal on standard input; the command guard is unchanged. A model that gives the command a terminal of its own (`script`, or `</dev/ptmx`) gets past this; what it can then copy is the shared text only.
 - **Feedback.** The full report ends with the address of the issues page; the shared one does not (`TestFeedbackLine`).
 - **By hand, 2026-12-30:** in a fixture home on Linux under Xvfb, `xclip` gave back the shared text byte for byte, also after the terminal that copied it had closed (the clipboard program gets its own session for that; without it the clipboard was empty). Without a terminal and without a display it said "not copied" and exited 1; so it does with nothing to share (`TestReportNothingToReport`).
-- **Not verified:** `pbcopy` on a Mac, `wl-copy`, `xsel`. The tests use stand-ins, so no run touches a real clipboard.
+- **On a Mac, 2026-12-30** (macOS 27.2.1): with synthetic sessions, what `pbcopy` left on the clipboard equalled the `--share` output.
+- **Not verified:** `wl-copy`, and `xsel` run by watchdeck. The tests use stand-ins, so no test touches a real clipboard.
+
+### For the 0.5.1 tag (2026-12-30 UTC)
+
+Three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.5.0 and AFTER at the release commit, before these numbers were added (darwin arm64, Go 1.27.2, 200 spawns a row). The Mac was in use, with a 1-minute load average of 5 to 13. Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.5.0 → now | 6.74 → 6.89 (+0.15) | 6.33 → 5.60 (−0.73) | 5.62 → 5.61 (−0.01) |
+| No-opinion p95, v0.5.0 → now | 7.54 → 7.63 (+0.09) | 7.16 → 6.61 (−0.55) | 6.70 → 6.56 (−0.14) |
+
+Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary grew 80 bytes. No module package has init work.
+
+`watchdeck doctor --prove` with this build passed all five checks in a temporary home with its hooks installed. On that Mac's own install, v0.5.0, it exits 1: the hooks were never registered there, so the registration check fails, the rewrite, sandbox and read rule checks do not run, and only the shadow check passes. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.

@@ -64,7 +64,7 @@ func TestPipeTo(t *testing.T) {
 	if b, err := os.ReadFile(out); err != nil || string(b) != text {
 		t.Errorf("got %q (%v)", b, err)
 	}
-	if err := pipeTo([]string{"/bin/sh", "-c", "exit 1"}, text); err == nil {
-		t.Error("a failing program was not reported")
+	if err := pipeTo([]string{"/bin/sh", "-c", "exit 1"}, text); err == nil || !strings.Contains(err.Error(), "/bin/sh could not reach the clipboard") {
+		t.Errorf("a failing program was reported as %v", err)
 	}
 }
