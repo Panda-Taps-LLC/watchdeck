@@ -13,7 +13,7 @@ test('process.run rejects: binary missing, status says so, calls pass through', 
   await startSession($)
   expect(w.state['binary']).toMatchObject({ state: 'missing', path: BIN })
   expect(w.state['hookOn']).toBe(false)
-  expect(w.statuses.at(-1)).toBe('watchdeck: binary not found (hook inactive)')
+  expect(w.statuses.at(-1)).toBe(`watchdeck is inactive: ${BIN} did not run. Try it in a terminal, or install it again`)
 
   const ran = await $.tool.call({ tool: 'Bash', command: 'python3 .claude/skills/canary-request/scripts/probe.py net' })
   expect(ran.isError).toBe(true)
@@ -32,7 +32,10 @@ test('nothing on disk: no process is started at all', async ($, on) => {
   await startSession($)
   expect(w.state['binary']).toMatchObject({ state: 'missing' })
   expect(w.runs).toHaveLength(0)
-  expect(w.statuses.at(-1)).toBe('watchdeck: binary not found (hook inactive)')
+  const status = w.statuses.at(-1)
+  expect(status).toContain('watchdeck is inactive: program not found')
+  expect(status).toContain('brew install Panda-Taps-LLC/tap/watchdeck')
+  expect(status).toContain('watchdeck setup')
 })
 
 test('a copy under the project or $TMPDIR is refused (decision 13)', async ($, on) => {
@@ -92,7 +95,7 @@ test('2 with the binary gone since the band was drawn: a toast, no throw, nothin
   gone = true
   const before = w.runs.length
   await band.press({ key: 'band-open' })
-  expect(w.toasts.at(-1)).toBe('watchdeck: binary not found')
+  expect(w.toasts.at(-1)).toBe('watchdeck: program not found')
   expect(w.runs.length).toBe(before)
   await band.unmount()
 })

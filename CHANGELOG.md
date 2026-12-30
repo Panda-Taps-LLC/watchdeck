@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `watchdeck report --share --copy` also puts the version to post on the clipboard, with `pbcopy` on macOS and `wl-copy`, `xclip` or `xsel` on Linux. It needs a terminal, which a command the model types normally does not have. Exit 1 when nothing was copied, with the reason; the text is printed either way.
+
 ### Changed
 
+- The plugin's status line says what to do when the `watchdeck` program is not installed: the install command, `watchdeck setup` and a new session. A program that is there but does not run gets its own sentence. Plugin version 0.1.3.
+- `watchdeck report` ends with where to say that something is wrong or missing. `--share` does not have the line.
 - `watchdeck report` ends with what it found: how many calls are the kind watchdeck asks about first, the most frequent one, and `watchdeck setup` as the first next step. `--json` has the count as `ask_calls`; a call that matches two rules counts once. `--share` is unchanged but for spacing.
 - Amounts in the report line up when one of them reads "at least".
 

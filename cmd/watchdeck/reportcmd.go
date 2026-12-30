@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/report"
 )
 
-const reportUsage = `usage: watchdeck report [--days N] [--share | --json]
+const reportUsage = `usage: watchdeck report [--days N] [--share [--copy] | --json]
 
 What Claude Code did on this machine over the last N days (30 unless you say
 otherwise, today included): estimated spend at API list prices by day, project
@@ -22,12 +23,21 @@ transcripts read-only, and sends and saves nothing.
 
 --share prints a version made to be posted: no project, path, session or
 prompt, only totals, model names on the public price list and rule
-descriptions. It leaves possible secrets out. --json is the full report, with
+descriptions. It leaves possible secrets out. --share --copy also puts that
+version on the clipboard, replacing what is there; it needs a terminal, which
+a command Claude types normally does not have. --json is the full report, with
 project paths and session ids.
-Exit 0 on success, also when there is nothing to report; 2 when the
-transcripts cannot be listed; 3 usage.
+Exit 0 on success, also when there is nothing to report; 1 when --copy copied
+nothing; 2 when the transcripts cannot be listed; 3 usage.
 
 `
+
+// setClipboard and stdinIsTerminal are what --copy needs from the machine;
+// tests replace them.
+var (
+	setClipboard    = copyToClipboard
+	stdinIsTerminal = func() bool { return isTerminal(os.Stdin.Fd()) }
+)
 
 func cmdReport(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
@@ -38,6 +48,7 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 	}
 	days := fs.Int("days", 30, "how many days, today included (1 to 365)")
 	share := fs.Bool("share", false, "a version without names or paths, made to be posted")
+	toCopy := fs.Bool("copy", false, "with --share: also put it on the clipboard")
 	asJSON := fs.Bool("json", false, "machine-readable output, with project paths and session ids")
 	at := fs.String("now", "", "count back from this RFC3339 time instead of now")
 	if err := fs.Parse(args); err != nil {
@@ -53,6 +64,10 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 	}
 	if *share && *asJSON {
 		fmt.Fprintln(stderr, "watchdeck report: --share and --json are exclusive (--json names projects)")
+		return 3
+	}
+	if *toCopy && !*share {
+		fmt.Fprintln(stderr, "watchdeck report: --copy goes with --share (the full report names projects)")
 		return 3
 	}
 	now := time.Now()
@@ -97,8 +112,27 @@ func cmdReport(args []string, stdout, stderr io.Writer) int {
 		if r.Partial {
 			fmt.Fprintln(stdout, "Some session files there could not be read.")
 		}
+		if *toCopy {
+			fmt.Fprintln(stderr, "\nwatchdeck report: not copied: there is nothing to share")
+			return 1
+		}
 	case *share:
-		r.WriteShare(stdout)
+		var b bytes.Buffer
+		r.WriteShare(&b)
+		fmt.Fprint(stdout, b.String())
+		if *toCopy {
+			// A report the model types passes without a question because it
+			// only reads, so the clipboard is meant for a person at a terminal.
+			if !stdinIsTerminal() {
+				fmt.Fprintln(stderr, "\nwatchdeck report: not copied: --copy needs a terminal")
+				return 1
+			}
+			if err := setClipboard(b.String()); err != nil {
+				fmt.Fprintln(stderr, "\nwatchdeck report: not copied:", err)
+				return 1
+			}
+			fmt.Fprintln(stderr, "\nCopied to the clipboard.")
+		}
 	default:
 		r.WriteText(stdout)
 	}

@@ -168,9 +168,17 @@ async function probeVersion($: Engine, path: string): Promise<WatchdeckBinary> {
 // ---------------------------------------------------------------------------
 // state maintenance
 
+/** What to do when the plugin is there and the program is not. */
+const INSTALL_HINT = 'Run `brew install Panda-Taps-LLC/tap/watchdeck`, then `watchdeck setup`, and start a new session. Without Homebrew: github.com/Panda-Taps-LLC/watchdeck#install'
+
 async function statusText($: Engine): Promise<string> {
   const binary = await read($, binaryAtom)
-  if (binary.state === 'missing') return 'watchdeck: binary not found (hook inactive)'
+  if (binary.state === 'missing') {
+    // a program that is there but did not answer needs another fix than none at all
+    return binary.path
+      ? `watchdeck is inactive: ${binary.path} did not run. Try it in a terminal, or install it again`
+      : `watchdeck is inactive: program not found. ${INSTALL_HINT}`
+  }
   const nodes = await read($, nodesAtom)
   const counts = countsOf(nodes)
   const runs = nodes.filter(n => n.kind === 'call' && n.skills.length > 0).length
@@ -494,7 +502,7 @@ async function grantFromCard($: Engine, toolUseId: string | null): Promise<void>
   }
   const binary = await read($, binaryAtom)
   if (binary.state !== 'ok' || !binary.path) {
-    toast($, 'watchdeck: binary not found; nothing can be granted from here')
+    toast($, 'watchdeck: program not found; nothing can be granted from here')
     return
   }
   let card = await read($, cardAtom)
@@ -518,7 +526,7 @@ async function grantFromCard($: Engine, toolUseId: string | null): Promise<void>
 async function openDashboard($: Engine): Promise<void> {
   const binary = await read($, binaryAtom)
   if (binary.state !== 'ok' || !binary.path) {
-    toast($, 'watchdeck: binary not found')
+    toast($, 'watchdeck: program not found')
     return
   }
   try {
@@ -547,7 +555,7 @@ async function openDashboard($: Engine): Promise<void> {
 async function fixExclusion($: Engine): Promise<void> {
   const binary = await read($, binaryAtom)
   if (binary.state !== 'ok' || !binary.path) {
-    toast($, 'watchdeck: binary not found; nothing can be fixed from here')
+    toast($, 'watchdeck: program not found; nothing can be fixed from here')
     return
   }
   const argv = [binary.path, 'setup', '--exclusion-only', '--yes', '--plugin']

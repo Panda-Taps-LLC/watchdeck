@@ -14,6 +14,10 @@ import (
 // Home is where a shared report points.
 const Home = "https://github.com/Panda-Taps-LLC/watchdeck"
 
+// Issues is where a person can say what is wrong or missing: watchdeck sends
+// nothing by itself, so this is the only way to hear of it.
+const Issues = Home + "/issues"
+
 const (
 	maxProjects = 8
 	maxModels   = 8
@@ -74,8 +78,9 @@ func (r *Report) WriteText(w io.Writer) {
 		setup = "be asked next time; it asks before changing anything"
 	}
 	p("\nNext:  watchdeck setup            %s\n", setup)
-	p("       watchdeck report --share   the same numbers without names or paths\n")
+	p("       watchdeck report --share   the same numbers without names or paths (--copy: to the clipboard)\n")
 	p("       watchdeck                  every session, live, in your browser\n")
+	p("\nSomething wrong or missing? %s\n", Issues)
 }
 
 // WriteShare prints the version made to be posted. It is built only from

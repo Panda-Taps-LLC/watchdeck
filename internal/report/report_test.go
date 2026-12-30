@@ -133,6 +133,14 @@ func TestUnpricedModelMakesAFloor(t *testing.T) {
 	}
 }
 
+// The full report says where to send feedback; the one to post does not.
+func TestFeedbackLine(t *testing.T) {
+	full, share := both(&Report{})
+	if !strings.HasSuffix(full, Issues+"\n") || strings.Contains(share, Issues) {
+		t.Errorf("feedback line:\n%s\n%s", full, share)
+	}
+}
+
 func both(r *Report) (full, share string) {
 	var a, b bytes.Buffer
 	r.WriteText(&a)
