@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
 ### Added
 
 - The dashboard shows what changed in a skill since you accepted it. Rules, Skill changes has a card per changed skill that opens with its access: whether this version gets more now, asks for more, or neither. Below are the same facts as `watchdeck diff`, from the same comparison: what a run gets, what it asks for, what your grant refuses, scan findings and files. Home lists changed skills, and Rules and a skill's own page link to the card. Accept records a skill as it is now, after a confirm; nothing is recorded when the skill changed since the page read it. Accepting grants nothing.

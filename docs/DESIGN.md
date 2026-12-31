@@ -3136,7 +3136,7 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 - `brew install` or `brew upgrade` with the new formula.
 - The installed plugin in an interactive session, the new status line included.
 
-## 30. The plugin for Anthropic's directory (2026-12-30; unreleased, plugin 0.1.4)
+## 30. The plugin for Anthropic's directory (2026-12-30; released in v0.6.0, plugin 0.1.4)
 
 Read against the directory's pre-submission checklist and its software policy. `plugin.json` gains the icon, the listing's links and `network.hosts`, which is empty: the plugin's own code reaches no host. The icon is the dashboard's brand mark on its gradient, drawn at 1024 by 1024 pixels. The plugin's README has the install line, three uses and the support links the policy asks for.
 
@@ -3148,7 +3148,7 @@ What a reviewer is likely to stop at, and why it stays:
 
 Not verified: the developer portal's own validation, which only a signed-in submitter can run.
 
-## 31. Skill changes in the dashboard (2026-12-31; unreleased)
+## 31. Skill changes in the dashboard (2026-12-31; released in v0.6.0)
 
 `watchdeck diff` (section 23) on a page, `#/rules/changes`, with a section on Home and a line on Rules and on the skill's own page.
 
@@ -3158,4 +3158,24 @@ Not verified: the developer portal's own validation, which only a signed-in subm
 - **Skill text.** The page builds text nodes only (`TestChangesPageUsesText`), and the server passes every string from a skill or a record through `manifest.Printable`, since a text node still obeys bidi overrides (`TestSkillChangesCleansText`).
 - **Cost.** A comparison reads every file of every skill, so one runs at a time, Home asks on opening and once a minute while visible, and nothing is cached. Lists are cut at 500 with a count of the rest (`TestSkillChangesCapsLists`).
 
-What to know: a program that holds the dashboard's token can accept a skill, as it can already change a grant. Checked by hand in Chrome on Linux on made-up skills, light, dark and at 390 px wide: a file named as an `<img onerror>` tag shows as text, a skill edited while the confirm was open is refused, and axe finds nothing on the new page. Not tested: a real plugin update, Safari, and a home with hundreds of large skills.
+What to know: a program that holds the dashboard's token can accept a skill, as it can already change a grant. Checked by hand in Chrome on Linux on made-up skills, light, dark and at 390 px wide: a file named as an `<img onerror>` tag shows as text, a skill edited while the confirm was open is refused, and axe finds nothing on the new page. Not tested: Safari itself (see the tag's checks below).
+
+### For the 0.6.0 tag (2026-12-31 UTC)
+
+A minor version, because it adds a page to the dashboard and two routes. Checked on Linux with the code this release tags:
+
+- **A real plugin update.** Claude Code 2.1.358 updated a small test plugin from a local marketplace, in a throwaway home. The new version's directory was matched to the accepted record; Home named the skill, and its card showed the changed file and the wider network request as asked for but not granted. Accept on the page cleared it, and `watchdeck diff --strict` then exited 0.
+- **How long a comparison takes.** 40 skills of 80 KB each: 0.18 s. 300 skills with 515 MB of Python between them: 27 s of one CPU core, with other routes still answering at once. At that size an open, visible Home keeps a core busy for almost half of every minute. The time follows the bytes read, so a few MB is not noticeable. Nothing backs off yet.
+
+On a Mac (macOS 27.2.1, arm64, Go 1.27.2), three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.5.1 and AFTER at the release commit, before these numbers were added. The Mac was very busy, with a 1-minute load average of 24 to 99, so the p95 of run 2 says little. Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.5.1 → now | 5.80 → 5.63 (−0.17) | 6.87 → 6.92 (+0.05) | 6.02 → 6.11 (+0.09) |
+| No-opinion p95, v0.5.1 → now | 7.08 → 6.20 (−0.88) | 13.35 → 7.81 (−5.54) | 7.21 → 7.40 (+0.19) |
+
+Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary grew 66,624 bytes. No module package has init work.
+
+`watchdeck doctor --prove` with this build passed all five checks in a temporary home with its hooks installed. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.
+
+The Skill changes page worked in WebKit 18.5 on that Mac with made-up skills, wide in light and narrow in dark: Accept cleared three changed skills, `watchdeck diff --strict` then exited 0, and a skill edited while the confirm was open was refused with nothing recorded. That is Safari's engine in an older version, not Safari: Safari 27.2 was not tested, because it refuses automation unless a setting is turned on.
