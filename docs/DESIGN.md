@@ -3192,3 +3192,29 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 - `watchdeck doctor --prove` on a real install (section 31).
 - `brew install` or `brew upgrade` with the new formula.
 - The installed plugin in an interactive session.
+
+## 33. Ubuntu's restriction on user namespaces (2026-12-31; released in v0.6.1)
+
+Ubuntu 24.04 and later let a program create a user namespace only under an AppArmor rule that allows it (`kernel.apparmor_restrict_unprivileged_userns`). bubblewrap needs one. The rule for it, `bwrap-userns-restrict`, is in the default install since 25.04 and only an optional extra on 24.04, so there the sandbox cannot start. v0.6.0 also stopped at the self-test and changed nothing, but gave a wrong reason: that a write and a connect were not denied, when neither had been tried.
+
+- **What is recognised.** `bwrapBlocked` (`internal/runner/blocked.go`) reads bubblewrap's own error and the kernel setting. Only a refused namespace with the setting on is called Ubuntu's restriction (`TestBwrapBlockedByUbuntu`); any other start failure shows bubblewrap's error and gives no Ubuntu advice (`TestBwrapBlockedOtherwise`).
+- **What is printed.** `setup` prints commands that load that one rule and never runs them; `doctor` names the cause and points to `setup`; no settings are written (`TestSetupAndDoctorExplainABlockedSandbox`). A rule that is there but not loaded, or Claude Code's own rule for bubblewrap, is loaded instead of adding a second one. Installing the whole `apparmor-profiles` package would load rules for unrelated programs.
+- **The conflict.** The rule can stop Claude Code's own Bash sandbox from starting (reported on 26.04, [anthropics/claude-code#87680](https://github.com/anthropics/claude-code/issues/87680)). `setup` says to read the guide first; the guide gives the wider rule from Claude Code's documentation as the alternative on 24.04.
+- **Verified how.** The CI job `ubuntu-userns` (`scripts/test-ubuntu-userns.sh`) turns the restriction on, checks the message, runs the printed commands, and checks that `setup` and `demo` then work while another program still gets no user namespace. It passed on GitHub's Ubuntu 24.04 and 26.04 machines on 2026-12-31.
+
+Not tested: a person's own Ubuntu computer, a desktop install, 25.04 and 25.10 (read from their packages only), Claude Code's sandbox beside this rule, and the guide's alternative with watchdeck.
+
+### For the 0.6.1 tag (2026-12-31 UTC)
+
+A patch version: `setup`, `doctor` and `demo` explain a failure better, and there is no new command, flag, page or route. The hook's own code is unchanged since v0.6.0.
+
+On a Mac (macOS 27.2.1, arm64, Go 1.27.2), three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.6.0 and AFTER at the release commit, before these numbers were added. The Mac was in use, with a 1-minute load average of 8 to 10. Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.6.0 → now | 5.42 → 5.29 (−0.13) | 5.57 → 5.48 (−0.09) | 7.31 → 7.30 (−0.01) |
+| No-opinion p95, v0.6.0 → now | 6.17 → 5.97 (−0.20) | 5.99 → 5.92 (−0.07) | 8.49 → 8.59 (+0.10) |
+
+Every run is under the 8 ms gate for the median and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary is the same size, 12,660,450 bytes. No module package has init work.
+
+In a temporary home on that Mac, `watchdeck setup --yes` with this build passed its self-test, and `watchdeck doctor --prove` passed all five checks. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.
