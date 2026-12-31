@@ -7,6 +7,8 @@
 //      "Turn it on" button that installs into the user settings through
 //      write.js (GET /api/enforce for the confirmation) when nothing of
 //      watchdeck's is there yet, else a link to Settings (canInstall).
+//      Skill changes follows it, only when a skill differs from what was
+//      accepted (GET /api/skill-changes, on mount and once a minute).
 //   2. Needs you: GET /api/needs items, one cell of rows. A row is one
 //      sentence (COPY.home.need.sentence, the item's what in mono), one
 //      muted line (who decided, when) and one filled button
@@ -40,6 +42,7 @@ import { writeWithConfirm, cancelled } from "./write.js";
 import { liveCard } from "./sessions.js";
 import { timelineHash } from "./map.js";
 import { skillHash } from "./shared.js";
+import { CHANGES, changesHash } from "./changes.js";
 import { needRows, withoutNeeds, rowIDs, projName, projectNames } from "./needrows.js";
 
 const C = COPY.home;
@@ -48,6 +51,9 @@ const POLL_MS = 15000;
 const NUDGE_MS = 300;
 const FADE_MS = 300;
 const UNDO_MS = 8000;
+// Comparing reads every file of every skill, so it is asked for less often.
+const CHANGES_MS = 60000;
+const CHANGES_SHOWN = 3;
 const LIVE_LIMIT = 12;
 const RECENT_LIMIT = 12;
 const NEEDS = "/api/needs";
@@ -167,11 +173,12 @@ function homePage() {
   let root = null;
   let unsub = null;
   let timer = null;
+  let changesTimer = null;
   let nudgeTimer = null;
   let installing = false;
   let sheet = null; // the open decision sheet: {finish}
   const n = {}; // nodes
-  const seq = { needs: 0, live: 0, recent: 0, budget: 0 };
+  const seq = { changes: 0, needs: 0, live: 0, recent: 0, budget: 0 };
   const data = {
     needs: null, // GET /api/needs body
     needsError: null,
@@ -181,6 +188,7 @@ function homePage() {
     liveError: null,
     recent: null,
     recentError: null,
+    changed: [], // skills that differ from what was accepted, worst first (GET /api/skill-changes)
     recommended: 0, // recommended rules not installed and not declined
     budget: null, // GET /api/budget body (today's figure), or null
     busy: new Set(), // item ids with a write in flight
@@ -267,6 +275,49 @@ function homePage() {
       data.budget = null; // the figure is extra: a failure shows nothing
     }
     renderToday();
+  }
+
+  /** loadChanges(): the changed skills; a failure keeps what is shown (the section is extra). */
+  async function loadChanges() {
+    const my = ++seq.changes;
+    try {
+      const body = await api.get(CHANGES);
+      if (!root || my !== seq.changes) return;
+      data.changed = ((body && body.skills) || []).filter((x) => x.status === "changed");
+    } catch (_) {
+      return;
+    }
+    renderChanges();
+    renderSentence();
+  }
+
+  /** renderChanges(): the Skill changes section, hidden when no skill changed. */
+  function renderChanges() {
+    if (!n.changes || keepFocus(n.changesBody)) return;
+    const list = data.changed;
+    n.changes.hidden = !list.length;
+    const more = list.length - CHANGES_SHOWN;
+    replace(
+      n.changesBody,
+      h(
+        "ul",
+        { class: "home-needs card" },
+        list.slice(0, CHANGES_SHOWN).map((x) =>
+          h(
+            "li",
+            { class: "home-need" },
+            h(
+              "div",
+              { class: "need-text" },
+              h("p", { class: "need-sentence" }, h("span", { class: "mono need-what" }, x.name), C.changeSentence),
+              h("p", { class: "need-meta" }, COPY.rules.changes.short[x.verdict] || ""),
+            ),
+            h("a", { class: "btn small need-decide", href: changesHash(x.id), "aria-label": C.changeButtonLabel(x.name) }, C.changeButton),
+          ),
+        ),
+      ),
+      more > 0 ? h("a", { class: "btn link small", href: changesHash() }, C.changesMore(more)) : null,
+    );
   }
 
   /** loadRules(): once per mount; counts recommended rules still to add. */
@@ -886,7 +937,7 @@ function homePage() {
       replace(n.sentence, h("p", { class: "home-sentence muted" }, C.checking), n.today);
       return;
     }
-    const kids = [h("p", { class: "home-sentence" }, C.sentence({ protection, live: data.liveTotal, needs: (data.needs && data.needs.count) || 0 }))];
+    const kids = [h("p", { class: "home-sentence" }, C.sentence({ protection, live: data.liveTotal, needs: (data.needs && data.needs.count) || 0, changed: data.changed.length }))];
     if (canInstall(st)) {
       kids.push(h("button", { type: "button", class: "btn", disabled: installing, on: { click: install } }, C.turnOn));
     } else if (protection === "observing") {
@@ -1080,6 +1131,9 @@ function homePage() {
   function build() {
     n.sentence = h("div", { class: "row home-lead", "aria-live": "polite" });
     n.today = h("span", { class: "home-today" }); // kept across renderSentence's rebuilds
+    n.changesBody = h("div", { class: "home-body" });
+    n.changes = section("home-changes-h", C.changesHeading, null, n.changesBody);
+    n.changes.hidden = true;
     n.needsCount = h("span", { class: "home-count", "aria-live": "polite" });
     n.needsLink = h("span", { class: "home-rec" });
     n.needsBody = h("div", { class: "home-body" });
@@ -1088,6 +1142,7 @@ function homePage() {
     replace(
       root,
       h("div", { class: "page-head" }, h("h1", { class: "sr" }, C.heading), n.sentence),
+      n.changes,
       section("home-needs-h", [C.needsHeading, " ", n.needsCount], [h("span", { class: "grow" }), n.needsLink], n.needsBody),
       section("home-live-h", C.liveHeading, null, n.liveBody),
       section("home-recent-h", C.recentHeading, null, n.recentBody),
@@ -1118,7 +1173,11 @@ function homePage() {
       timer = setInterval(() => {
         if (!document.hidden) reloadAll();
       }, POLL_MS);
+      changesTimer = setInterval(() => {
+        if (!document.hidden) loadChanges();
+      }, CHANGES_MS);
       reloadAll();
+      loadChanges();
       loadRules();
     },
     unmount() {
@@ -1126,6 +1185,7 @@ function homePage() {
       if (unsub) unsub();
       unsub = null;
       clearInterval(timer);
+      clearInterval(changesTimer);
       clearTimeout(nudgeTimer);
       nudged.clear();
       timer = null;
@@ -1134,6 +1194,7 @@ function homePage() {
       data.busy.clear();
       data.leaving.clear();
       data.budget = null;
+      data.changed = [];
     },
   };
 }

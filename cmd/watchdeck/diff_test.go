@@ -127,7 +127,7 @@ func TestDiff(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rep); code != 0 || err != nil {
 		t.Fatalf("--json: exit %d, %v\n%s", code, err, out)
 	}
-	if rep.Totals != (diffTotals{Skills: 1, Changed: 1}) || len(rep.Skills) != 1 || rep.Skills[0].Status != skilldiff.Changed || len(rep.Skills[0].Files) != 3 || len(rep.Skills[0].Effective) != 2 {
+	if rep.Totals != (skilldiff.Totals{Skills: 1, Changed: 1}) || len(rep.Skills) != 1 || rep.Skills[0].Status != skilldiff.Changed || len(rep.Skills[0].Files) != 3 || len(rep.Skills[0].Effective) != 2 {
 		t.Errorf("--json report = %+v", rep)
 	}
 
@@ -277,7 +277,7 @@ func TestDiffAcceptRefusesChangeWhileDeciding(t *testing.T) {
 	}
 	cwd, _ := os.Getwd()
 	items, code := collectDiff(hp, skills.Roots{Home: hp.Home, Cwd: cwd}, paths.ProjectRoot(cwd, hp.Home), nil, io.Discard)
-	if code != 0 || len(items) != 1 || items[0].result.Status != skilldiff.New {
+	if code != 0 || len(items) != 1 || items[0].Result.Status != skilldiff.New {
 		t.Fatalf("collect: %d %+v", code, items)
 	}
 	var out, errb bytes.Buffer

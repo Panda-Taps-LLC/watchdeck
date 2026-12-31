@@ -34,7 +34,7 @@ gitignored. Chromium is the only browser used.
 ## Run
 
 ```
-scripts/walk.sh                          # the 17-row route walk
+scripts/walk.sh                          # the 18-row route walk
 scripts/walk.sh --keep                   # keep the temp dir for a look
 scripts/walk.sh --keys --axe             # plus the keyboard and axe passes
 scripts/walk.sh --screenshots /var/tmp/shots \

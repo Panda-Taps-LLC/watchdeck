@@ -134,3 +134,7 @@
 @media (prefers-reduced-motion: reduce) {
   .page-home .home-need { transition: none; }
 }
+
+/* ---- Skill changes: shown only when a skill changed ---- */
+.page-home .home-section[hidden] { display: none; }
+.page-home a.need-decide { text-decoration: none; }

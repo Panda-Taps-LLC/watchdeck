@@ -227,6 +227,7 @@ const (
 	purposeRules    = "rules"
 	purposeNeeds    = "needs"
 	purposeBudget   = "budget"
+	purposeChanges  = "changes"
 )
 
 // issueNonce mints a nonce for purpose, first pruning expired ones and

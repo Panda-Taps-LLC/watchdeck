@@ -3147,3 +3147,15 @@ What a reviewer is likely to stop at, and why it stays:
 - **The band's `3: fix` adds `watchdeck run *` to `sandbox.excludedCommands`.** That command brings its own sandbox, and nothing changes without the person's key press and confirm.
 
 Not verified: the developer portal's own validation, which only a signed-in submitter can run.
+
+## 31. Skill changes in the dashboard (2026-12-31; unreleased)
+
+`watchdeck diff` (section 23) on a page, `#/rules/changes`, with a section on Home and a line on Rules and on the skill's own page.
+
+- **One comparison.** `skilldiff.Check` reads a skill, loads its record and compares them; `cmdDiff` and `internal/ui/api_changes.go` both call it, with the same discovery roots and overrides, so the two cannot disagree. The hook does not call it.
+- **Routes.** `GET /api/skill-changes[?project=][&nonce=1]` answers every skill's `Result`, an id (the record's file name, a hash that holds no path), the totals and, for a changed skill, a `verdict`: `gets_more` (a `+` in what a run gets), `broken` (the manifest does not parse), `asks_more` (a `+` in the request only), `unknown` (the accepted request cannot be read back), `finds_more` (a `+` scan line) or `other`. `POST /api/skill-changes/accept` takes `{nonce, skills: [{id, hash}]}`, the hash being the fingerprint the page showed. Without `nonce=1` no confirmation is minted, so Home's poll evicts none.
+- **What is accepted is what was shown.** The POST reads every named skill again; one that is gone, cannot be compared or has another fingerprint is a 409 and nothing is recorded for any of them. What is saved is that second read (`TestSkillChangesAcceptRefuses`). A write that fails part way says how many were recorded.
+- **Skill text.** The page builds text nodes only (`TestChangesPageUsesText`), and the server passes every string from a skill or a record through `manifest.Printable`, since a text node still obeys bidi overrides (`TestSkillChangesCleansText`).
+- **Cost.** A comparison reads every file of every skill, so one runs at a time, Home asks on opening and once a minute while visible, and nothing is cached. Lists are cut at 500 with a count of the rest (`TestSkillChangesCapsLists`).
+
+What to know: a program that holds the dashboard's token can accept a skill, as it can already change a grant. Checked by hand in Chrome on Linux on made-up skills, light, dark and at 390 px wide: a file named as an `<img onerror>` tag shows as text, a skill edited while the confirm was open is refused, and axe finds nothing on the new page. Not tested: a real plugin update, Safari, and a home with hundreds of large skills.

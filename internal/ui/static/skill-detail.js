@@ -8,6 +8,7 @@
 // postGrant.
 import { api, store, fmt, h, icon, toast, replace } from "./app.js";
 import { COPY } from "./copy.js";
+import { CHANGES, changesHash } from "./changes.js";
 import { skillPath, shellArg, hasScripts, ungrantedOf, viewLines, tildify, predictCommand, askToEdit, confirmGrant, postGrant, recordLabel, segControl, switchControl } from "./shared.js";
 
 const D = COPY.rules.detail;
@@ -79,6 +80,7 @@ export function mountSkillDetail(root, name) {
   let selected = name;
   let detail = null; // GET /api/skills/{name}: {row, override, defaults, manifestText, parseError?}
   let detailError = null;
+  let changedID = null; // set when the skill differs from what was accepted (GET /api/skill-changes)
   let echo = null; // last allowCommand echo {cmd, path, changed}
   let showAllHits = false;
   let showManifest = false;
@@ -120,6 +122,23 @@ export function mountSkillDetail(root, name) {
       detailError = e.status === 404 ? D.noSkill(want) : e.message;
     }
     render();
+  }
+
+  /** loadChange(): whether this skill changed since it was accepted; a failure shows nothing. */
+  async function loadChange() {
+    const want = selected;
+    changedID = null;
+    if (want === "*") return;
+    try {
+      const c = await api.get(CHANGES);
+      if (!alive || want !== selected) return;
+      const it = (c.skills || []).find((x) => x.name === want && x.status === "changed");
+      if (!it) return;
+      changedID = it.id;
+      render();
+    } catch (_) {
+      /* the line is extra */
+    }
   }
 
   /** Confirm, then post. Resolves false when the dialog was cancelled (nothing posted). */
@@ -452,6 +471,7 @@ export function mountSkillDetail(root, name) {
           !scripts ? h("p", { class: "src mt6" }, D.proseOnly) : null,
         ),
         detailError ? h("div", { class: "banner deny" }, detailError) : null,
+        changedID ? h("div", { class: "banner" }, COPY.rules.changes.thisChanged + " ", h("a", { href: changesHash(changedID) }, COPY.rules.changes.see)) : null,
         scripts ? h("div", null, h("p", { class: "lbl" }, D.flowTitle), flowStrip(r)) : null,
         scripts ? askBox(r) : null,
         scripts ? grantControls(r.name, r.grant || {}, ungrantedOf(r)) : null,
@@ -525,6 +545,7 @@ export function mountSkillDetail(root, name) {
   });
   if (!store.skills) store.refreshSkills().catch(() => {});
   load();
+  loadChange();
 
   return {
     update(n) {
@@ -538,6 +559,7 @@ export function mountSkillDetail(root, name) {
       addingPath = false;
       addDraft = "";
       load();
+      loadChange();
     },
     unmount() {
       alive = false;

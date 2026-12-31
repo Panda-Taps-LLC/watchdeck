@@ -2,7 +2,8 @@
 // machine, in the rulebook's five groups (GET /api/rules), with the
 // Recommended block on top while any recommended rule is missing, and two
 // drill-ins: "#/rules/skill/<name>" (skill-detail.js; "*" is the defaults
-// for every skill) and "#/rules/mcp/<name>" (read-only). "#/rules/budget"
+// for every skill) and "#/rules/mcp/<name>" (read-only).
+// "#/rules/changes[/<id>]" is Skill changes (changes.js). "#/rules/budget"
 // (Home's link on today's spend) is the list with focus on the Spend budget
 // group once it shows.
 //
@@ -48,6 +49,7 @@ import { api, registerPage, store, fmt, h, el, icon, toast, replace } from "./ap
 import { COPY, groupTitle, ownerLabel, enforcementLabel, scopeLabel, setHome, tildify, dollars } from "./copy.js";
 import { writeWithConfirm, cancelled } from "./write.js";
 import { mountSkillDetail } from "./skill-detail.js";
+import { mountChanges, CHANGES, changesHash } from "./changes.js";
 import { hasScripts, postRulePreview, postTry, skillHash } from "./shared.js";
 
 const C = COPY.rules;
@@ -117,7 +119,7 @@ function mcpHref(name) {
 
 function rulesPage() {
   let root = null;
-  let view = null; // "list" | "skill" | "mcp"
+  let view = null; // "list" | "skill" | "mcp" | "changes"
   let viewName = null;
   let book = null; // GET /api/rules
   let bookError = null;
@@ -130,6 +132,7 @@ function rulesPage() {
   let gen = 0; // bumps on every view change; late answers for an old view are dropped
   let sheet = null; // {finish(focus)} while the Add rule sheet is open
   let renderPending = false; // a list render waited for the sheet to close
+  let changes = null; // GET /api/skill-changes totals, or null (not loaded, or it failed: no line)
   let stats = null; // GET /api/rules/stats, or null (not loaded, or it failed: no chips)
   let shell = null; // {head, body, input, result}: the list view's kept head and the body renders fill
   let trySeq = 0; // bumps on every try; a late answer for an older one is dropped
@@ -169,6 +172,28 @@ function rulesPage() {
     }
     if (view === "list") renderList();
     if (view === "mcp") renderMCP();
+  }
+
+  /** loadChanges(): how many skills differ from what was accepted; a failure leaves no line. */
+  async function loadChanges() {
+    const g = gen;
+    try {
+      const c = await api.get(CHANGES);
+      if (g !== gen) return;
+      changes = c.totals;
+    } catch (_) {
+      if (g !== gen) return;
+      changes = null;
+    }
+    if (view === "list") renderList();
+  }
+
+  /** changesLine(): the way to Skill changes, a banner when a skill changed. */
+  function changesLine() {
+    const S = C.changes;
+    if (!changes || !changes.skills) return null;
+    const [text, link] = changes.changed ? [S.linkChanged(changes.changed), S.see] : changes.new ? [S.linkNew(changes.new), S.seeNew] : [S.linkNone, S.seeAll];
+    return h("p", { class: changes.changed ? "banner rules-changes" : "src rules-changes" }, text + " ", h("a", { href: changesHash() }, link));
   }
 
   /** loadStats(): the rule counts; a failure leaves no chips and no caption (the counts are extra). */
@@ -1212,7 +1237,7 @@ function rulesPage() {
     // The budget's heading keeps focus across a render (the page's loads land
     // one by one); #/rules/budget gives it focus once the budget is in.
     const headFocused = !!document.activeElement && document.activeElement.id === "rules-g-budget";
-    replace(sh.body, statsCaption(), ...noticeBlock(), tempBlock(), recommendedBlock(), ...groups, budgetBlock());
+    replace(sh.body, changesLine(), statsCaption(), ...noticeBlock(), tempBlock(), recommendedBlock(), ...groups, budgetBlock());
     if (headFocused || (budgetAsked && (budget || budgetError))) {
       budgetAsked = false;
       focusBudgetHead();
@@ -1749,10 +1774,10 @@ function rulesPage() {
 
   function show(params) {
     const [kind, name] = params.segments || [];
-    const nextView = kind === "skill" && name ? "skill" : kind === "mcp" && name ? "mcp" : "list";
-    if (nextView === "skill" && view === "skill" && detail) {
+    const nextView = kind === "skill" && name ? "skill" : kind === "mcp" && name ? "mcp" : kind === "changes" ? "changes" : "list";
+    if (((nextView === "skill" && view === "skill") || (nextView === "changes" && view === "changes")) && detail) {
       viewName = name;
-      detail.update(name);
+      detail.update(name || null);
       return;
     }
     gen++;
@@ -1766,12 +1791,17 @@ function rulesPage() {
     } else if (view === "mcp") {
       renderMCP();
       loadMCP();
+    } else if (view === "changes") {
+      const host = h("div", { class: "rules-drill" });
+      replace(root, backLink(), host);
+      detail = mountChanges(host, viewName);
     } else {
       renderList();
       loadBook();
       loadMCP();
       loadStats();
       loadBudget();
+      loadChanges();
       if (!store.skills) store.refreshSkills().catch(() => {});
     }
   }
@@ -1808,6 +1838,7 @@ function rulesPage() {
       book = null;
       mcp = null;
       stats = null;
+      changes = null;
       budget = null;
       budgetError = null;
       budgetAsked = false;

@@ -136,6 +136,10 @@ type Server struct {
 	skillsMu    sync.Mutex
 	skillsCache map[string][]byte // encoded /api/skills body per cwd; absent = rebuild on next GET
 
+	// changesMu lets one comparison of the installed skills with their
+	// records run at a time (api_changes.go): it reads every file of them.
+	changesMu sync.Mutex
+
 	// stats is GET /api/rules/stats's fold of the activity log, by offset
 	// (api_stats.go, Plan 08 Task 4).
 	stats statsFold
@@ -171,6 +175,7 @@ type (
 	mcpRouter      interface{ mcpRoutes() []route }
 	statsRouter    interface{ statsRoutes() []route }
 	tryRouter      interface{ tryRoutes() []route }
+	changesRouter  interface{ changesRoutes() []route }
 )
 
 // Init-free: everything below is a constant. Package-level maps, errors.New
@@ -245,6 +250,9 @@ func New(o Options) (*Server, error) {
 	}
 	if m, ok := any(s).(budgetRouter); ok {
 		routes = append(routes, m.budgetRoutes()...)
+	}
+	if m, ok := any(s).(changesRouter); ok {
+		routes = append(routes, m.changesRoutes()...)
 	}
 	keys := make([]string, 0, len(o.Routes))
 	for k := range o.Routes {
