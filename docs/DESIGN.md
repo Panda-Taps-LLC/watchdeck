@@ -3179,3 +3179,16 @@ Every run is under the 8 ms gate and inside the acceptance (+1 ms median, +2 ms 
 `watchdeck doctor --prove` with this build passed all five checks in a temporary home with its hooks installed. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.
 
 The Skill changes page worked in WebKit 18.5 on that Mac with made-up skills, wide in light and narrow in dark: Accept cleared three changed skills, `watchdeck diff --strict` then exited 0, and a skill edited while the confirm was open was refused with nothing recorded. That is Safari's engine in an older version, not Safari: Safari 27.2 was not tested, because it refuses automation unless a setting is turned on.
+
+## 32. The v0.6.0 release (2026-12-31)
+
+Sections 30 and 31 are what the release adds. The annotated tag `v0.6.0` was pushed on 2026-12-31 UTC at the dated commit, after the `ci` run on that commit was green (run 52907334751). The release workflow ran green (run 52907894686) and left a draft with ten assets. `scripts/verify-release.sh v0.6.0 --draft` on a Mac: PASS (the cosign bundle over `checksums.txt`, four attestations, eight sha256 lines). The draft was published on 2026-12-31 at 05:23 UTC, and the same check passed on the published release. The formula in the tap names v0.6.0, and each of its four sha256 lines is in the published `checksums.txt`.
+
+The public installer, in a throwaway `HOME`, gave a binary that prints `watchdeck 0.6.0`, on a Mac and on Linux (Ubuntu, in a container). The plugin install line, run as `claude plugin install watchdeck --marketplace Panda-Taps-LLC/watchdeck` with an empty Claude Code config on Linux (Claude Code 2.1.358), exited 0 and listed plugin 0.1.4 as enabled.
+
+### Not verified at this release
+
+- The Skill changes page in Safari itself (section 31).
+- `watchdeck doctor --prove` on a real install (section 31).
+- `brew install` or `brew upgrade` with the new formula.
+- The installed plugin in an interactive session.
