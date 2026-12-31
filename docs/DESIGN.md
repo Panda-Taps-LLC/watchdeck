@@ -3218,3 +3218,16 @@ On a Mac (macOS 27.2.1, arm64, Go 1.27.2), three runs of `CHECK=1 scripts/measur
 Every run is under the 8 ms gate for the median and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary is the same size, 12,660,450 bytes. No module package has init work.
 
 In a temporary home on that Mac, `watchdeck setup --yes` with this build passed its self-test, and `watchdeck doctor --prove` passed all five checks. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.
+
+## 34. The v0.6.1 release (2026-12-31)
+
+Section 33 is what the release adds. The annotated tag `v0.6.1` was pushed on 2026-12-31 UTC at the dated commit, after the `ci` run on that commit was green (run 52936253666). The release workflow ran green (run 52996377553) and left a draft with ten assets. `scripts/verify-release.sh v0.6.1 --draft` on a Mac: PASS. The draft was published on 2026-12-31 at 16:08 UTC, and the same check passed on the published release. The formula in the tap names v0.6.1, and each of its four sha256 lines is in the published `checksums.txt`.
+
+The public installer, in a throwaway `HOME`, gave a binary that prints `watchdeck 0.6.1`, on a Mac and on Linux. `scripts/linux-check.sh --version v0.6.1` passed every check it ran in an Ubuntu 24.04 container, `doctor --prove` included; that container has no AppArmor restriction, so it says nothing about section 33. The plugin install line, run as `claude plugin install watchdeck --marketplace Panda-Taps-LLC/watchdeck` with an empty Claude Code config on Linux (Claude Code 2.1.358), exited 0 and listed plugin 0.1.4 as enabled.
+
+### Not verified at this release
+
+- The Ubuntu fix on a person's own computer, and what else section 33 lists as not tested.
+- `watchdeck doctor --prove` on a real install.
+- `brew install` or `brew upgrade` with the new formula.
+- The installed plugin in an interactive session.
