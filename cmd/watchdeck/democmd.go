@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/demo"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/runner"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sandbox"
 )
 
@@ -52,7 +53,7 @@ func cmdDemo(args []string, stdout, stderr io.Writer) int {
 		return 3
 	}
 	if !sandbox.Available() {
-		fmt.Fprintln(stdout, "watchdeck demo: this machine has no sandbox backend (sandbox-exec on macOS, bwrap on Linux), so there is nothing to show.")
+		fmt.Fprintln(stdout, "watchdeck demo: nothing to show yet: "+runner.NoBackend()+".")
 		return 1
 	}
 	python, err := exec.LookPath("python3")

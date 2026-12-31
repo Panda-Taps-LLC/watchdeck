@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `watchdeck setup` and `watchdeck doctor` recognise when Ubuntu's AppArmor restriction stops bubblewrap, as it does on a stock Ubuntu 24.04. They say so, and setup prints the commands that load Ubuntu's own rule for bubblewrap; it does not run them. The guide has a section on it, with what to do beside Claude Code's own Bash sandbox. CI runs those commands on Ubuntu 24.04 and 26.04 with the restriction on.
+
+### Fixed
+
+- When bubblewrap could not start, the self-test said that a write outside the work directory and a network connect were not denied. Neither was tried; it now gives bubblewrap's own error.
+- Without bubblewrap, `setup`, `doctor` and `demo` name the package to install.
+
 ## [0.6.0] - 2026-12-31
 
 ### Added

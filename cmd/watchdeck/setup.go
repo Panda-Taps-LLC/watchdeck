@@ -155,6 +155,9 @@ func runSetup(c *console, o setupOptions) int {
 		st := selfTest(context.Background(), env)
 		fmt.Fprintf(out, "   %s\n", selfTestLine(st))
 		if !st.OK() && !st.Nested {
+			for _, l := range blockedHelp(st) {
+				fmt.Fprintf(out, "   %s\n", l)
+			}
 			fmt.Fprintln(out, "   Enforcement does not work on this machine; nothing was changed.")
 			return 1
 		}
@@ -427,9 +430,26 @@ func notApplied(c *console) int {
 	return 1
 }
 
+// blockedHelp is what setup prints under a self-test that Ubuntu's AppArmor
+// restriction stopped: the commands, what they do, and the one conflict.
+func blockedHelp(st runner.SelfTest) []string {
+	if len(st.Fix) == 0 {
+		return nil
+	}
+	lines := []string{"", "To let bubblewrap start, run these yourself, then rerun watchdeck setup:", ""}
+	for _, c := range st.Fix {
+		lines = append(lines, "  "+c)
+	}
+	return append(lines, "",
+		"They load an AppArmor rule for bubblewrap; the restriction itself stays on.",
+		"If you use Claude Code's own Bash sandbox, read this first, because the rule can stop it:",
+		"  "+runner.GuideUbuntu,
+		"")
+}
+
 func selfTestLine(st runner.SelfTest) string {
 	switch {
-	case st.Unsupported:
+	case st.Unsupported, st.Blocked:
 		return "fail: " + st.Detail
 	case st.Nested:
 		return "skipped: " + st.Detail

@@ -34,11 +34,16 @@ type SelfTest struct {
 	NetChecked   bool   `json:"netChecked"`   // python3 only: a connect to a local listener was tried
 	NetDenied    bool   `json:"netDenied"`    // and never reached the listener
 	Detail       string `json:"detail,omitempty"`
+	// Blocked: bubblewrap is installed but could not start, so the canary
+	// never ran. Detail says why; Fix holds the commands that let it start,
+	// when watchdeck knows them. They are only ever printed.
+	Blocked bool     `json:"blocked,omitempty"`
+	Fix     []string `json:"fix,omitempty"`
 }
 
 // OK is true when the profile applied and every check that ran held.
 func (s SelfTest) OK() bool {
-	if s.Unsupported || s.Nested {
+	if s.Unsupported || s.Nested || s.Blocked {
 		return false
 	}
 	return s.WriteAllowed && s.WriteDenied && (!s.NetChecked || s.NetDenied)
@@ -74,7 +79,7 @@ func SandboxSelfTest(ctx context.Context, environ map[string]string) SelfTest {
 	if !sandbox.Available() {
 		st.Unsupported = true
 		st.Backend = ""
-		st.Detail = "no sandbox backend on this machine (sandbox-exec on macOS, bwrap on Linux)"
+		st.Detail = NoBackend()
 		return st
 	}
 	work, err := os.MkdirTemp("", "watchdeck-selftest-")
@@ -151,6 +156,13 @@ func SandboxSelfTest(ctx context.Context, environ map[string]string) SelfTest {
 		st.Detail = err.Error()
 		return st
 	case r.ExitCode != 0:
+		if st.Backend == "bwrap" && out.Len() == 0 {
+			if detail, fix := bwrapBlocked(errb.String(), "/"); detail != "" {
+				st.Blocked, st.Detail, st.Fix = true, detail, fix
+				st.NetChecked = false
+				return st
+			}
+		}
 		st.Detail = "canary exited " + strconv.Itoa(r.ExitCode) + ": " + firstLine(errb.String())
 	}
 	_, okErr := os.Stat(filepath.Join(work, "ok"))
