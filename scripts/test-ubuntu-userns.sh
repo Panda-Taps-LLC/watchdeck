@@ -8,7 +8,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-[ "${GITHUB_ACTIONS:-}" = true ] || fail "changes system settings; for GitHub Actions only"
+[ "${GITHUB_ACTIONS:-}" = true ] || fail "changes AppArmor rules; for GitHub Actions only"
 [ "$(id -u)" != 0 ] || fail "root is not restricted; run as a normal user"
 
 key=kernel.apparmor_restrict_unprivileged_userns
