@@ -553,7 +553,7 @@ Linux is weaker than macOS, and `run` prints a warning for each gap: `exec` allo
 
 ### Ubuntu blocks bubblewrap
 
-Since 24.04, Ubuntu lets a program create a user namespace only when an AppArmor rule allows it. bubblewrap needs one, so without a rule it cannot start. `watchdeck setup` and `watchdeck doctor` then say so, and nothing is set up: watchdeck does not run a skill script outside the sandbox.
+Since 24.04, Ubuntu lets a program create a user namespace only when an AppArmor rule allows it. bubblewrap needs one, so without a rule it cannot start. `watchdeck setup` and `watchdeck doctor` then say so (since v0.6.1), and nothing is set up: watchdeck does not run a skill script outside the sandbox.
 
 | Ubuntu | With `bubblewrap` installed |
 |---|---|
@@ -571,7 +571,7 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 
 Then run `watchdeck setup` again. The rule stays after a restart. It lets bubblewrap create the namespace and takes the extra privileges away from whatever bubblewrap starts, so other programs stay restricted. Installing the whole `apparmor-profiles` package would work too, but also loads rules for ping, dnsmasq, php-fpm, Samba and others. To undo it, run `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` and delete that file.
 
-**If you use Claude Code's own Bash sandbox** (`/sandbox`), that rule can stop it from starting, because it needs privileges inside bubblewrap that the rule removes ([reported on 26.04](https://github.com/anthropics/claude-code/issues/87680)). On 24.04, use [the rule in Claude Code's documentation](https://code.claude.com/docs/en/sandbox-troubleshooting#add-an-apparmor-profile-for-bubblewrap) instead, not as well: both are for the same program. It works for watchdeck too, but it is wider: any program can then get a full user namespace by starting itself through bubblewrap.
+**If you use Claude Code's own Bash sandbox** (`/sandbox`), that rule can stop it from starting, because it needs privileges inside bubblewrap that the rule removes ([reported on 26.04](https://github.com/anthropics/claude-code/issues/87680)). On 24.04, use [the rule in Claude Code's documentation](https://code.claude.com/docs/en/sandbox-troubleshooting#add-an-apparmor-profile-for-bubblewrap) instead, not as well: both are for the same program. It should work for watchdeck too, but that has not been tested, and it is wider: any program can then get a full user namespace by starting itself through bubblewrap.
 
 **Avoid turning the restriction off** with `sysctl kernel.apparmor_restrict_unprivileged_userns=0`. That works, but for every program on the computer, and the restriction is there because user namespaces have been a common step in attacks on the Linux kernel.
 
@@ -672,6 +672,7 @@ Start with `watchdeck doctor` (`/watchdeck:status` runs it inside a session); it
 - **v0.5.0 (2026-12-28):** `watchdeck report` ([The report](#the-report)) and list prices for Claude Opus 5.6 and Sonnet 5.6.
 - **v0.5.1 (2026-12-30):** `watchdeck report --share --copy`, a report that ends with what to do next, and a plugin that says how to install the missing program.
 - **v0.6.0 (2026-12-31):** the dashboard shows what changed in a skill since you accepted it ([When a skill changes](#when-a-skill-changes)), and a script to check watchdeck on a real Linux machine.
+- **v0.6.1 (2026-12-31):** `setup` and `doctor` say when Ubuntu stops bubblewrap, and `setup` prints the commands that fix it ([Ubuntu blocks bubblewrap](#ubuntu-blocks-bubblewrap)).
 - **Later:** a notification when a skill changes, proxy-based domain allow-lists, `localhost` on Linux, manifests contributed for the most-installed public skills, session-state heuristics for copy-then-run; `infer` (Python AST, JS/TS, shell) and a declared-versus-actual report per skill.
 
 ## Development

@@ -3192,3 +3192,18 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 - `watchdeck doctor --prove` on a real install (section 31).
 - `brew install` or `brew upgrade` with the new formula.
 - The installed plugin in an interactive session.
+
+## 33. Ubuntu's restriction on user namespaces (2026-12-31; released in v0.6.1)
+
+Ubuntu 24.04 and later let a program create a user namespace only under an AppArmor rule that allows it (`kernel.apparmor_restrict_unprivileged_userns`). bubblewrap needs one. The rule for it, `bwrap-userns-restrict`, is in the default install since 25.04 and only an optional extra on 24.04, so there the sandbox cannot start. v0.6.0 also stopped at the self-test and changed nothing, but gave a wrong reason: that a write and a connect were not denied, when neither had been tried.
+
+- **What is recognised.** `bwrapBlocked` (`internal/runner/blocked.go`) reads bubblewrap's own error and the kernel setting. Only a refused namespace with the setting on is called Ubuntu's restriction (`TestBwrapBlockedByUbuntu`); any other start failure shows bubblewrap's error and gives no Ubuntu advice (`TestBwrapBlockedOtherwise`).
+- **What is printed.** `setup` prints commands that load that one rule and never runs them; `doctor` names the cause and points to `setup`; no settings are written (`TestSetupAndDoctorExplainABlockedSandbox`). A rule that is there but not loaded, or Claude Code's own rule for bubblewrap, is loaded instead of adding a second one. Installing the whole `apparmor-profiles` package would load rules for unrelated programs.
+- **The conflict.** The rule can stop Claude Code's own Bash sandbox from starting (reported on 26.04, [anthropics/claude-code#87680](https://github.com/anthropics/claude-code/issues/87680)). `setup` says to read the guide first; the guide gives the wider rule from Claude Code's documentation as the alternative on 24.04.
+- **Verified how.** The CI job `ubuntu-userns` (`scripts/test-ubuntu-userns.sh`) turns the restriction on, checks the message, runs the printed commands, and checks that `setup` and `demo` then work while another program still gets no user namespace. It passed on GitHub's Ubuntu 24.04 and 26.04 machines on 2026-12-31.
+
+Not tested: a person's own Ubuntu computer, a desktop install, 25.04 and 25.10 (read from their packages only), Claude Code's sandbox beside this rule, and the guide's alternative with watchdeck.
+
+### For the 0.6.1 tag (2026-12-31 UTC)
+
+A patch version: `setup`, `doctor` and `demo` explain a failure better, and there is no new command, flag, page or route. The hook's own code is unchanged since v0.6.0.
