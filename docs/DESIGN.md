@@ -3207,3 +3207,14 @@ Not tested: a person's own Ubuntu computer, a desktop install, 25.04 and 25.10 (
 ### For the 0.6.1 tag (2026-12-31 UTC)
 
 A patch version: `setup`, `doctor` and `demo` explain a failure better, and there is no new command, flag, page or route. The hook's own code is unchanged since v0.6.0.
+
+On a Mac (macOS 27.2.1, arm64, Go 1.27.2), three runs of `CHECK=1 scripts/measure-hook.sh` with BEFORE at v0.6.0 and AFTER at the release commit, before these numbers were added. The Mac was in use, with a 1-minute load average of 8 to 10. Times in ms:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| No-opinion median, v0.6.0 → now | 5.42 → 5.29 (−0.13) | 5.57 → 5.48 (−0.09) | 7.31 → 7.30 (−0.01) |
+| No-opinion p95, v0.6.0 → now | 6.17 → 5.97 (−0.20) | 5.99 → 5.92 (−0.07) | 8.49 → 8.59 (+0.10) |
+
+Every run is under the 8 ms gate for the median and inside the acceptance (+1 ms median, +2 ms p95). The stripped binary is the same size, 12,660,450 bytes. No module package has init work.
+
+In a temporary home on that Mac, `watchdeck setup --yes` with this build passed its self-test, and `watchdeck doctor --prove` passed all five checks. The check on a real install, which CONTRIBUTING asks for, was not done for this tag.
