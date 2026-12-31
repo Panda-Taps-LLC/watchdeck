@@ -537,7 +537,7 @@ Limits:
 | Platform | Enforcement | Verified how |
 |---|---|---|
 | macOS | Seatbelt via `/usr/bin/sandbox-exec` | Canary tests under the real sandbox, end-to-end run with Claude Code 2.1.296 on macOS 27, 2026-10-12 |
-| Linux | bubblewrap (`bwrap`) | CI on `ubuntu-24.04` only. Not yet run on a developer's machine. |
+| Linux | bubblewrap (`bwrap`) | CI on Ubuntu 24.04 and 26.04, with [Ubuntu's restriction on user namespaces](#ubuntu-blocks-bubblewrap) on. Not yet run on a developer's machine. |
 | Windows | none | Not built: since the session lifecycle and `safeio` (M5, 2026-10-13) the binary does not compile for Windows (`O_NOFOLLOW`, `flock`); releases are macOS and Linux only |
 
 **Help test Linux.** If you use Linux on your own computer, this script installs the latest release in a throwaway home and checks setup, the sandbox, `doctor --prove`, `report` and uninstall. It takes a few seconds, needs bubblewrap and python3 but no sudo and no Claude Code, and does not touch your own settings or sessions:
@@ -550,6 +550,32 @@ sh linux-check.sh
 Paste what it prints into [an issue](https://github.com/Panda-Taps-LLC/watchdeck/issues), whether it passes or fails. It sends nothing itself, and the result leaves out your user name, home and host name. On a desktop, `--clipboard` also tests `report --share --copy`; that replaces what is on your clipboard. It does not test notifications, the dashboard or a live Claude Code session.
 
 Linux is weaker than macOS, and `run` prints a warning for each gap: `exec` allow-lists are not enforced; `network: localhost` is treated as `none` because an unprivileged network namespace has no usable loopback; deny patterns such as `**/.env` cannot be hidden, only literal paths can.
+
+### Ubuntu blocks bubblewrap
+
+Since 24.04, Ubuntu lets a program create a user namespace only when an AppArmor rule allows it. bubblewrap needs one, so without a rule it cannot start. `watchdeck setup` and `watchdeck doctor` then say so, and nothing is set up: watchdeck does not run a skill script outside the sandbox.
+
+| Ubuntu | With `bubblewrap` installed |
+|---|---|
+| 22.04 | Works: this restriction is not there |
+| 24.04 | Blocked: Ubuntu has a rule for bubblewrap, but only as an optional extra |
+| 25.04 and later, 26.04 included | Works: the rule is installed and on |
+
+On 24.04, take that one rule from Ubuntu's own package and load it. `watchdeck setup` prints these commands and never runs them:
+
+```sh
+cd "$(mktemp -d)" && apt download apparmor-profiles && dpkg-deb -x apparmor-profiles_*.deb .
+sudo install -m 644 usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+Then run `watchdeck setup` again. The rule stays after a restart. It lets bubblewrap create the namespace and takes the extra privileges away from whatever bubblewrap starts, so other programs stay restricted. Installing the whole `apparmor-profiles` package would work too, but also loads rules for ping, dnsmasq, php-fpm, Samba and others. To undo it, run `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` and delete that file.
+
+**If you use Claude Code's own Bash sandbox** (`/sandbox`), that rule can stop it from starting, because it needs privileges inside bubblewrap that the rule removes ([reported on 26.04](https://github.com/anthropics/claude-code/issues/87680)). On 24.04, use [the rule in Claude Code's documentation](https://code.claude.com/docs/en/sandbox-troubleshooting#add-an-apparmor-profile-for-bubblewrap) instead, not as well: both are for the same program. It works for watchdeck too, but it is wider: any program can then get a full user namespace by starting itself through bubblewrap.
+
+**Avoid turning the restriction off** with `sysctl kernel.apparmor_restrict_unprivileged_userns=0`. That works, but for every program on the computer, and the restriction is there because user namespaces have been a common step in attacks on the Linux kernel.
+
+In a container the restriction belongs to the host, so the rule has to be loaded there.
 
 ## What this does not do
 
@@ -607,6 +633,8 @@ Start with `watchdeck doctor` (`/watchdeck:status` runs it inside a session); it
 **Claude Code asks before `cat` or `head` of a skill's script.** Any Bash command that names a skill script is rewritten and asked, even for an auto-allowed skill. Let the agent read scripts with the Read tool instead.
 
 **A run exits 126 with "could not apply the sandbox (nested sandbox)".** Claude Code's own Bash sandbox is on and `watchdeck run *` is not in `sandbox.excludedCommands`. `watchdeck enforce status` shows it; `watchdeck enforce install` (or Install on the Enforce page) adds it. With the plugin, add the entry to your settings yourself.
+
+**On Ubuntu, setup says that the AppArmor restriction stops bubblewrap.** See [Ubuntu blocks bubblewrap](#ubuntu-blocks-bubblewrap).
 
 **A run exits 126 with "bad interpreter".** The skill's manifest has an `exec` allow-list and `python3` on your PATH is a pyenv, asdf or mise shim, or a venv's. The trailer names the manifest's list. Add the real program with `watchdeck allow <skill> --exec PATH`. A pyenv or asdf shim is a shell script that runs the tool's own helpers and coreutils, so list the real interpreter (`pyenv which python3`, `asdf which python3`) and have the command call it by that path; allowing the shim itself means listing everything it runs. A mise shim is a link to `mise` itself, so list `mise which python3` the same way. Inside an active venv, `command -v python3` prints the venv's link in the project, which `run` ignores (the script could repoint it): list `realpath "$(command -v python3)"`. A framework build of Python, such as Homebrew's, is a launcher that then starts `Resources/Python.app/Contents/MacOS/Python` under the same `Versions/3.X` directory, so list that too; without it the run fails with a `posix_spawn` error rather than "bad interpreter". `allow --exec` warns when the path is under the current directory (unless that is your home, `/`, or on macOS a directory above your home, where no run starts) or a temp dir. Or edit the manifest's list, or remove it to fall back to `exec: any`. `--exec` is in v0.4.0 and later; details in [MANIFEST](MANIFEST.md#watchdeck-allow).
 

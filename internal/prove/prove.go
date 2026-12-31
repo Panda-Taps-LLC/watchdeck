@@ -28,6 +28,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/demo"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/runner"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sandbox"
 )
 
@@ -176,7 +177,7 @@ func run(ctx context.Context, o Options, call func([]byte) reply) Result {
 	case o.Python == "":
 		sb = Leg{Name: LegSandbox, Status: Warn, Message: "not run: python3 is not on PATH (the canary's script is Python); the rewrite was still proven"}
 	case !sandbox.Available():
-		sb = Leg{Name: LegSandbox, Status: Fail, Message: "no sandbox backend on this machine (sandbox-exec on macOS, bwrap on Linux)"}
+		sb = Leg{Name: LegSandbox, Status: Fail, Message: runner.NoBackend()}
 	default:
 		timeout := o.runTimeout()
 		ro := execRewrite(ctx, rewrite, env, e.Cwd, timeout)

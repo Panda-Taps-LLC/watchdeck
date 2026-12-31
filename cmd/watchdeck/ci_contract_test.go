@@ -19,7 +19,7 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 	s := string(b)
 
 	lines := strings.Split(s, "\n")
-	for _, job := range []string{"test", "lint", "vuln", "install", "plugin", "fuzz", "latency", "repro-a", "repro-b", "repro-compare", "secrets"} {
+	for _, job := range []string{"test", "lint", "vuln", "install", "ubuntu-userns", "plugin", "fuzz", "latency", "repro-a", "repro-b", "repro-compare", "secrets"} {
 		want := "  " + job + ":"
 		found := false
 		for _, l := range lines {
@@ -42,6 +42,8 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 		"sh scripts/test-install.sh",
 		"sh scripts/test-release-scripts.sh",
 		"sh scripts/test-budget-e2e.sh",
+		"bash scripts/test-ubuntu-userns.sh",
+		"os: [ubuntu-24.04, ubuntu-26.04]",
 		"- target: FuzzEval",
 		"- target: FuzzGatesNeverAllow",
 		"- target: FuzzBudgetNeverAllows",

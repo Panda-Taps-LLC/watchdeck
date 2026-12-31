@@ -23,6 +23,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rules"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/runner"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/service"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
@@ -342,8 +343,10 @@ func runDoctor(forcePlugin bool) doctorReport {
 		add("sandbox self-test", statusWarn, "%s (run doctor from a terminal to test)", selfTestLine(st))
 	case st.OK():
 		add("sandbox self-test", statusPass, "%s", strings.TrimPrefix(selfTestLine(st), "pass "))
+	case len(st.Fix) > 0:
+		add("sandbox self-test", statusFail, "%s. watchdeck setup prints the commands that fix it; details: %s", st.Detail, runner.GuideUbuntu)
 	default:
-		add("sandbox self-test", statusFail, "%s", strings.TrimPrefix(selfTestLine(st), "fail "))
+		add("sandbox self-test", statusFail, "%s", strings.TrimPrefix(strings.TrimPrefix(selfTestLine(st), "fail: "), "fail "))
 	}
 
 	finish(&rep)
