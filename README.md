@@ -38,7 +38,7 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 `setup` tests the sandbox, offers the recommended rules and adds the Claude Code settings watchdeck needs, asking before each write. `watchdeck uninstall` removes all of it in one confirmed step.
 
-**Status:** v0.5.1, 2026-12-30. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
+**Status:** v0.6.0, 2026-12-31. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
 
 ## What it does
 
@@ -48,6 +48,7 @@ Besides the map and the one-click rule:
 - **Rules that cover every route.** One rule for a path, a domain or a command is written as every rule that reaches it (Claude Code's own rule, a search rule, a shell rule) and removed as one; skill scripts are not covered.
 - **Allow for a while.** Pause one of watchdeck's own rules for an hour or a session, or widen a skill's sandbox for up to eight hours; it ends by itself and never allows what Claude Code refused.
 - **Rule counts and a try box.** Each rule shows how often it fired and when, and you can try a command, a path or a URL against your saved rules before a session does.
+- **Skill changes.** After an update, see what changed in a skill since you accepted it: what it can reach now, what more it asks for, new scan findings and files. On the dashboard, or `watchdeck diff`. [Guide](docs/GUIDE.md#when-a-skill-changes).
 - **Tokens and cost.** Each session shows its tokens and an estimated cost at Anthropic's API list prices as read on 2026-12-27, subagents included; a model the price table does not list shows tokens only. [Guide](docs/GUIDE.md#tokens-and-cost).
 - **Notifications.** A desktop notification when Needs you gains an item, off until you say yes in `setup` or Settings; one fixed sentence and the project's name, never a command, a path or a secret, and at most one a minute. macOS is checked by hand; Linux is untested. [Guide](docs/GUIDE.md#notifications).
 - **Spend budgets.** A cap per session and per day, in dollars at API list prices; a subscription is billed differently, and the caps are in those list-price dollars. A session that reaches one is warned on the way and then stopped: its tool call is refused, its turn ends, and its next prompts are refused until you raise the cap from Home or `watchdeck rules budget`. The hook refuses a budget change the model types in a form it can read; other spellings get an ask or no answer, and a model with unsandboxed shell access can edit the policy file. An estimate that stops runaway spend, not a lock. [Guide](docs/GUIDE.md#budgets).

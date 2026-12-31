@@ -105,4 +105,4 @@ The release workflow signs and attests only when GitHub reports the repository's
 
 ## Supported versions
 
-The latest minor release is supported: v0.3.x as of 2026-12-17. Reports against `main` are welcome. Releases are signed from the public repository only.
+The latest minor release is supported: v0.6.x as of 2026-12-31. Reports against `main` are welcome. Releases are signed from the public repository only.
