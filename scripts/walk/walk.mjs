@@ -140,6 +140,7 @@ const routes = [
   { route: "#/rules" },
   { route: "#/rules/skill/canary-basic" },
   { route: "#/rules/mcp/none" },
+  { route: "#/rules/changes" },
   { route: "#/settings" },
   { route: "#/overview", legacy: true },
   { route: "#/skills", legacy: true },
@@ -184,9 +185,12 @@ const CHECKS = {
     { name: "an extra for one session", sel: "li.budget-row", text: "$2.50 more", has: "a.budget-session" },
     // when it ends, and a link whose name begins with its text (WCAG 2.5.3)
     { name: "an extra ends with its session or by a time", sel: "li.budget-row", text: "ends with its session, or by ", has: 'a.budget-session[aria-label^="Open the session "]', hasText: "Open the session" },
+    { name: "the way to Skill changes", sel: ".rules-changes", text: "never accepted" },
     { name: "the session cap says a project may lower it", sel: 'li.budget-row[data-budget="session"]', text: "a project's own policy file can set a lower one" },
   ],
 };
+
+CHECKS["#/rules/changes"] = [{ name: "a skill never accepted", sel: ".changes .rule-row", text: "canary-basic", has: "button", hasText: "Accept" }];
 
 // checkContent(p, route) → one error string per check that did not pass.
 // A check that needs more live copies than the fixture has goes to notRun.

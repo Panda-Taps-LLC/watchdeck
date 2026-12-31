@@ -10,7 +10,7 @@
 # which gets --many/--live/--installed/--seed/--now verbatim), starts the
 # dashboard there, runs scripts/walk/walk.mjs against it (which gets --keys,
 # --axe, --screenshots and --shot), stops the dashboard and removes the
-# fixture unless --keep. With no flags it is the 17-row route walk. Without
+# fixture unless --keep. With no flags it is the 18-row route walk. Without
 # --live (or with --live 0) the fixture's only skill request is fixture A's
 # own record of 2026-10-13, which a 7-day inbox window drops as the calendar
 # moves on, so walk.sh then passes --installed-at 2026-10-13T02:18:30Z (A's

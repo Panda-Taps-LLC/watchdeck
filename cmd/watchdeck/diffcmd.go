@@ -43,24 +43,7 @@ printed; 2 is a discovery error, 3 a usage error.
 // diffReport is the --json shape.
 type diffReport struct {
 	Skills []skilldiff.Result `json:"skills"`
-	Totals diffTotals         `json:"totals"`
-}
-
-type diffTotals struct {
-	Skills     int `json:"skills"`
-	Changed    int `json:"changed"`
-	New        int `json:"new"`
-	Unchanged  int `json:"unchanged"`
-	Unreadable int `json:"unreadable"` // not compared: unreadable, damaged record or too large
-}
-
-// diffItem is one skill as diff read and compared it.
-type diffItem struct {
-	skill  skilldiff.Skill
-	key    string
-	state  skilldiff.State // the read that was shown (none when unreadable)
-	result skilldiff.Result
-	record string // the record's path, for a damaged one
+	Totals skilldiff.Totals   `json:"totals"`
 }
 
 func cmdDiff(args []string, stdout, stderr io.Writer) int {
@@ -104,7 +87,7 @@ func cmdDiff(args []string, stdout, stderr io.Writer) int {
 	}
 	results := make([]skilldiff.Result, len(items))
 	for i, it := range items {
-		results[i] = it.result
+		results[i] = it.Result
 	}
 	tot := diffTotalsOf(results)
 
@@ -127,7 +110,7 @@ func cmdDiff(args []string, stdout, stderr io.Writer) int {
 
 // collectDiff finds the skills, reads each one once and compares it with
 // its record. A non-zero code is an exit code (2: discovery, unknown name).
-func collectDiff(hp paths.Paths, roots skills.Roots, projectRoot string, names []string, stderr io.Writer) ([]diffItem, int) {
+func collectDiff(hp paths.Paths, roots skills.Roots, projectRoot string, names []string, stderr io.Writer) ([]skilldiff.Checked, int) {
 	found, err := skills.Scan(roots)
 	if err != nil {
 		fmt.Fprintln(stderr, "watchdeck diff:", manifest.Printable(err.Error()))
@@ -158,50 +141,17 @@ func collectDiff(hp paths.Paths, roots skills.Roots, projectRoot string, names [
 		}
 		list = pick
 	}
-	items := make([]diffItem, len(list))
+	items := make([]skilldiff.Checked, len(list))
 	for i, sk := range list {
-		it := diffItem{skill: sk, key: skilldiff.Key(sk)}
-		base := skilldiff.Result{Name: sk.Name, Source: sk.Source, Root: sk.Root}
-		st, rerr := skilldiff.ReadSkill(sk.Root)
-		if rerr != nil {
-			base.Status, base.Problem = skilldiff.Unreadable, rerr.Error()
-			it.result = base
-			items[i] = it
-			continue
-		}
-		it.state = st
-		grant, _ := manifest.Grant(sk.Name, user, project)
-		b, ok, lerr := skilldiff.Load(hp.StateDir, it.key)
-		switch {
-		case lerr != nil && st.Over == "":
-			base.Status, base.Problem, base.NewHash = skilldiff.Damaged, lerr.Error(), st.Fingerprint
-			base.ManifestLink, base.SkillMDLink = st.ManifestLink, st.SkillMDLink
-			base.OutsideLinks = skilldiff.OutsideLinks(st)
-			it.result, it.record = base, skilldiff.Path(hp.StateDir, it.key)
-		case lerr != nil || !ok:
-			it.result = skilldiff.Compare(nil, sk, st, grant)
-		default:
-			it.result = skilldiff.Compare(&b, sk, st, grant)
-		}
-		items[i] = it
+		items[i] = skilldiff.Check(hp.StateDir, sk, user, project)
 	}
 	return items, 0
 }
 
-func diffTotalsOf(results []skilldiff.Result) diffTotals {
-	var tot diffTotals
+func diffTotalsOf(results []skilldiff.Result) skilldiff.Totals {
+	var tot skilldiff.Totals
 	for _, r := range results {
-		tot.Skills++
-		switch r.Status {
-		case skilldiff.Changed:
-			tot.Changed++
-		case skilldiff.New:
-			tot.New++
-		case skilldiff.Unchanged:
-			tot.Unchanged++
-		default:
-			tot.Unreadable++
-		}
+		tot.Add(r)
 	}
 	return tot
 }
@@ -211,11 +161,11 @@ func diffTotalsOf(results []skilldiff.Result) diffTotals {
 // skills need nothing; one that cannot be compared is left alone and named.
 // After the yes every picked skill is read again: if any differs from what
 // was shown, nothing is recorded.
-func acceptDiff(c *console, stateDir string, items []diffItem, named bool, stderr io.Writer) int {
+func acceptDiff(c *console, stateDir string, items []skilldiff.Checked, named bool, stderr io.Writer) int {
 	var pick []int
 	skipped := 0
 	for i, it := range items {
-		switch it.result.Status {
+		switch it.Result.Status {
 		case skilldiff.Changed, skilldiff.New:
 			pick = append(pick, i)
 		case skilldiff.Damaged:
@@ -247,9 +197,9 @@ func acceptDiff(c *console, stateDir string, items []diffItem, named bool, stder
 	moved := false
 	for _, i := range pick {
 		it := items[i]
-		st, err := skilldiff.ReadSkill(it.skill.Root)
-		if err != nil || st.Fingerprint != it.state.Fingerprint {
-			fmt.Fprintf(stderr, "watchdeck diff: %s changed while you were deciding; run watchdeck diff again\n", manifest.DisplayPath(it.skill.Name))
+		st, err := skilldiff.ReadSkill(it.Skill.Root)
+		if err != nil || st.Fingerprint != it.State.Fingerprint {
+			fmt.Fprintf(stderr, "watchdeck diff: %s changed while you were deciding; run watchdeck diff again\n", manifest.DisplayPath(it.Skill.Name))
 			moved = true
 		}
 	}
@@ -261,20 +211,17 @@ func acceptDiff(c *console, stateDir string, items []diffItem, named bool, stder
 	code := 0
 	for _, i := range pick {
 		it := items[i]
-		b, err := skilldiff.Snapshot(it.skill, it.state, now)
-		if err == nil {
-			err = skilldiff.Save(stateDir, it.key, b)
-		}
+		b, err := it.Accept(stateDir, now)
 		if err != nil {
 			why := err.Error()
 			if errors.Is(err, skilldiff.ErrRecordTooLarge) {
 				why += "; nothing was written"
 			}
-			fmt.Fprintf(stderr, "watchdeck diff: %s: %s\n", manifest.DisplayPath(it.skill.Name), manifest.Printable(why))
+			fmt.Fprintf(stderr, "watchdeck diff: %s: %s\n", manifest.DisplayPath(it.Skill.Name), manifest.Printable(why))
 			code = 2
 			continue
 		}
-		fmt.Fprintf(c.out, "accepted %s  %s\n", manifest.DisplayPath(it.skill.Name), short(b.Hash))
+		fmt.Fprintf(c.out, "accepted %s  %s\n", manifest.DisplayPath(it.Skill.Name), short(b.Hash))
 	}
 	if skipped > 0 && code == 0 {
 		code = 1
@@ -359,9 +306,9 @@ func escapeJSONUnprintable(b []byte) []byte {
 // skill; --json has them all.
 const maxDiffLines = 20
 
-func writeDiff(w io.Writer, items []diffItem, home string, tot diffTotals, named, accepting bool) {
+func writeDiff(w io.Writer, items []skilldiff.Checked, home string, tot skilldiff.Totals, named, accepting bool) {
 	for _, it := range items {
-		r := it.result
+		r := it.Result
 		head := fmt.Sprintf("%s  %s", manifest.DisplayPath(r.Name), manifest.Printable(r.Source))
 		switch r.Status {
 		case skilldiff.Unchanged:
@@ -377,7 +324,7 @@ func writeDiff(w io.Writer, items []diffItem, home string, tot diffTotals, named
 		case skilldiff.TooLarge:
 			fmt.Fprintf(w, "%s  too large to compare whole: %s\n", head, manifest.Printable(r.Problem))
 		case skilldiff.Damaged:
-			fmt.Fprintf(w, "%s  cannot be compared: %s (%s)\n", head, manifest.Printable(r.Problem), manifest.Printable(displayHome(it.record, home)))
+			fmt.Fprintf(w, "%s  cannot be compared: %s (%s)\n", head, manifest.Printable(r.Problem), manifest.Printable(displayHome(it.Record, home)))
 			fmt.Fprintf(w, "  to replace it with the skill as it is now: watchdeck diff --accept %s\n", manifest.DisplayPath(r.Name))
 			writeLinks(w, r)
 		case skilldiff.Changed:

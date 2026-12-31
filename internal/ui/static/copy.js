@@ -61,9 +61,10 @@ export const COPY = {
     heading: "Home",
     // The one sentence at the top, from the protection word (protectionWord),
     // the live session count and the open Needs you count.
-    sentence: ({ protection, live, needs }) => {
+    sentence: ({ protection, live, needs, changed = 0 }) => {
       const l = live === 0 ? "no live session" : plural(live, "live session");
-      const n = needs === 0 ? "Nothing needs you." : needs === 1 ? "1 thing needs you." : `${needs} things need you.`;
+      const c = changed ? `${plural(changed, "skill")} changed.` : "";
+      const n = (needs === 0 ? (c ? "" : "Nothing needs you.") : needs === 1 ? "1 thing needs you." : `${needs} things need you.`) + (needs && c ? " " : "") + c;
       if (protection === "off") return "watchdeck is not installed in Claude Code yet.";
       if (protection === "partial") return "watchdeck is watching but not enforcing: finish setup.";
       if (protection === "observing") return `watchdeck is observing only, ${l}: its rules are recorded, not enforced. ${n}`;
@@ -90,6 +91,13 @@ export const COPY = {
         unavailable: "Today's spend could not be counted.",
       },
     },
+    // Skills that differ from what was accepted (GET /api/skill-changes);
+    // the section shows only when there is one.
+    changesHeading: "Skill changes",
+    changesMore: (n) => `and ${plural(n, "more changed skill", "more changed skills")}`,
+    changeSentence: " changed since you accepted it.",
+    changeButton: "See what changed",
+    changeButtonLabel: (name) => `See what changed in ${name}`,
     // Needs you: inbox items from the activity log.
     needsHeading: "Needs you",
     needsCount: (n) => `${n} open`,
@@ -993,6 +1001,81 @@ export const COPY = {
       defaultsLead: "The defaults every skill's scripts start from. A skill's own grant adds to them.",
       defaultsNone: "No defaults set: every skill starts from the built-in sandbox.",
       overridesBroken: (err) => `Your overrides file does not parse: ${err}`,
+    },
+    // Skill changes ("#/rules/changes", changes.js): `watchdeck diff` on the page.
+    changes: {
+      title: "Skill changes",
+      lead: "How each installed skill differs from the version you last accepted. Looking records nothing.",
+      again: "Check again",
+      checking: "Comparing your skills…",
+      loadFailed: (msg) => `Your skills could not be compared: ${msg}`,
+      noSkills: "No skills found.",
+      noneChanged: "No skill has changed since you accepted it.",
+      // On the Rules list and a skill's page
+      linkChanged: (n) => `${n === 1 ? "1 skill has" : `${n} skills have`} changed since you accepted ${n === 1 ? "it" : "them"}.`,
+      linkNew: (n) => `${n === 1 ? "1 skill was" : `${n} skills were`} never accepted. Accept ${n === 1 ? "it" : "them"}, and watchdeck can show what an update changes.`,
+      linkNone: "No skill has changed since you accepted it.",
+      see: "See what changed",
+      seeNew: "Look at them",
+      seeAll: "Skill changes",
+      thisChanged: "This skill changed since you accepted it.",
+      changedTitle: (n) => `Changed (${n})`,
+      problemTitle: (n) => `Cannot be compared (${n})`,
+      newTitle: (n) => `Never accepted (${n})`,
+      sameTitle: (n) => `Unchanged (${n})`,
+      newLead: "Nothing to compare with yet. Accept a skill once, and the next update shows here.",
+      accepted: (date) => `accepted ${date}`,
+      // The line a changed skill opens with, by the server's word
+      verdict: {
+        gets_more: "This version gets more access. Your grant covers what is listed first, so that is in effect now.",
+        asks_more: "This version asks for more access. A run gets nothing new unless you grant it.",
+        unknown: "The request you accepted cannot be read back, so its access cannot be compared.",
+        broken: "Its PERMISSIONS.yaml cannot be read, so watchdeck refuses to run it.",
+        finds_more: "It asks for no new access, but the scan finds new things in its code.",
+        other: "It asks for no new access and the scan finds nothing new, but its files changed.",
+      },
+      short: {
+        gets_more: "It gets more access now",
+        asks_more: "It asks for more access",
+        unknown: "Its access cannot be compared",
+        broken: "Its PERMISSIONS.yaml cannot be read",
+        finds_more: "New findings in its code",
+        other: "No new access asked for",
+      },
+      effective: "What a run gets, under your grant today",
+      declared: "What it asks for (PERMISSIONS.yaml)",
+      refused: "Asks for more than your grant, refused",
+      scan: "What the scan finds in its code",
+      scanLead: "The scan is a helper: it can miss things. Check the files too.",
+      caps: (from, to) => `Kinds of access seen in the code: ${from} → ${to}`,
+      none: "none",
+      files: "Files",
+      more: "more",
+      less: "less",
+      note: "note",
+      scanNew: "new",
+      scanGone: "gone",
+      lines: (n) => ` (${n} lines)`,
+      ops: { A: "added", M: "changed", D: "deleted" },
+      linkTo: (to) => `link to ${to}`,
+      wasLinkTo: (to) => `was a link to ${to}`,
+      notAFile: "not a file or a link",
+      readThrough: (name, to) => `${name} is a link to ${to}; watchdeck reads the file it points at.`,
+      outside: (path, to) => `${path} links to ${to}, which is not read: a change there is not seen.`,
+      showAll: (n) => `Show all ${n}`,
+      cut: (n) => `and ${n} more: run watchdeck diff --json to list them`,
+      openSkill: "Open its page",
+      accept: "Accept this version",
+      acceptLabel: (name) => `Accept this version of ${name}`,
+      acceptNew: "Accept",
+      acceptAll: (n) => `Accept all ${n}`,
+      replaceRecord: "Record it as it is now",
+      acceptTitle: (name) => `Accept ${name} as it is now?`,
+      acceptAllTitle: (n) => `Accept ${n} skills as they are now?`,
+      acceptBody: "watchdeck records what you accept, and shows later changes against it. This grants nothing and changes no rule.",
+      acceptTrust: "Accepting says you trust what is there now.",
+      acceptInEffect: "The new access is in effect whether you accept or not. Your grant is on the skill's page.",
+      done: (n) => (n === 1 ? "Accepted." : `${n} skills accepted.`),
     },
     // The MCP drill-in (read-only)
     mcp: {
