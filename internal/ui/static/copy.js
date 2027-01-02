@@ -301,7 +301,10 @@ export const COPY = {
   sessions: {
     title: "Sessions",
     heading: "Sessions",
-    lead: "Every Claude Code session on this machine. Open one to see its map.",
+    lead: "Every Claude Code and Codex session on this machine. Open one to see its map.",
+    // Shown on a session's row and card, by the catalog's harness word; Claude Code's own rows carry none.
+    agents: { codex: "Codex" },
+    agentTitle: (name) => `A ${name} session. watchdeck reads it but does not check it: no rule, sandbox or budget applies.`,
     liveHeading: "Live now",
     allHeading: "All sessions",
     stream: {
@@ -366,7 +369,7 @@ export const COPY = {
     firstSteps: [
       ["Turn watchdeck on: ", { code: "watchdeck setup" }, "."],
       ["See a denial in under a minute: ", { code: "watchdeck demo" }, "."],
-      ["Start Claude Code anywhere. Every session, in every project, appears here."],
+      ["Start Claude Code or Codex anywhere. Every session, in every project, appears here."],
     ],
     noTranscripts: "Transcripts are off (--no-transcripts): only sessions that watchdeck's records or the activity log name are listed, without titles.",
     columns: { state: "State", session: "Session", title: "Title", titleMatch: "Title and match", last: "Last active", tools: "Tools", cost: "Cost", denials: "Denials" },
@@ -454,6 +457,8 @@ export const COPY = {
     gone: "This session is not known to watchdeck (it may have been removed, or the link is from another machine).",
     goneHint: "Find it on the Sessions page.",
     banner: {
+      // A session of another coding agent, by its name in COPY.sessions.agents.
+      readOnly: (name) => `A ${name} session: watchdeck reads its log and enforces nothing in it. No rule, sandbox or budget applies. "Blocked" means a check set up in ${name} itself refused the call.`,
       noTranscripts: "Transcripts off: showing watchdeck's own events only. Denials a script reports only on its own output are not visible here.",
       missing: (path) => `Transcript not found${path ? " at " + path : ""}: showing watchdeck's own events only.`,
       truncated: "Large transcript: showing the last 32 MB; earlier spawns and prompts may be missing.",
@@ -576,6 +581,7 @@ export const COPY = {
       ruleHits: "rule hits",
       none: "none",
       ownTool: "watchdeck's sandbox covers skill scripts run through Bash; this tool is the agent's own, so Claude Code's settings decided these calls (see who decided).",
+      ownToolOther: (name) => `watchdeck does not check ${name}'s tools; ${name}'s own settings and sandbox decided these calls.`,
     },
     grant: {
       network: (v) => `network: ${v}`,
@@ -609,7 +615,8 @@ export const COPY = {
       whereTitle: "Where the sandbox applied",
       where:
         "Only Bash calls that run a skill's script pass through the sandbox. Read, Edit, WebFetch and MCP calls are the agent's own tools; Claude Code's settings decide them, and each card says who decided.",
-      privacy: "Built from watchdeck's own event log joined with this machine's Claude Code transcripts, read-only. Nothing is stored or sent. ",
+      whereOther: (name) => `Nowhere: watchdeck's sandbox is not used in ${name} sessions. What ${name}'s own sandbox did is not shown as such.`,
+      privacy: "Built from watchdeck's own event log joined with this machine's session transcripts, read-only. Nothing is stored or sent. ",
       privacyCmd: "watchdeck ui --no-transcripts",
       privacyEnd: " shows only watchdeck's own events.",
     },

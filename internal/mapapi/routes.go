@@ -38,6 +38,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/codexlog"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/projectscope"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
@@ -85,6 +86,7 @@ type api struct {
 	load func(path string, o transcript.Options) (*transcript.Session, error)
 
 	mu    sync.Mutex
+	codex map[string]string  // codexlog.Discover's memory
 	cache map[string]*inputs // key: session id + "|" + view + "|" + hide_none
 	order []string           // insertion order, for eviction
 }
@@ -96,7 +98,23 @@ func newAPI(d Deps) *api {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &api{d: d, load: transcript.Load, cache: map[string]*inputs{}}
+	return &api{d: d, load: transcript.Load, codex: map[string]string{}, cache: map[string]*inputs{}}
+}
+
+// codexSession finds a Codex session by id. It lists the log files and
+// opens only those it has not seen.
+func (a *api) codexSession(id string) *transcript.SessionFiles {
+	if a.d.NoTranscripts || a.d.Paths.CodexDir == "" {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, s := range codexlog.Discover(a.d.Paths.CodexDir, a.codex) {
+		if s.ID == id {
+			return &s
+		}
+	}
+	return nil
 }
 
 func (a *api) cached(key string) *inputs {

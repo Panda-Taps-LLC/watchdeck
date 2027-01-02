@@ -69,6 +69,7 @@ func cmdPaths(args []string, stdout, stderr io.Writer) int {
 		{"stateDir", out.StateDir},
 		{"activity", out.Activity},
 		{"claudeDir", out.ClaudeDir},
+		{"codexDir", out.CodexDir},
 		{"sessions", out.Sessions},
 		{"liveDir", out.LiveDir},
 		{"overridesFile", out.OverridesFile},

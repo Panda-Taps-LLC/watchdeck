@@ -20,6 +20,7 @@ type Paths struct {
 	StateDir  string `json:"stateDir"`  // ${XDG_STATE_HOME:-$HOME/.local/state}/watchdeck
 	Activity  string `json:"activity"`  // StateDir/activity.jsonl; WATCHDECK_ACTIVITY=<path> overrides, "off" yields ""
 	ClaudeDir string `json:"claudeDir"` // ${CLAUDE_CONFIG_DIR:-$HOME/.claude}: Claude Code's settings.json and projects/ transcripts
+	CodexDir  string `json:"codexDir"`  // ${CODEX_HOME:-$HOME/.codex}: Codex CLI's sessions/ logs (and its settings)
 	Sessions  string `json:"sessions"`  // StateDir/sessions.jsonl: session lifecycle records (M5.2); WATCHDECK_LIFECYCLE=off yields ""
 	LiveDir   string `json:"liveDir"`   // StateDir/live: one marker file per open session (M5.2); WATCHDECK_LIFECYCLE=off yields ""
 }
@@ -51,7 +52,7 @@ const (
 // EnvMap). An absolute XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_STATE_HOME
 // replaces the corresponding default under home; a relative one is ignored,
 // as the XDG Base Directory spec requires. A non-empty CLAUDE_CONFIG_DIR
-// replaces ~/.claude.
+// replaces ~/.claude, and a non-empty CODEX_HOME replaces ~/.codex.
 // WATCHDECK_ACTIVITY=<path> replaces the activity file; the value "off"
 // (any case, surrounding space ignored) disables it and Activity is "".
 // WATCHDECK_LIFECYCLE=off (same rule) disables the session lifecycle
@@ -62,6 +63,7 @@ func Resolve(home string, environ map[string]string) Paths {
 	p.CacheBase = xdgOrDefault(environ["XDG_CACHE_HOME"], filepath.Join(home, ".cache"))
 	p.StateDir = filepath.Join(xdgOrDefault(environ["XDG_STATE_HOME"], filepath.Join(home, ".local", "state")), appDir)
 	p.ClaudeDir = orDefault(environ["CLAUDE_CONFIG_DIR"], filepath.Join(home, ".claude"))
+	p.CodexDir = orDefault(environ["CODEX_HOME"], filepath.Join(home, ".codex"))
 	switch act := strings.TrimSpace(environ[activityEnv]); {
 	case act == "":
 		p.Activity = filepath.Join(p.StateDir, activityFile)

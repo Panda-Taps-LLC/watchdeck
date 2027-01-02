@@ -22,6 +22,7 @@ type FileRef struct {
 // record.
 type SessionFiles struct {
 	SessionRef
+	Harness       string // "" = claude-code; codexlog.Discover sets its own
 	Main          FileRef
 	SubagentFiles []FileRef // agent-<id>.jsonl under <id>/subagents/, sorted by name
 	// Calls is <id>/subagents/model-calls/calls.jsonl.record, nil when the

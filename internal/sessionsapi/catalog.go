@@ -1,6 +1,6 @@
 // Package sessionsapi is the dashboard's session catalog (M5.5): every Claude
-// Code session the machine knows, merged from three sources, plus the routes
-// that serve it and the event source behind GET /api/events.
+// Code and Codex CLI session the machine knows, merged from three sources,
+// plus the routes that serve it and the event source behind GET /api/events.
 //
 //   - the session index (internal/sessionindex): metadata of every
 //     transcript under the projects dir, and the search text;
@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/codexlog"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/projectscope"
@@ -90,6 +91,7 @@ type Denial struct {
 // style listings.
 type Row struct {
 	ID          string   `json:"id"`
+	Harness     string   `json:"harness"`      // the coding agent: claude-code | codex
 	Project     string   `json:"project"`      // the session's cwd in Display form; usable as ?project=
 	ProjectName string   `json:"project_name"` // its last path element
 	Title       string   `json:"title,omitempty"`
@@ -231,7 +233,7 @@ func New(o Options) *Catalog {
 		done:      make(chan struct{}),
 	}
 	if !o.NoTranscripts && o.Paths.StateDir != "" {
-		if ix, err := sessionindex.Open(sessionindex.Options{Dir: o.Paths.SessionIndexDir(), ProjectsDir: o.Paths.ClaudeProjectsDir()}); err == nil {
+		if ix, err := sessionindex.Open(sessionindex.Options{Dir: o.Paths.SessionIndexDir(), ProjectsDir: o.Paths.ClaudeProjectsDir(), CodexDir: o.Paths.CodexDir}); err == nil {
 			c.ix = ix
 		}
 	}
@@ -553,12 +555,13 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		detail Detail
 		mtime  time.Time
 		hasLC  bool
+		codex  codexlog.State
 	}
 	byID := map[string]*acc{}
 	get := func(id string) *acc {
 		a := byID[id]
 		if a == nil {
-			a = &acc{row: Row{ID: id, State: StateUnknown}}
+			a = &acc{row: Row{ID: id, Harness: activity.HarnessClaudeCode, State: StateUnknown}}
 			byID[id] = a
 		}
 		return a
@@ -580,7 +583,7 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		e := &entries[i]
 		a := get(e.ID)
 		addSource(a, "index")
-		a.row.cwd = e.Cwd
+		a.row.cwd, a.row.Harness, a.codex = e.Cwd, activity.DefaultHarness(e.Harness), e.Codex
 		a.row.Title = c.tildeAll(e.Title)
 		a.row.Branch = e.GitBranch
 		a.row.Models = append([]string(nil), e.Models...)
@@ -672,7 +675,10 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 	var cwds []string
 	for _, a := range byID {
 		r := &a.row
-		if !a.hasLC && !r.Direct && !a.mtime.IsZero() {
+		if !a.hasLC && r.Harness == codexlog.Harness {
+			r.State = c.codexState(r.ID, &a.codex, a.mtime, now)
+		}
+		if !a.hasLC && r.State == StateUnknown && !r.Direct && !a.mtime.IsZero() {
 			if age := now.Sub(a.mtime); age < lifecycle.TranscriptWindow && age > -time.Minute {
 				r.State = StateLive // no lifecycle hooks, but the transcript is being written
 			}
@@ -742,7 +748,7 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		d.Row = out.rows[i]
 		for _, f := range d.Risk.Leaks {
 			out.leaks = append(out.leaks, rulebook.Leak{SessionID: d.ID, Ref: f.Ref, Tool: f.Tool, Target: f.Target, TargetCut: f.TargetCut, Where: f.Where,
-				Pattern: f.Pattern, Label: f.Label, Agent: f.Agent, Project: d.Project, TS: f.TS})
+				Pattern: f.Pattern, Label: f.Label, Agent: f.Agent, Project: d.Project, TS: f.TS, Harness: d.Harness})
 		}
 	}
 	for _, p := range projects {
@@ -756,6 +762,23 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 	})
 	out.roots = projectscope.Roots(cwds, c.o.Paths.Home)
 	return out
+}
+
+// codexState is the state of a Codex session that no lifecycle hook
+// reported: whether Codex has it open, which its own lock file tells, and
+// then live while a turn runs or the log was written within
+// lifecycle.LiveWindow. Without lock files (older versions) it is unknown.
+func (c *Catalog) codexState(id string, st *codexlog.State, mtime, now time.Time) string {
+	open, known := codexlog.Open(c.o.Paths.CodexDir, id)
+	switch {
+	case !known:
+		return StateUnknown
+	case !open:
+		return StateEnded
+	case st.Turn == codexlog.TurnOpen || now.Sub(mtime) < lifecycle.LiveWindow:
+		return StateLive
+	}
+	return StateIdle
 }
 
 func rowBefore(a, b *Row) bool {

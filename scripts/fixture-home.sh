@@ -332,7 +332,7 @@ if [ "$installed" = 1 ] || [ -n "$src_bin" ]; then
   (
     cd "$home/proj"
     export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" \
-      XDG_STATE_HOME="$home/.local/state" CLAUDE_CONFIG_DIR="$home/.claude" WATCHDECK_ACTIVITY="$activity"
+      XDG_STATE_HOME="$home/.local/state" CLAUDE_CONFIG_DIR="$home/.claude" CODEX_HOME="$home/.codex" WATCHDECK_ACTIVITY="$activity"
     # one intent, every route (the Rules page's "part of" chip)
     "$bin" rules add --block --path '~/.kube/config' --everywhere --yes
     if [ "$installed" = 1 ]; then
@@ -354,6 +354,7 @@ export XDG_CONFIG_HOME='$home/.config'
 export XDG_CACHE_HOME='$home/.cache'
 export XDG_STATE_HOME='$home/.local/state'
 export CLAUDE_CONFIG_DIR='$home/.claude'
+export CODEX_HOME='$home/.codex'
 export WATCHDECK_ACTIVITY='$activity'
 cd '$home/proj'
 $summary

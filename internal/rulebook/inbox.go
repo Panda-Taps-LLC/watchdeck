@@ -122,6 +122,7 @@ type Leak struct {
 	// built from it.
 	TargetCut bool
 	TS        time.Time
+	Harness   string // the session's coding agent, "" for claude-code
 }
 
 // Resolution is one line of the resolutions file.
@@ -435,7 +436,7 @@ func leakItem(lk Leak) Item {
 	}
 	return Item{
 		ID: itemID(lk.SessionID, lk.Ref, KindLeak), Kind: KindLeak, TS: lk.TS.UTC(),
-		Harness: activity.HarnessClaudeCode, SessionID: lk.SessionID, ToolUseID: tu, Agent: lk.Agent, Project: lk.Project,
+		Harness: activity.DefaultHarness(lk.Harness), SessionID: lk.SessionID, ToolUseID: tu, Agent: lk.Agent, Project: lk.Project,
 		What: w, Why: lk.Label + " appeared in the " + lk.Where, Authority: authorityLeak, targetCut: cut,
 	}
 }
@@ -633,7 +634,9 @@ func tilde(p, home string) string {
 // one of the file tools (Read, Write, Edit, MultiEdit, NotebookEdit) gets a
 // deny on reading that file, where the secret now sits, and its everywhere
 // form. A Grep or Glob leak gets none (its target is the search root, not
-// the file), nor does a Bash, WebFetch or reply leak or one whose target
+// the file), nor does a Bash, WebFetch or reply leak,
+// a leak in a Codex session (whose tools are others, and which no rule here
+// reaches) or one whose target
 // the index cut (a rule on the cut path would match nothing).
 // A sandbox refusal and a skill request get none (a skill's sandbox is
 // widened with `rules grant`). For an ask or denial that a built-in pack

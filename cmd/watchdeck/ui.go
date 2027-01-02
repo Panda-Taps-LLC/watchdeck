@@ -48,7 +48,7 @@ with --ensure or --service has no idle exit.
                      else any free port)
   --no-open          do not open a browser; print the URL instead
   --idle MINUTES     idle exit (default 30; 0 disables, except with --detach)
-  --no-transcripts   never read Claude Code session transcripts
+  --no-transcripts   never read session transcripts (Claude Code, Codex)
   --detach           start the dashboard in the background and return once it
                      listens; prints the URL, or with --open opens the browser
                      and prints "opened http://127.0.0.1:<port>/" (no token)

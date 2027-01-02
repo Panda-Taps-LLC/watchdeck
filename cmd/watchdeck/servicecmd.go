@@ -28,8 +28,8 @@ idle exit ('watchdeck ui --service'):
 
 It is restarted only after a failure; 'watchdeck ui --stop' stops it until
 the next login. Output goes to <state dir>/ui.log (0600). The location
-variables set now (XDG_*_HOME, CLAUDE_CONFIG_DIR, WATCHDECK_ACTIVITY) are
-written into the service, which does not inherit your shell.
+variables set now (XDG_*_HOME, CLAUDE_CONFIG_DIR, CODEX_HOME,
+WATCHDECK_ACTIVITY) are written into the service, which does not inherit your shell.
 
   --dry-run   print the file and the commands; change nothing
   --yes       install or uninstall without asking

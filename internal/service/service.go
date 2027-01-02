@@ -50,11 +50,11 @@ type Options struct {
 	Runner  Runner
 }
 
-// passEnv are the variables that move watchdeck's and Claude Code's
-// locations. A service does not inherit the login shell's environment, so
+// passEnv are the variables that move watchdeck's, Claude Code's
+// and Codex's locations. A service does not inherit the login shell's environment, so
 // the ones set at install time are written into the plist or unit; without
 // them the service would read and write other dirs than the CLI does.
-var passEnv = [...]string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "WATCHDECK_ACTIVITY"}
+var passEnv = [...]string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "WATCHDECK_ACTIVITY"}
 
 // Errors.
 var (

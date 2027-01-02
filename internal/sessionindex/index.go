@@ -45,6 +45,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/codexlog"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
@@ -59,7 +60,7 @@ const (
 	metaFile    = "meta.json"
 	textDir     = "text"
 	lockFile    = ".lock"
-	metaVersion = 6 // 6: the model-calls record is counted; 5: token usage per model; 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
+	metaVersion = 7 // 7: Codex sessions; 6: the model-calls record is counted; 5: token usage per model; 4: leak watch findings; 3: harness on every entry; 2: text files named by sha256 of the id
 	titleLen    = 240
 )
 
@@ -77,6 +78,7 @@ var (
 type Options struct {
 	Dir           string // the index dir, paths.SessionIndexDir(); required
 	ProjectsDir   string // Claude Code's projects dir; required for Update
+	CodexDir      string // Codex CLI's home (paths.Paths.CodexDir); "" lists no Codex session
 	TextCap       int64  // per-session search text cap (default DefaultTextCap)
 	MaxRead       int64  // per-file tail read (default transcript.DefaultMaxBytes, 32 MiB)
 	MaxLine       int    // longest line (default transcript.DefaultMaxLine, 2 MiB)
@@ -93,6 +95,8 @@ type FileState struct {
 	// Last is the message the file's newest assistant rows belong to, so an
 	// append that continues it is not counted twice.
 	Last MsgUsage `json:"last_msg,omitzero"`
+	// Codex is the reader's state for a Codex log (codex.go).
+	Codex codexlog.State `json:"codex,omitzero"`
 }
 
 // CallsState is the resume state of a session's model-calls record
@@ -129,7 +133,7 @@ type MsgUsage = tally.MsgUsage
 type Entry struct {
 	ID         string    `json:"id"`
 	Harness    string    `json:"harness"`
-	ProjectDir string    `json:"project_dir"` // the escaped project dir name under projects/
+	ProjectDir string    `json:"project_dir"` // the escaped project dir name under projects/; "" for Codex
 	Path       string    `json:"path"`        // the main transcript as the projects dir names it
 	Size       int64     `json:"size"`
 	Mtime      time.Time `json:"mtime"`
@@ -176,6 +180,10 @@ type Entry struct {
 	// not be read: the totals are then a floor.
 	Calls       *CallsState `json:"calls,omitempty"`
 	CallsUnread bool        `json:"calls_unread,omitempty"`
+	// Codex is the main file's FileState.Codex; its Turn says whether the
+	// session is working or waiting for the next instruction. Zero for a
+	// Claude Code session.
+	Codex codexlog.State `json:"codex,omitzero"`
 }
 
 // MaxFindings is the most findings one entry keeps.
@@ -214,6 +222,8 @@ type meta struct {
 	Version  int               `json:"version"`
 	Updated  time.Time         `json:"updated"`
 	Sessions map[string]*Entry `json:"sessions"`
+	// CodexRoots is codexlog.Discover's memory: thread id to session id.
+	CodexRoots map[string]string `json:"codex_roots,omitempty"`
 }
 
 // Index is an opened session index. It is not safe for concurrent use by
@@ -368,6 +378,10 @@ func (ix *Index) update(all bool) (st Stats, err error) {
 	if err != nil {
 		return st, err
 	}
+	if ix.m.CodexRoots == nil {
+		ix.m.CodexRoots = map[string]string{}
+	}
+	refs = append(refs, codexlog.Discover(ix.o.CodexDir, ix.m.CodexRoots)...)
 	if all {
 		// saved empty first, for the same reason rebuild drops an entry
 		// before renaming its text file into place
@@ -562,16 +576,18 @@ func (ix *Index) rebuild(ref *transcript.SessionFiles) error {
 	defer os.Remove(tmpName) // a no-op once it is renamed into place
 	w := bufio.NewWriterSize(tmp, 64<<10)
 	e := &Entry{
-		ID:         ref.ID,
-		Harness:    activity.HarnessClaudeCode,
-		ProjectDir: filepath.Base(ref.ProjectDir),
-		Path:       ref.Path,
-		Size:       ref.Main.Size,
-		Mtime:      ref.Main.ModTime,
+		ID:      ref.ID,
+		Harness: activity.DefaultHarness(ref.Harness),
+		Path:    ref.Path,
+		Size:    ref.Main.Size,
+		Mtime:   ref.Main.ModTime,
+	}
+	if ref.ProjectDir != "" { // a Codex log is not filed by project
+		e.ProjectDir = filepath.Base(ref.ProjectDir)
 	}
 	s := &sink{w: w, cap: ix.o.TextCap}
 	b := ix.newBuilder(e, s)
-	b.last = &e.LastMsg
+	b.last, b.codex = &e.LastMsg, &e.Codex
 	off, err := b.readFile(ref.Main.Resolved, true, 0)
 	if err != nil {
 		tmp.Close()
@@ -581,14 +597,15 @@ func (ix *Index) rebuild(ref *transcript.SessionFiles) error {
 	for _, f := range ref.SubagentFiles {
 		b.agent = agentOf(f.Name)
 		var last MsgUsage
-		b.last = &last
+		var cx codexlog.State
+		b.last, b.codex = &last, &cx
 		before := append([]ModelUsage(nil), e.Usage...)
 		off, err := b.readFile(f.Resolved, false, 0)
 		if err != nil {
 			e.Usage = before // nothing of a file that is not recorded is counted
 			continue         // a subagent file that vanished between listing and reading
 		}
-		e.SubagentFiles = append(e.SubagentFiles, FileState{Name: f.Name, Size: f.Size, Mtime: f.ModTime, Offset: off, Last: last})
+		e.SubagentFiles = append(e.SubagentFiles, FileState{Name: f.Name, Size: f.Size, Mtime: f.ModTime, Offset: off, Last: last, Codex: cx})
 	}
 	if ref.Calls != nil {
 		// a record that cannot be read counts nothing and is tried again
@@ -649,7 +666,7 @@ func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
 		return err // the text file is truncated back to TextBytes by the next reconcile
 	}
 	if ref.Main.Size != e.Size || !ref.Main.ModTime.Equal(e.Mtime) {
-		b.last = &ne.LastMsg
+		b.last, b.codex = &ne.LastMsg, &ne.Codex
 		off, err := b.readFile(ref.Main.Resolved, true, e.Offset)
 		if err != nil {
 			return fail(err)
@@ -668,13 +685,13 @@ func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
 			continue
 		}
 		b.agent = agentOf(sf.Name)
-		last := prev.Last // the zero value for a new file
-		b.last = &last
+		last, cx := prev.Last, prev.Codex // the zero values for a new file
+		b.last, b.codex = &last, &cx
 		off, err := b.readFile(sf.Resolved, false, prev.Offset) // prev.Offset is 0 for a new file
 		if err != nil {
 			return fail(err)
 		}
-		ne.SubagentFiles = append(ne.SubagentFiles, FileState{Name: sf.Name, Size: sf.Size, Mtime: sf.ModTime, Offset: off, Last: last})
+		ne.SubagentFiles = append(ne.SubagentFiles, FileState{Name: sf.Name, Size: sf.Size, Mtime: sf.ModTime, Offset: off, Last: last, Codex: cx})
 	}
 	ne.CallsUnread = false
 	if c := ref.Calls; c != nil && (e.Calls == nil || e.Calls.Size != c.Size || !e.Calls.Mtime.Equal(c.ModTime)) {

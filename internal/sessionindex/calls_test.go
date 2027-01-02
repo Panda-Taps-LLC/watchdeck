@@ -546,9 +546,9 @@ func TestReadCallsLeavesPreviousStateAlone(t *testing.T) {
 
 // An index written before the model-calls record was counted (version 5)
 // is rebuilt once, and the rebuilt entry has the compaction's tokens.
-func TestMetaVersionSixRebuilds(t *testing.T) {
-	if metaVersion != 6 {
-		t.Fatalf("metaVersion %d, want 6", metaVersion)
+func TestMetaVersionSevenRebuilds(t *testing.T) {
+	if metaVersion != 7 {
+		t.Fatalf("metaVersion %d, want 7", metaVersion)
 	}
 	e := newEnv(t)
 	copyFixtureB1(t, e)
@@ -572,7 +572,7 @@ func TestMetaVersionSixRebuilds(t *testing.T) {
 		t.Errorf("usage after the rebuild: %+v", got)
 	}
 	b, err := os.ReadFile(filepath.Join(e.dir, "meta.json"))
-	if err != nil || !strings.Contains(string(b), `"version":6`) {
+	if err != nil || !strings.Contains(string(b), `"version":7`) {
 		t.Errorf("meta.json after the rebuild: %v %.60s", err, b)
 	}
 }

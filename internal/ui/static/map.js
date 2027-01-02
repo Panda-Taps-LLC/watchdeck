@@ -676,12 +676,16 @@ export function mapView(ctx) {
     return h("span", { class: "tag usage", title: lines.join("\n") }, M.usage.tag(fmt.tokens(u.tokens), cost));
   }
 
+  /** otherAgent(): the name of the coding agent this session belongs to, "" for Claude Code. */
+  const otherAgent = () => COPY.sessions.agents[st.graph && st.graph.session && st.graph.session.harness] || "";
+
   function renderBanners() {
     const out = [];
     const s = (st.graph && st.graph.session) || {};
     if (st.error) out.push(h("div", { class: "banner deny", role: "alert" }, st.error));
     if (s.no_transcripts) out.push(h("div", { class: "banner" }, M.banner.noTranscripts));
     else if (s.transcript_missing) out.push(h("div", { class: "banner" }, M.banner.missing(s.transcript_path)));
+    if (otherAgent()) out.push(h("div", { class: "banner" }, M.banner.readOnly(otherAgent())));
     if (s.truncated) out.push(h("div", { class: "banner" }, M.banner.truncated));
     ui.banners.replaceChildren(...out);
   }
@@ -1171,7 +1175,7 @@ export function mapView(ctx) {
     if (n.kind === "tool" || n.kind === "mcp") {
       const pol = d.policy;
       const touched = pol && (num(pol.allow) || num(pol.ask) || num(pol.deny));
-      if (!touched) out.push(h("p", { class: "muted small" }, C.ownTool));
+      if (!touched) out.push(h("p", { class: "muted small" }, otherAgent() ? C.ownToolOther(otherAgent()) : C.ownTool));
     }
     return out;
   }
@@ -1260,7 +1264,7 @@ export function mapView(ctx) {
         "div",
         { class: "card stack-sm" },
         h("p", { class: "lbl" }, X.whereTitle),
-        h("p", { class: "small" }, X.where),
+        h("p", { class: "small" }, otherAgent() ? X.whereOther(otherAgent()) : X.where),
         h("p", { class: "privacy" }, X.privacy, h("code", null, X.privacyCmd), X.privacyEnd),
       ),
     );
