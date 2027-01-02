@@ -150,7 +150,7 @@ function settingsPage() {
       h(
         "div",
         { class: "row" },
-        h("button", { type: "button", class: "btn ghost", disabled: busy || state === "installed", on: { click: () => act(t, "install") } }, C.install),
+        h("button", { type: "button", class: "btn ghost", disabled: busy || (state === "installed" && st.waitHooks === true), on: { click: () => act(t, "install") } }, C.install),
         h("button", { type: "button", class: "btn ghost", disabled: busy || state === "none", on: { click: () => act(t, "uninstall") } }, C.uninstall),
         h("span", { class: "src mono right set-cli" }, C.cli(state === "installed" ? "uninstall" : "install", t.id === "project")),
       ),

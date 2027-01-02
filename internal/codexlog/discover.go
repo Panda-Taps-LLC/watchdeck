@@ -4,7 +4,7 @@
 // agent map need no second model.
 //
 // On-disk layout (checked 2027-01-02 against codex-cli 0.180.0, run against a
-// scripted local model server; DESIGN section 34):
+// scripted local model server; DESIGN section 35):
 //
 //	<codex home>/sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl
 //	<codex home>/thread-writer-locks/<thread id>.lock   while the thread is open
@@ -185,6 +185,14 @@ func readRoot(path, id string) (string, bool) {
 	return id, true
 }
 
+// LocksDir is where Codex keeps one file per open thread.
+func LocksDir(home string) string {
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, locksDir)
+}
+
 // Open reports whether Codex has the thread open. known is false when this
 // Codex home has no lock directory (an older version) and nothing can be
 // said. Only the file's presence is checked, its lock is never tried; a
@@ -193,7 +201,7 @@ func Open(home, id string) (open, known bool) {
 	if home == "" || !transcript.ValidID(id) {
 		return false, false
 	}
-	dir := filepath.Join(home, locksDir)
+	dir := LocksDir(home)
 	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
 		return false, false
 	}

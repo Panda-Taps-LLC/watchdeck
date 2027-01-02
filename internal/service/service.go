@@ -54,7 +54,7 @@ type Options struct {
 // and Codex's locations. A service does not inherit the login shell's environment, so
 // the ones set at install time are written into the plist or unit; without
 // them the service would read and write other dirs than the CLI does.
-var passEnv = [...]string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "WATCHDECK_ACTIVITY"}
+var passEnv = [...]string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "WATCHDECK_ACTIVITY"}
 
 // Errors.
 var (

@@ -23,6 +23,8 @@ const advancedUsage = `usage: watchdeck advanced <command> [args]
   init       write a PERMISSIONS.yaml request for a skill from a scan
   validate   validate a PERMISSIONS.yaml or a skill directory
   enforce    install | uninstall | status of the hooks in Claude Code settings
+  opencode   install | uninstall | status of the opencode plugin that tells
+             watchdeck which opencode sessions work or wait for you
   index      rebuild or show the skill index cache; "index sessions" refreshes
              (--rebuild, --purge) the session index
   sessions   list every project's Claude Code sessions (--project, --since,

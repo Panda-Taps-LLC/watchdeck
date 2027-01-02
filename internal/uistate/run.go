@@ -299,7 +299,7 @@ func DaemonEnv(environ []string) []string {
 		}
 		switch {
 		case k == "PATH", k == "HOME", k == "USER", k == "LOGNAME", k == "SHELL",
-			k == "TMPDIR", k == "LANG", k == "TZ", k == "BROWSER", k == "CLAUDE_CONFIG_DIR", k == "CODEX_HOME",
+			k == "TMPDIR", k == "LANG", k == "TZ", k == "BROWSER", k == "CLAUDE_CONFIG_DIR", k == "CODEX_HOME", k == "COPILOT_HOME",
 			strings.HasPrefix(k, "LC_"), strings.HasPrefix(k, "XDG_"), strings.HasPrefix(k, "WATCHDECK_"):
 			out = append(out, kv)
 		}

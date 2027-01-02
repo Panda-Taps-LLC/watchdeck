@@ -39,7 +39,8 @@ then works in this order:
      the rules watchdeck added (recorded in its ledger when they were added)
      from every settings file the ledger names, user and project alike,
      writing a .bak-<ts> backup first; rules you wrote yourself stay.
-     The hook in Codex CLI's hooks.json goes the same way
+     The hook in Codex CLI's hooks.json goes the same way, and the
+     opencode plugin is deleted
   5. turns ui.autostart off in config.yaml
   6. with --purge: deletes watchdeck's config dir (overrides.yaml,
      config.yaml), state dir (activity log, session index, backups, the
@@ -306,6 +307,7 @@ func planUninstall(hp paths.Paths, env map[string]string, o uninstallOptions) (*
 		}
 	}
 	planCodex(p, hp)
+	planOpencode(p, hp)
 	for _, path := range targets {
 		hookTarget := path == userPath || (o.project && path == projPath)
 		var lines []string

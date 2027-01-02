@@ -125,8 +125,8 @@ func cmdDemo(args []string, stdout, stderr io.Writer) int {
 // demoDone reports where a kept tree is; the deferred cleanup removes the rest.
 func demoDone(stdout io.Writer, e *demo.Env, keep bool) int {
 	if keep {
-		fmt.Fprintf(stdout, "The demo files stay in %s (--keep). To look at them in the dashboard:\n  env HOME=%s XDG_CONFIG_HOME=%s XDG_CACHE_HOME=%s XDG_STATE_HOME=%s CLAUDE_CONFIG_DIR=%s CODEX_HOME=%s WATCHDECK_ACTIVITY=%s watchdeck ui --no-transcripts\n",
-			e.Base, e.Home, e.XDGConfig, e.XDGCache, e.XDGState, e.ClaudeDir, filepath.Join(e.Home, ".codex"), e.Activity)
+		fmt.Fprintf(stdout, "The demo files stay in %s (--keep). To look at them in the dashboard:\n  env HOME=%s XDG_CONFIG_HOME=%s XDG_CACHE_HOME=%s XDG_STATE_HOME=%s CLAUDE_CONFIG_DIR=%s CODEX_HOME=%s COPILOT_HOME=%s WATCHDECK_ACTIVITY=%s watchdeck ui --no-transcripts\n",
+			e.Base, e.Home, e.XDGConfig, e.XDGCache, e.XDGState, e.ClaudeDir, filepath.Join(e.Home, ".codex"), filepath.Join(e.Home, ".copilot"), e.Activity)
 	}
 	return 0
 }

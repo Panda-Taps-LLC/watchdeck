@@ -30,6 +30,12 @@ const (
 	MatcherDenied     = "*"          // every tool (2026-10-19; M4 to M6 installs wrote MatcherDeniedOld)
 	MatcherDeniedOld  = "Bash|Skill" // the earlier PermissionDenied matcher; Install migrates it to MatcherDenied
 	MatcherAll        = ""           // no "matcher" key in the group
+
+	EventPermission         = "PermissionRequest" // waits: a prompt is about to show
+	EventNotification       = "Notification"      // waits: a prompt is still open
+	EventStop               = "Stop"              // waits: the turn ended
+	EventStopFailure        = "StopFailure"       // waits: the turn ended on an API error
+	MatcherPermissionPrompt = "permission_prompt" // the one notification wanted
 )
 
 // registration is one (event, matcher) pair Install adds and Uninstall removes.
@@ -51,10 +57,31 @@ var registrations = []registration{
 // HookCount is how many hook registrations a complete install holds.
 const HookCount = 6
 
-// events lists each event of registrations once, in install order.
+// waitRegistrations tell the dashboard which sessions wait for the person
+// (DESIGN section 37). Install adds them with the rest. They protect
+// nothing, so a file without them (every install before them) is still
+// Complete. Each event is one Claude Code has had for longer than
+// PermissionDenied: an older Claude Code ignores a whole settings file that
+// names an event it does not know, so a newer one would cost protection.
+var waitRegistrations = []registration{
+	{EventPermission, MatcherAll},
+	{EventNotification, MatcherPermissionPrompt},
+	{EventStop, MatcherAll},
+	{EventStopFailure, MatcherAll},
+}
+
+// WaitHookCount is how many registrations waitRegistrations holds.
+const WaitHookCount = 4
+
+// allRegistrations is registrations, then waitRegistrations.
+func allRegistrations() []registration {
+	return append(append([]registration(nil), registrations...), waitRegistrations...)
+}
+
+// events lists each event of allRegistrations once, in install order.
 func events() []string {
 	var out []string
-	for _, r := range registrations {
+	for _, r := range allRegistrations() {
 		if len(out) == 0 || out[len(out)-1] != r.event {
 			out = append(out, r.event)
 		}
@@ -86,6 +113,7 @@ type Status struct {
 	Excluded       bool   // sandbox.excludedCommands holds ExcludedCommand
 	SandboxEnabled bool   // sandbox.enabled is true
 	Complete       bool   // all HookCount hooks && Excluded
+	WaitHooks      bool   // all WaitHookCount hooks that say a session waits; not part of Complete
 }
 
 // Count is how many of the HookCount registrations hold our hook.
@@ -411,11 +439,10 @@ func executable(p string) bool {
 	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
 }
 
-// Install registers the six hooks (exec form, absolute binary path), each as
-// a new group under its event, and adds the sandbox exclusion. Whichever of the
-// seven is already present is left alone, so a v0.1 file holding only the Bash
-// group gains exactly the five new groups and an M4 file the three lifecycle
-// groups. Existing entries are never modified, except that one of ours naming
+// Install registers the six hooks and the four wait hooks (exec form, absolute
+// binary path), each as a new group under its event, and adds the sandbox
+// exclusion. Whichever is already present is left alone, so a v0.1 file holding only the Bash
+// group gains exactly the other groups. Existing entries are never modified, except that one of ours naming
 // a binary that is gone is repointed at binary (repoint).
 // Idempotent: a second call reports no change and does not rewrite the file.
 func Install(path, binary string) (Change, error) {
@@ -477,7 +504,7 @@ func install(path, binary string, exclusionOnly, write, prune bool, extra Extra)
 			return Change{}, err
 		}
 		ch.Updated = append(ch.Updated, migrated...)
-		for _, r := range append(append([]registration(nil), registrations...), extra.regs()...) {
+		for _, r := range append(allRegistrations(), extra.regs()...) {
 			if wild && r.event == EventPre && !isWildcard(r.matcher) {
 				continue
 			}
@@ -654,6 +681,15 @@ func Inspect(path string) (Status, error) {
 		}
 	}
 	st.Complete = st.Count() == HookCount && st.Excluded
+	st.WaitHooks = true
+	for _, r := range waitRegistrations {
+		groups, _, err := eventGroups(obj, r.event, false)
+		if err != nil {
+			return Status{}, err
+		}
+		_, ok := findHookFor(groups, r.matcher)
+		st.WaitHooks = st.WaitHooks && ok
+	}
 	return st, nil
 }
 
@@ -730,7 +766,7 @@ func Duplicates(path string) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, r := range registrations {
+	for _, r := range allRegistrations() {
 		groups, _, err := eventGroups(obj, r.event, false)
 		if err != nil {
 			return nil, err

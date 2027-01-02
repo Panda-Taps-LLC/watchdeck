@@ -26,14 +26,14 @@ func TestInstallRepointsMissingBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan, err := Plan(p, bin, false)
-	if err != nil || len(plan) != HookCount || !strings.HasPrefix(plan[0], "(update) hooks.PreToolUse: "+gone+" -> "+bin) {
+	if err != nil || len(plan) != HookCount+WaitHookCount || !strings.HasPrefix(plan[0], "(update) hooks.PreToolUse: "+gone+" -> "+bin) {
 		t.Fatalf("plan = %v, %v", plan, err)
 	}
 	ch, err := Install(p, bin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ch.Changed() || len(ch.Updated) != HookCount || len(ch.Added) != 0 || ch.Backup == "" {
+	if !ch.Changed() || len(ch.Updated) != HookCount+WaitHookCount || len(ch.Added) != 0 || ch.Backup == "" {
 		t.Fatalf("install over a missing binary = %+v", ch)
 	}
 	if want := "hooks.PreToolUse: " + gone + " -> " + bin + " hook (matcher Bash)"; ch.Updated[0] != want {

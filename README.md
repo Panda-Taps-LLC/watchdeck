@@ -44,6 +44,7 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 Besides the map and the one-click rule:
 
+- **Waiting on you.** Sessions stopped on a permission prompt, a question, a plan or a finished turn come first on Home, the longest wait on top. It is its own list, apart from Needs you. [Guide](docs/GUIDE.md#sessions-waiting-on-you).
 - **Leak watch.** A secret-shaped string in any session's tool results, replies or tool inputs becomes a "Secret seen" row in Needs you, saying where it was seen and never holding the secret.
 - **Rules that cover every route.** One rule for a path, a domain or a command is written as every rule that reaches it (Claude Code's own rule, a search rule, a shell rule) and removed as one; skill scripts are not covered.
 - **Allow for a while.** Pause one of watchdeck's own rules for an hour or a session, or widen a skill's sandbox for up to eight hours; it ends by itself and never allows what Claude Code refused.
@@ -86,7 +87,7 @@ Auto mode decides one call at a time, inside one session, and its Recently denie
 - **`bypassPermissions` mode.** Claude Code can settle an ask there without you, so watchdeck's asks drop the sandbox rewrite; an interactive bypass session is not verified.
 - **A person turning it off.** Anyone who can edit your Claude Code settings can remove watchdeck's hooks; `watchdeck doctor` says when it is not installed.
 - **Commands built at run time.** Words another program produces when the command runs, such as `tr`, `sed` or `base64` output piped into a shell, are not seen.
-- **Anything outside Claude Code.** Codex CLI sessions are listed and searched; [watchdeck's own rules work there once you turn them on, the sandbox and budgets do not](docs/GUIDE.md#codex-cli). A program running as you that Claude Code did not start is out of reach.
+- **Anything outside Claude Code.** Codex CLI sessions are listed and searched; [watchdeck's own rules work there once you turn them on, the sandbox and budgets do not](docs/GUIDE.md#codex-cli). Copilot CLI and opencode sessions are only shown as [working, waiting or done](docs/GUIDE.md#copilot-cli-and-opencode). A program running as you that Claude Code did not start is out of reach.
 - **A model set on spending past its budget.** The budget is an estimate that stops runaway sessions. A session ends up over its cap by about one model call per running agent, and a model with shell access can edit the policy file or type a budget command in a form the hook does not read.
 
 The full list, with the tests behind each line: [docs/GUIDE.md](docs/GUIDE.md#what-this-does-not-do).

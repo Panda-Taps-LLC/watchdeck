@@ -7,7 +7,11 @@
 //      "Turn it on" button that installs into the user settings through
 //      write.js (GET /api/enforce for the confirmation) when nothing of
 //      watchdeck's is there yet, else a link to Settings (canInstall).
-//      Skill changes follows it, only when a skill differs from what was
+//      Waiting on you follows it: the sessions that stopped until the
+//      person answers, the longest wait on top (GET /api/sessions?waiting=1);
+//      gone when none waits. When these settings predate the hooks that say
+//      so, one line offers to add them.
+//      Skill changes comes next, only when a skill differs from what was
 //      accepted (GET /api/skill-changes, on mount and once a minute).
 //   2. Needs you: GET /api/needs items, one cell of rows. A row is one
 //      sentence (COPY.home.need.sentence, the item's what in mono), one
@@ -39,7 +43,7 @@
 import { api, registerPage, h, replace, icon, toast, store, fmt, el, ApiError } from "./app.js";
 import { COPY, protectionWord, authorityLabel, authorityGlyph, dollars } from "./copy.js";
 import { writeWithConfirm, cancelled } from "./write.js";
-import { liveCard } from "./sessions.js";
+import { agentTag, liveCard } from "./sessions.js";
 import { timelineHash } from "./map.js";
 import { skillHash } from "./shared.js";
 import { CHANGES, changesHash } from "./changes.js";
@@ -55,6 +59,7 @@ const UNDO_MS = 8000;
 const CHANGES_MS = 60000;
 const CHANGES_SHOWN = 3;
 const LIVE_LIMIT = 12;
+const WAIT_LIMIT = 8;
 const RECENT_LIMIT = 12;
 const NEEDS = "/api/needs";
 // Today's figure (Plan 11). Without ?nonce=1: a poll never takes one of the
@@ -178,11 +183,13 @@ function homePage() {
   let installing = false;
   let sheet = null; // the open decision sheet: {finish}
   const n = {}; // nodes
-  const seq = { changes: 0, needs: 0, live: 0, recent: 0, budget: 0 };
+  const seq = { waiting: 0, changes: 0, needs: 0, live: 0, recent: 0, budget: 0 };
   const data = {
     needs: null, // GET /api/needs body
     needsError: null,
     nonce: "", // the needs routes' one-use confirmation token
+    waiting: [], // rows of sessions that wait on the person, longest first
+    waitingTotal: 0,
     live: null, // live session rows
     liveTotal: 0,
     liveError: null,
@@ -245,6 +252,65 @@ function homePage() {
     }
     renderLive();
     renderSentence();
+  }
+
+  /** loadWaiting(): who waits on the person; a failure keeps what is shown. */
+  async function loadWaiting() {
+    const my = ++seq.waiting;
+    try {
+      const body = await api.get(`/api/sessions?waiting=1&limit=${WAIT_LIMIT}`);
+      if (!root || my !== seq.waiting) return;
+      data.waiting = (body && body.sessions) || [];
+      data.waitingTotal = (body && body.total) || 0;
+    } catch (_) {
+      return;
+    }
+    renderWaiting();
+    renderSentence();
+  }
+
+  /** waitHooksMissing(): watchdeck's checks are in these settings, without the hooks that report a wait. */
+  function waitHooksMissing() {
+    const k = (store.status && store.status.hook) || {};
+    return k.hookInstalled === true && k.waitHooks === false;
+  }
+
+  function waitRow(s) {
+    const W = C.waiting;
+    const w = s.waiting;
+    const name = s.project_name || COPY.sessions.card.session;
+    const does = W.does(w, W.TOOL).map((p) => (p === W.TOOL ? h("span", { class: "mono need-what" }, w.tool) : p));
+    return h(
+      "li",
+      { class: "home-need", dataset: { id: s.id, kind: w.kind } },
+      h(
+        "div",
+        { class: "need-text" },
+        h("p", { class: "need-sentence" }, h("strong", null, name), s.status_only ? [" ", agentTag(s)] : null, does),
+        h("p", { class: "need-meta", title: fmt.time(w.since) }, [W.since(fmt.since(w.since)), s.title].filter(Boolean).join(C.sep)),
+      ),
+      s.status_only ? null : h("a", { class: "btn ghost small need-decide", href: "#/sessions/" + encodeURIComponent(s.id), "aria-label": W.openLabel(name) }, W.open),
+    );
+  }
+
+  /** renderWaiting(force): with force, also while its own button has the focus (the hooks were just added). */
+  function renderWaiting(force = false) {
+    if (!n.waiting || (!force && keepFocus(n.waiting))) return;
+    const W = C.waiting;
+    const list = data.waiting;
+    const offer = !list.length && waitHooksMissing();
+    n.waiting.hidden = !list.length && !offer;
+    replace(n.waitingCount, list.length ? h("span", { class: "count-pill", title: W.count(data.waitingTotal) }, String(data.waitingTotal)) : null);
+    replace(n.waitingNote, list.length ? h("span", { class: "src" }, W.note) : null);
+    if (offer) {
+      replace(
+        n.waitingBody,
+        h("div", { class: "home-needs card" }, h("div", { class: "home-need" }, h("p", { class: "need-sentence" }, W.off), h("button", { type: "button", class: "btn small need-decide", disabled: installing, on: { click: install } }, W.turnOn))),
+      );
+      return;
+    }
+    const more = data.waitingTotal - list.length;
+    replace(n.waitingBody, h("ul", { class: "home-needs home-waits card" }, list.map(waitRow)), more > 0 ? h("a", { class: "btn link small", href: "#/sessions" }, W.more(more)) : null);
   }
 
   async function loadRecent() {
@@ -333,6 +399,7 @@ function homePage() {
   }
 
   function reloadAll() {
+    loadWaiting();
     loadNeeds();
     loadLive();
     loadRecent();
@@ -589,6 +656,7 @@ function homePage() {
   async function install() {
     if (installing) return;
     installing = true; // from the first click: a second one does nothing
+    const adding = waitHooksMissing();
     renderSentence();
     try {
       const S = COPY.settings;
@@ -618,7 +686,7 @@ function homePage() {
         },
       });
       if (r === cancelled() || !r.ok) return;
-      toast(C.installed, "ok");
+      toast(adding ? C.waiting.turnedOn : C.installed, "ok");
       try {
         await store.refreshStatus();
       } catch (_) {
@@ -627,6 +695,7 @@ function homePage() {
     } finally {
       installing = false;
       renderSentence();
+      renderWaiting(true);
     }
   }
 
@@ -937,7 +1006,7 @@ function homePage() {
       replace(n.sentence, h("p", { class: "home-sentence muted" }, C.checking), n.today);
       return;
     }
-    const kids = [h("p", { class: "home-sentence" }, C.sentence({ protection, live: data.liveTotal, needs: (data.needs && data.needs.count) || 0, changed: data.changed.length }))];
+    const kids = [h("p", { class: "home-sentence" }, C.sentence({ protection, live: data.liveTotal, waiting: data.waitingTotal, needs: (data.needs && data.needs.count) || 0, changed: data.changed.length }))];
     if (canInstall(st)) {
       kids.push(h("button", { type: "button", class: "btn", disabled: installing, on: { click: install } }, C.turnOn));
     } else if (protection === "observing") {
@@ -1131,6 +1200,11 @@ function homePage() {
   function build() {
     n.sentence = h("div", { class: "row home-lead", "aria-live": "polite" });
     n.today = h("span", { class: "home-today" }); // kept across renderSentence's rebuilds
+    n.waitingCount = h("span", { class: "home-count", "aria-live": "polite" });
+    n.waitingNote = h("span", { class: "home-rec" });
+    n.waitingBody = h("div", { class: "home-body" });
+    n.waiting = section("home-waiting-h", [C.waiting.heading, " ", n.waitingCount], [h("span", { class: "grow" }), n.waitingNote], n.waitingBody);
+    n.waiting.hidden = true;
     n.changesBody = h("div", { class: "home-body" });
     n.changes = section("home-changes-h", C.changesHeading, null, n.changesBody);
     n.changes.hidden = true;
@@ -1142,6 +1216,7 @@ function homePage() {
     replace(
       root,
       h("div", { class: "page-head" }, h("h1", { class: "sr" }, C.heading), n.sentence),
+      n.waiting,
       n.changes,
       section("home-needs-h", [C.needsHeading, " ", n.needsCount], [h("span", { class: "grow" }), n.needsLink], n.needsBody),
       section("home-live-h", C.liveHeading, null, n.liveBody),
@@ -1162,13 +1237,17 @@ function homePage() {
       root = r;
       build();
       unsub = store.subscribe((ev, _s, payload) => {
-        if (ev === "status") renderSentence();
-        else if (ev === "activity") {
+        if (ev === "status") {
+          renderSentence();
+          renderWaiting(); // the offer to add the hooks follows the settings
+        } else if (ev === "activity") {
           nudge(loadNeeds);
           nudge(loadRecent);
           nudge(loadBudget); // a budget record: the figure moved
-        } else if (ev === "event" && payload && payload.name === "session") nudge(loadLive);
-        else if (ev === "event" && payload && payload.name === "index") nudge(loadNeeds); // leak watch
+        } else if (ev === "event" && payload && payload.name === "session") {
+          nudge(loadLive);
+          nudge(loadWaiting);
+        } else if (ev === "event" && payload && payload.name === "index") nudge(loadNeeds); // leak watch
       });
       timer = setInterval(() => {
         if (!document.hidden) reloadAll();
@@ -1195,6 +1274,8 @@ function homePage() {
       data.leaving.clear();
       data.budget = null;
       data.changed = [];
+      data.waiting = [];
+      data.waitingTotal = 0;
     },
   };
 }

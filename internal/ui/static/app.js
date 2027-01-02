@@ -499,6 +499,15 @@ export const fmt = {
     if (s < 86400) return a.hours(Math.floor(s / 3600));
     return a.days(Math.floor(s / 86400));
   },
+  /** since(ts): how long ago without the "ago": "12 s", "3 min", "2 h 5 min" (COPY.common.since). */
+  since(ts) {
+    const s = Math.max(0, Math.round((Date.now() - new Date(ts).getTime()) / 1000));
+    if (Number.isNaN(s)) return "";
+    const c = COPY.common.since;
+    if (s < 60) return c.seconds(s);
+    if (s < 3600) return c.minutes(Math.floor(s / 60));
+    return c.hours(Math.floor(s / 3600), Math.floor((s % 3600) / 60));
+  },
   /** usd(n): "<$0.01", "$0.44", "$12.30", "$1,234" (COPY.common.usd); "" for a non-number. */
   usd(n) {
     if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "";
@@ -585,8 +594,8 @@ const PILL_LIGHT = { protected: "ok", observing: "ask", partial: "ask", off: "of
 
 /**
  * renderProtection(st): the header pill from GET /api/status. Text is
- * protectionLabel(protectionWord(st)) plus " · N live" when sessions are
- * live; the tooltip says in plain words what is in place.
+ * protectionLabel(protectionWord(st)) plus " · N waiting" when sessions wait on the
+ * person, else " · N live" when some are; the tooltip says in plain words what is in place.
  */
 function renderProtection(st) {
   const light = el("protect-light");
@@ -597,7 +606,8 @@ function renderProtection(st) {
   light.className = "light sm " + PILL_LIGHT[word];
   state.textContent = protectionLabel(word);
   const live = st && Number(st.live) > 0 ? Number(st.live) : 0;
-  if (slots.liveSessions) slots.liveSessions.textContent = live ? COPY.pill.live(live) : "";
+  const waiting = st && Number(st.waiting) > 0 ? Number(st.waiting) : 0;
+  if (slots.liveSessions) slots.liveSessions.textContent = waiting ? COPY.pill.waiting(waiting) : live ? COPY.pill.live(live) : "";
   const p = COPY.pill;
   const hook = st && st.hook;
   const details = [];
@@ -607,6 +617,7 @@ function renderProtection(st) {
     details.push(p.skills(!!hook.skillHook));
     details.push(p.denials(!!hook.deniedHook));
     details.push(p.lifecycle(!!(hook.startHook && hook.endHook && hook.promptHook)));
+    details.push(p.waits(!!hook.waitHooks));
     details.push(p.exclusion(!!hook.excluded));
   }
   if (st && st.enforcementAvailable === false) details.push(p.noBackend(st.platform));
@@ -824,6 +835,7 @@ export async function stream() {
           continue;
         }
         if (name === "activity") pollActivity();
+        if (name === "session") pollStatus(); // the header counts live and waiting sessions
         notify("event", { name, data: payload });
       }
     }
