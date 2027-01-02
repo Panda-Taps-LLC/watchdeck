@@ -43,7 +43,7 @@
 import { api, registerPage, h, replace, icon, toast, store, fmt, el, ApiError } from "./app.js";
 import { COPY, protectionWord, authorityLabel, authorityGlyph, dollars } from "./copy.js";
 import { writeWithConfirm, cancelled } from "./write.js";
-import { liveCard } from "./sessions.js";
+import { agentTag, liveCard } from "./sessions.js";
 import { timelineHash } from "./map.js";
 import { skillHash } from "./shared.js";
 import { CHANGES, changesHash } from "./changes.js";
@@ -286,10 +286,10 @@ function homePage() {
       h(
         "div",
         { class: "need-text" },
-        h("p", { class: "need-sentence" }, h("strong", null, name), does),
+        h("p", { class: "need-sentence" }, h("strong", null, name), s.status_only ? [" ", agentTag(s)] : null, does),
         h("p", { class: "need-meta", title: fmt.time(w.since) }, [W.since(fmt.since(w.since)), s.title].filter(Boolean).join(C.sep)),
       ),
-      h("a", { class: "btn ghost small need-decide", href: "#/sessions/" + encodeURIComponent(s.id), "aria-label": W.openLabel(name) }, W.open),
+      s.status_only ? null : h("a", { class: "btn ghost small need-decide", href: "#/sessions/" + encodeURIComponent(s.id), "aria-label": W.openLabel(name) }, W.open),
     );
   }
 

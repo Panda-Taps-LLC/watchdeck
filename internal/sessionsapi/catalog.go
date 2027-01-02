@@ -1,5 +1,6 @@
 // Package sessionsapi is the dashboard's session catalog (M5.5): every Claude
 // Code and Codex CLI session the machine knows, merged from three sources,
+// the sessions of agents shown by their state alone (internal/agentstat),
 // plus the routes that serve it and the event source behind GET /api/events.
 //
 //   - the session index (internal/sessionindex): metadata of every
@@ -44,6 +45,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/agentstat"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/codexlog"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
@@ -91,8 +93,11 @@ type Denial struct {
 // Row is one session in GET /api/sessions and `watchdeck sessions --json`
 // style listings.
 type Row struct {
-	ID          string   `json:"id"`
-	Harness     string   `json:"harness"`      // the coding agent: claude-code | codex
+	ID      string `json:"id"`
+	Harness string `json:"harness"` // the coding agent: claude-code | codex | copilot | opencode
+	// StatusOnly marks a session known by its state alone: no map, no
+	// search, no counts.
+	StatusOnly  bool     `json:"status_only,omitempty"`
 	Project     string   `json:"project"`      // the session's cwd in Display form; usable as ?project=
 	ProjectName string   `json:"project_name"` // its last path element
 	Title       string   `json:"title,omitempty"`
@@ -125,7 +130,7 @@ type Row struct {
 	Truncated    bool    `json:"truncated,omitempty"`
 	Direct       bool    `json:"direct,omitempty"` // runs typed by hand in one cwd, no Claude Code session
 	// Sources names where the row came from: index, transcript (Stat only),
-	// lifecycle, activity.
+	// lifecycle, activity, status.
 	Sources []string `json:"sources"`
 	Snippet string   `json:"snippet,omitempty"` // with ?q=: the first match
 
@@ -194,8 +199,9 @@ type snapshot struct {
 // Catalog merges the three sources. Build it with New; call Start to keep
 // it fresh, Close (or cancel Start's ctx) to stop.
 type Catalog struct {
-	o     Options
-	store lifecycle.Store
+	o      Options
+	store  lifecycle.Store
+	agents *agentstat.Reader
 
 	ixMu sync.RWMutex
 	ix   *sessionindex.Index // nil under NoTranscripts or when it could not be opened
@@ -231,6 +237,7 @@ func New(o Options) *Catalog {
 	c := &Catalog{
 		o:         o,
 		store:     lifecycle.Store{Log: o.Paths.Sessions, Live: o.Paths.LiveDir, Now: o.Now},
+		agents:    agentstat.New(agentstat.Options{CopilotDir: o.Paths.CopilotDir, OpencodeDir: agentstat.StatusDir(o.Paths.StateDir), NoTranscripts: o.NoTranscripts, Now: o.Now}),
 		act:       newActAgg(),
 		subs:      map[chan ui.Event]struct{}{},
 		searchSem: make(chan struct{}, 2),
@@ -266,7 +273,7 @@ func (c *Catalog) loop(ctx context.Context) {
 	defer full.Stop()
 	watch := time.NewTicker(c.o.Watch)
 	defer watch.Stop()
-	lifeSig, actSig, waits := c.lifeSig(), c.actSig(), c.store.Waits()
+	lifeSig, actSig, waits, agents := c.lifeSig(), c.actSig(), c.store.Waits(), c.agents.Sig()
 	for {
 		select {
 		case <-ctx.Done():
@@ -275,16 +282,19 @@ func (c *Catalog) loop(ctx context.Context) {
 			return
 		case <-full.C:
 			c.Refresh(true)
-			lifeSig, actSig, waits = c.lifeSig(), c.actSig(), c.store.Waits()
+			lifeSig, actSig, waits, agents = c.lifeSig(), c.actSig(), c.store.Waits(), c.agents.Sig()
 		case <-watch.C:
-			l, a, w := c.lifeSig(), c.actSig(), c.store.Waits()
+			l, a, w, g := c.lifeSig(), c.actSig(), c.store.Waits(), c.agents.Sig()
 			switch {
 			case l != lifeSig:
 				c.Refresh(true) // a session started or ended: index it now
-			case a != actSig, !maps.Equal(w, waits):
+			case a != actSig, !maps.Equal(w, waits), g != agents:
 				c.Refresh(false) // an answered prompt changes no file but a transcript, so waits are compared
 			}
-			lifeSig, actSig, waits = l, a, w
+			if g != agents {
+				g = c.agents.Sig() // the refresh may have found newly opened sessions
+			}
+			lifeSig, actSig, waits, agents = l, a, w, g
 		}
 	}
 }
@@ -308,9 +318,12 @@ func statSig(ps ...string) string {
 }
 
 // lifeSig changes when a lifecycle record is appended or a marker is
-// created or removed (the live dir's mtime). Marker touches do not change
+// created or removed (the live dir's mtime), or Codex opens or closes a
+// session. Marker touches do not change
 // it; live → idle is caught by the periodic refresh.
-func (c *Catalog) lifeSig() string { return statSig(c.o.Paths.Sessions, c.o.Paths.LiveDir) }
+func (c *Catalog) lifeSig() string {
+	return statSig(c.o.Paths.Sessions, c.o.Paths.LiveDir, codexlog.LocksDir(c.o.Paths.CodexDir))
+}
 
 func (c *Catalog) actSig() string { return statSig(c.o.Paths.Activity) }
 
@@ -344,7 +357,7 @@ func (c *Catalog) refreshLocked(full bool) {
 		entries = c.ix.Entries()
 		c.ixMu.RUnlock()
 	}
-	s := c.build(entries, refs, life)
+	s := c.build(entries, refs, life, c.agents.List())
 	c.mu.Lock()
 	c.snap = s
 	c.mu.Unlock()
@@ -562,7 +575,7 @@ func directID(cwd string) string {
 	return directPrefix + hex.EncodeToString(sum[:])[:12]
 }
 
-func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionFiles, life []lifecycle.Session) *snapshot {
+func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionFiles, life []lifecycle.Session, others []agentstat.Session) *snapshot {
 	now := c.o.Now()
 	type acc struct {
 		row    Row
@@ -643,6 +656,22 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		}
 		later(a, l.LastSeen)
 	}
+	status := map[string]string{} // state by id, of the sessions agentstat lists
+	for i := range others {
+		o := &others[i]
+		if byID[o.ID] != nil {
+			continue
+		}
+		a := get(o.ID)
+		addSource(a, "status")
+		status[o.ID] = o.State()
+		a.row.Harness, a.row.StatusOnly, a.row.Waiting = o.Harness, true, o.Wait
+		a.row.cwd, a.row.Title, a.row.Branch, a.row.FirstTS = o.Cwd, c.tildeAll(o.Title), o.Branch, ts(o.First)
+		if o.Model != "" {
+			a.row.Models = []string{o.Model}
+		}
+		later(a, o.Last)
+	}
 	for id, s := range c.act.sessions {
 		a := get(id)
 		addSource(a, "activity")
@@ -691,7 +720,10 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 	for _, a := range byID {
 		r := &a.row
 		if !a.hasLC && r.Harness == codexlog.Harness {
-			r.State = c.codexState(r.ID, &a.codex, a.mtime, now)
+			r.State, r.Waiting = c.codexState(r.ID, &a.codex, a.mtime, now)
+		}
+		if r.StatusOnly {
+			r.State = status[r.ID]
 		}
 		if !a.hasLC && r.State == StateUnknown && !r.Direct && !a.mtime.IsZero() {
 			if age := now.Sub(a.mtime); age < lifecycle.TranscriptWindow && age > -time.Minute {
@@ -786,17 +818,25 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 // reported: whether Codex has it open, which its own lock file tells, and
 // then live while a turn runs or the log was written within
 // lifecycle.LiveWindow. Without lock files (older versions) it is unknown.
-func (c *Catalog) codexState(id string, st *codexlog.State, mtime, now time.Time) string {
+// An open session whose turn ended waits for the next instruction.
+func (c *Catalog) codexState(id string, st *codexlog.State, mtime, now time.Time) (string, *lifecycle.Wait) {
 	open, known := codexlog.Open(c.o.Paths.CodexDir, id)
 	switch {
 	case !known:
-		return StateUnknown
+		return StateUnknown, nil
 	case !open:
-		return StateEnded
-	case st.Turn == codexlog.TurnOpen || now.Sub(mtime) < lifecycle.LiveWindow:
-		return StateLive
+		return StateEnded, nil
+	case st.Turn == codexlog.TurnOpen:
+		return StateLive, nil
 	}
-	return StateIdle
+	state := StateIdle
+	if now.Sub(mtime) < lifecycle.LiveWindow {
+		state = StateLive
+	}
+	if st.Turn == "" || st.TurnAt.IsZero() || now.Sub(st.TurnAt) >= lifecycle.WaitMax {
+		return state, nil
+	}
+	return state, &lifecycle.Wait{Kind: lifecycle.WaitInstruction, Since: ts(st.TurnAt)}
 }
 
 func rowBefore(a, b *Row) bool {

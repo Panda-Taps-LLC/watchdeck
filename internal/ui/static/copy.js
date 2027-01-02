@@ -339,10 +339,11 @@ export const COPY = {
   sessions: {
     title: "Sessions",
     heading: "Sessions",
-    lead: "Every Claude Code and Codex session on this machine. Open one to see its map.",
+    lead: "Every Claude Code and Codex session on this machine. Open one to see its map. Copilot and opencode sessions show their state only.",
     // Shown on a session's row and card, by the catalog's harness word; Claude Code's own rows carry none.
-    agents: { codex: "Codex" },
+    agents: { codex: "Codex", copilot: "Copilot", opencode: "opencode" },
     agentTitle: (name) => `A ${name} session. watchdeck's sandbox and budgets do not apply in it, and its rules only if you turned them on for ${name}.`,
+    statusOnly: (name) => `A ${name} session. watchdeck shows only whether it is working, waiting for you or done: no map, no search, and no rule, sandbox or budget applies in it.`,
     liveHeading: "Live now",
     allHeading: "All sessions",
     stream: {

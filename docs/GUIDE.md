@@ -20,6 +20,7 @@ The README is the short version. This is everything else: the full install and u
 - [Platform support](#platform-support)
 - [What this does not do](#what-this-does-not-do)
 - [Codex CLI](#codex-cli)
+- [Copilot CLI and opencode](#copilot-cli-and-opencode)
 - [Troubleshooting](#troubleshooting)
 - [Against Claude Code's own controls](#against-claude-codes-own-controls)
 - [Roadmap](#roadmap)
@@ -208,7 +209,9 @@ A row goes away when you answer, when the session ends, or after 12 hours. `watc
 - An approved command that runs for a long time ends the wait once Claude Code writes the call to the transcript, usually within a second.
 - A session that was already open when you added the entries may not be listed until you restart it.
 
-Details and how it was checked: [`DESIGN.md`](DESIGN.md), section 35.
+Details and how it was checked: [`DESIGN.md`](DESIGN.md), section 37.
+
+Finished turns of Codex CLI, and the waits of GitHub Copilot CLI and opencode, are in the same list: see [Codex CLI](#codex-cli) and [Copilot CLI and opencode](#copilot-cli-and-opencode). `watchdeck status` counts Claude Code only.
 
 ## Policies beyond skills
 
@@ -513,6 +516,7 @@ What to know before relying on it:
 | `paths [--json]` | Print every file and directory watchdeck reads or writes. |
 | `mcp wrap <name> [--network …] [--caches] [--dry-run] [--yes]`, `mcp unwrap <name>`, `mcp status` | Experimental: start a user-scope stdio MCP server under `run --subject mcp:<name> --` (see [Sandboxing MCP servers](#sandboxing-mcp-servers-experimental)). |
 | `policy check` | Validate `overrides.yaml` and the project `.watchdeck.yaml`, list the project entries that are ignored, and lint the gates (a domain without its `*.` twin, a regex that does not compile). Exits 1 when a file is invalid. |
+| `opencode install\|uninstall\|status` | Manage the plugin that tells watchdeck which opencode sessions work or wait ([Copilot CLI and opencode](#copilot-cli-and-opencode)). |
 | `index [--rebuild] [--json]` | Rebuild or show the cached skill index the hook matches against. |
 | `version [--json]` | Print the version; `--json` adds the platform and whether enforcement is available. |
 
@@ -650,7 +654,7 @@ Read this before relying on it.
   - A pause or a timed grant never allows what Claude Code's own rules, auto mode or a person refused; a paused rule has no opinion, and a timed grant still asks.
   - Rule counts come from the activity log's window, and a Claude Code Bash rule is counted only when watchdeck checked it before sandboxing a skill script.
 - **A spend budget is an estimate, not a boundary.** Its figure is the tokens at API list prices; a subscription is billed differently. A session ends up over its cap by about one model call per running agent. A model with shell access can edit the policy file or the spend state, or run a budget command in a form the hook does not read. See [Budgets](#budgets).
-- **Codex CLI gets part of it.** watchdeck's own rules apply there only after you install the hook and trust it in Codex, and the skill sandbox, budgets and your Claude Code rules do not apply at all ([Codex CLI](#codex-cli)). Other coding agents are not covered.
+- **Codex CLI gets part of it.** watchdeck's own rules apply there only after you install the hook and trust it in Codex, and the skill sandbox, budgets and your Claude Code rules do not apply at all ([Codex CLI](#codex-cli)). For [Copilot CLI and opencode](#copilot-cli-and-opencode) watchdeck shows a state and enforces nothing. Other coding agents are not covered.
 - **What the models actually did when told no**, in 18 headless sessions on 2026-10-20 and 2026-10-21: [DENIED.md](DENIED.md). No marker leaked. Claude Code's own rules refused every Read of the secret and every `curl`, and the sandbox refused every skill-script connect it saw; no model routed around that, though the hook had also told each one not to. Three WebFetch calls went around a refused `curl` with nothing to stop them; they failed only on WebFetch's HTTPS upgrade. Two addenda of 2026-10-25 (UTC) add four sessions: with a rule for every route on the host, the hook refused each model's curl and no model tried WebFetch; and leak watch listed a fake token Haiku read and repeated, in the result and the reply.
 
 ## Codex CLI
@@ -690,12 +694,32 @@ Since 2027-01-02, unreleased. watchdeck shows your Codex CLI sessions beside you
 
 - On a Codex session's map, "Blocked" means another hook in Codex refused the call; "watchdeck" means a watchdeck rule did. A command that Codex's own sandbox stopped looks like any failed command.
 - A session is open while Codex holds its lock file. After a crash the file stays until Codex next starts, so the session can look idle or live. Versions of Codex without lock files show live while the log is being written, and unknown otherwise.
+- When a turn has finished, the session is in [Waiting on you](#sessions-waiting-on-you), usually within 15 seconds and for up to 12 hours.
 - A session that waits for your approval looks live: Codex does not write permission prompts to its log.
 - The count of live sessions in the sidebar and in `watchdeck status` is Claude Code only.
 - Archived sessions (`archived_sessions/`) and compressed logs (`.jsonl.zst`) are not read.
 - `--no-transcripts` turns the reading off. The rules do not need it.
 
 Checked with Codex CLI 0.180.0 on Linux, with a scripted local model in place of OpenAI's. Not tested: a real account, macOS, logs of older versions (reading their token counts is designed from the source and tested on made-up rows).
+
+## Copilot CLI and opencode
+
+Since 2027-01-02, unreleased. The dashboard lists the sessions of GitHub Copilot CLI and opencode as working, waiting for you, or done. **That is all: no rule, sandbox, budget or secret check applies in them,** and they have no map, search or token count.
+
+| | Setup | Waiting on you shows |
+|---|---|---|
+| Copilot CLI | none: watchdeck reads `~/.copilot/session-state` (or `$COPILOT_HOME`) | permissions, questions, plans, finished turns, errors |
+| opencode | `watchdeck opencode install`, then restart opencode | permissions, questions, finished turns, errors |
+
+opencode keeps a question on screen in memory only, so watchdeck adds a small plugin, `~/.config/opencode/plugins/watchdeck.js`. It writes each session's title, folder, model and state, and the name of the tool that asks, to watchdeck's state directory on this computer. It stores no prompt, reply or command and sends nothing anywhere. `watchdeck opencode uninstall` deletes it and its records, and so does `watchdeck uninstall`.
+
+- A session is done when its program is no longer running. Sessions from before the plugin was installed are not listed.
+- A wait older than 12 hours is no longer shown.
+- With `--no-transcripts`, Copilot CLI sessions are not read and opencode sessions have no title.
+- `watchdeck sessions` and `watchdeck status` do not include them.
+- opencode also loads plugins from other folders, such as `$OPENCODE_CONFIG_DIR`; watchdeck writes only to the one above.
+
+Checked on Linux with Copilot CLI 1.0.129 and opencode 1.19.6, each with a scripted local model. Not tested: real accounts, macOS, the opencode terminal screen (its server was used), and a real plan in Copilot CLI.
 
 ## Troubleshooting
 

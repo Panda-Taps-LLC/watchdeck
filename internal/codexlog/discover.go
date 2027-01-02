@@ -185,6 +185,14 @@ func readRoot(path, id string) (string, bool) {
 	return id, true
 }
 
+// LocksDir is where Codex keeps one file per open thread.
+func LocksDir(home string) string {
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, locksDir)
+}
+
 // Open reports whether Codex has the thread open. known is false when this
 // Codex home has no lock directory (an older version) and nothing can be
 // said. Only the file's presence is checked, its lock is never tried; a
@@ -193,7 +201,7 @@ func Open(home, id string) (open, known bool) {
 	if home == "" || !transcript.ValidID(id) {
 		return false, false
 	}
-	dir := filepath.Join(home, locksDir)
+	dir := LocksDir(home)
 	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
 		return false, false
 	}

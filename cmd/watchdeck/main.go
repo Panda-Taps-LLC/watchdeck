@@ -135,6 +135,8 @@ func dispatch(name string, args []string, stdout, stderr io.Writer) (code int, o
 		return cmdDoctor(args, stdout, stderr), true
 	case "demo":
 		return cmdDemo(args, stdout, stderr), true
+	case "opencode":
+		return cmdOpencode(args, stdout, stderr), true
 	case "ui":
 		return cmdUI(args, stdout, stderr), true
 	case "service":

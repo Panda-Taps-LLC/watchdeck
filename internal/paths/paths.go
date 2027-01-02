@@ -14,15 +14,16 @@ import (
 // Paths is the resolved set of locations. Every field is absolute when Home
 // and the XDG variables are; json tags match `watchdeck paths --json`.
 type Paths struct {
-	Home      string `json:"home"`      // required input
-	ConfigDir string `json:"configDir"` // ${XDG_CONFIG_HOME:-$HOME/.config}/watchdeck: watchdeck's own config (overrides.yaml)
-	CacheBase string `json:"cacheBase"` // ${XDG_CACHE_HOME:-$HOME/.cache}: index.Path appends watchdeck/index.json
-	StateDir  string `json:"stateDir"`  // ${XDG_STATE_HOME:-$HOME/.local/state}/watchdeck
-	Activity  string `json:"activity"`  // StateDir/activity.jsonl; WATCHDECK_ACTIVITY=<path> overrides, "off" yields ""
-	ClaudeDir string `json:"claudeDir"` // ${CLAUDE_CONFIG_DIR:-$HOME/.claude}: Claude Code's settings.json and projects/ transcripts
-	CodexDir  string `json:"codexDir"`  // ${CODEX_HOME:-$HOME/.codex}: Codex CLI's sessions/ logs (and its settings)
-	Sessions  string `json:"sessions"`  // StateDir/sessions.jsonl: session lifecycle records (M5.2); WATCHDECK_LIFECYCLE=off yields ""
-	LiveDir   string `json:"liveDir"`   // StateDir/live: one marker file per open session (M5.2); WATCHDECK_LIFECYCLE=off yields ""
+	Home       string `json:"home"`       // required input
+	ConfigDir  string `json:"configDir"`  // ${XDG_CONFIG_HOME:-$HOME/.config}/watchdeck: watchdeck's own config (overrides.yaml)
+	CacheBase  string `json:"cacheBase"`  // ${XDG_CACHE_HOME:-$HOME/.cache}: index.Path appends watchdeck/index.json
+	StateDir   string `json:"stateDir"`   // ${XDG_STATE_HOME:-$HOME/.local/state}/watchdeck
+	Activity   string `json:"activity"`   // StateDir/activity.jsonl; WATCHDECK_ACTIVITY=<path> overrides, "off" yields ""
+	ClaudeDir  string `json:"claudeDir"`  // ${CLAUDE_CONFIG_DIR:-$HOME/.claude}: Claude Code's settings.json and projects/ transcripts
+	CodexDir   string `json:"codexDir"`   // ${CODEX_HOME:-$HOME/.codex}: Codex CLI's sessions/ logs (and its settings)
+	CopilotDir string `json:"copilotDir"` // ${COPILOT_HOME:-$HOME/.copilot}: Copilot CLI's session-state/
+	Sessions   string `json:"sessions"`   // StateDir/sessions.jsonl: session lifecycle records (M5.2); WATCHDECK_LIFECYCLE=off yields ""
+	LiveDir    string `json:"liveDir"`    // StateDir/live: one marker file per open session (M5.2); WATCHDECK_LIFECYCLE=off yields ""
 }
 
 // File and directory names under the resolved roots.
@@ -52,7 +53,7 @@ const (
 // EnvMap). An absolute XDG_CONFIG_HOME, XDG_CACHE_HOME or XDG_STATE_HOME
 // replaces the corresponding default under home; a relative one is ignored,
 // as the XDG Base Directory spec requires. A non-empty CLAUDE_CONFIG_DIR
-// replaces ~/.claude, and a non-empty CODEX_HOME replaces ~/.codex.
+// replaces ~/.claude, and a non-empty CODEX_HOME or COPILOT_HOME ~/.codex or ~/.copilot.
 // WATCHDECK_ACTIVITY=<path> replaces the activity file; the value "off"
 // (any case, surrounding space ignored) disables it and Activity is "".
 // WATCHDECK_LIFECYCLE=off (same rule) disables the session lifecycle
@@ -64,6 +65,7 @@ func Resolve(home string, environ map[string]string) Paths {
 	p.StateDir = filepath.Join(xdgOrDefault(environ["XDG_STATE_HOME"], filepath.Join(home, ".local", "state")), appDir)
 	p.ClaudeDir = orDefault(environ["CLAUDE_CONFIG_DIR"], filepath.Join(home, ".claude"))
 	p.CodexDir = orDefault(environ["CODEX_HOME"], filepath.Join(home, ".codex"))
+	p.CopilotDir = orDefault(environ["COPILOT_HOME"], filepath.Join(home, ".copilot"))
 	switch act := strings.TrimSpace(environ[activityEnv]); {
 	case act == "":
 		p.Activity = filepath.Join(p.StateDir, activityFile)
@@ -149,6 +151,10 @@ func ProjectRoot(cwd, home string) string {
 		d = filepath.Dir(d)
 	}
 }
+
+// OpencodeDir is opencode's config dir, beside watchdeck's own in
+// ${XDG_CONFIG_HOME:-$HOME/.config}.
+func (p Paths) OpencodeDir() string { return filepath.Join(filepath.Dir(p.ConfigDir), "opencode") }
 
 // SessionIndexDir is the session index (M5.4), StateDir/index: meta.json and
 // text/<sha256 of the session id>.txt, dirs 0700 and files 0600.

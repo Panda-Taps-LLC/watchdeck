@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 )
 
@@ -68,8 +69,16 @@ func TestCatalogListsCodexSessions(t *testing.T) {
 	if err := os.Chtimes(log[0], old, old); err != nil {
 		t.Fatal(err)
 	}
-	if r := row(); r.State != StateLive {
-		t.Errorf("lock, turn open: %s", r.State)
+	if r := row(); r.State != StateLive || r.Waiting != nil {
+		t.Errorf("lock, turn open: %s, waiting %+v", r.State, r.Waiting)
+	}
+	done := time.Now().UTC().Format(time.RFC3339Nano)
+	b = append(b, `{"timestamp":"`+done+`","type":"event_msg","payload":{"type":"task_complete","turn_id":"t9"}}`+"\n"...)
+	if err := os.WriteFile(log[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := row(); r.Waiting == nil || r.Waiting.Kind != lifecycle.WaitInstruction || r.Waiting.Since != done {
+		t.Errorf("lock, turn just done: %s, waiting %+v", r.State, r.Waiting)
 	}
 }
 

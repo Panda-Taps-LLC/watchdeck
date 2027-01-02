@@ -1,0 +1,14 @@
+{"type": "session.start", "data": {"selectedModel": "fake", "copilotVersion": "1.0.129"}, "id": "94905395-2ec9-48f3-8c52-8248fcdbf3ef", "timestamp": "2027-01-02T21:27:06.202Z"}
+{"type": "session.model_change", "data": {"newModel": "fake"}, "id": "160ec455-9518-4d0f-8b59-99dd363af70b", "timestamp": "2027-01-02T21:27:06.619Z"}
+{"type": "user.message", "data": {"turnId": "0", "content": "do it please"}, "id": "9eb8c7fa-4d5e-4bc3-94d2-1f4a29a6ae25", "timestamp": "2027-01-02T21:27:18.757Z"}
+{"type": "assistant.turn_start", "data": {"turnId": "0"}, "id": "a9fce769-c591-4926-897f-b6b2000c71ce", "timestamp": "2027-01-02T21:27:18.765Z"}
+{"type": "assistant.message", "data": {"turnId": "0", "model": "fake", "content": ""}, "id": "b8e2c7ec-fe55-4325-acd7-ac2245a6164b", "timestamp": "2027-01-02T21:27:19.788Z"}
+{"type": "tool.execution_start", "data": {"toolCallId": "call_1", "toolName": "bash", "turnId": "0", "model": "fake"}, "id": "a850ffda-a726-4fe7-b224-ab9cedef706c", "timestamp": "2027-01-02T21:27:19.791Z"}
+{"type": "permission.requested", "data": {"requestId": "7ebf8ba3-fea0-4765-96d8-34c9784905e5", "permissionRequest": {"kind": "shell", "toolCallId": "call_1", "fullCommandText": "sleep 3; touch /tmp/outside_lab3"}}, "id": "212b88eb-bad1-434c-8982-7ad187287923", "timestamp": "2027-01-02T21:27:19.845Z"}
+{"type": "permission.completed", "data": {"requestId": "7ebf8ba3-fea0-4765-96d8-34c9784905e5", "toolCallId": "call_1", "result": {"kind": "approved"}}, "id": "2a9cc809-837a-400c-8102-e676301e8fdb", "timestamp": "2027-01-02T21:27:26.706Z"}
+{"type": "tool.execution_complete", "data": {"toolCallId": "call_1", "turnId": "0", "model": "fake"}, "id": "a428287a-eb58-48d8-ab34-a2ee527871ca", "timestamp": "2027-01-02T21:27:29.729Z"}
+{"type": "assistant.turn_end", "data": {"turnId": "0"}, "id": "ddb79a19-5c39-48ae-9fa5-e47bde862e5f", "timestamp": "2027-01-02T21:27:29.735Z"}
+{"type": "assistant.turn_start", "data": {"turnId": "1"}, "id": "4fa811a8-dc43-4d14-9b3c-0b26cafa8d79", "timestamp": "2027-01-02T21:27:29.736Z"}
+{"type": "assistant.message", "data": {"turnId": "1", "model": "fake", "content": "all done"}, "id": "f2f655c0-4481-4fff-9f17-43b19264384c", "timestamp": "2027-01-02T21:27:30.745Z"}
+{"type": "assistant.turn_end", "data": {"turnId": "1"}, "id": "51b48d2c-a867-4513-89e7-dc4e0df5eac5", "timestamp": "2027-01-02T21:27:30.745Z"}
+{"type": "session.shutdown", "data": {}, "id": "e8248cb9-3290-4c11-8a0e-dda584fc634e", "timestamp": "2027-01-02T21:27:36.912Z"}

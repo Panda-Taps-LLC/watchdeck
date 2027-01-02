@@ -3313,3 +3313,27 @@ Nothing fires when a prompt is approved. The transcript gets a row at once, and 
 5. Codex, Copilot CLI and opencode send no such events; section 38 says how their waits are found.
 
 Not tested: a real usage-limit stop, macOS, Claude Code in an editor or the desktop app, and other Claude Code versions for the timing above.
+
+## 38. Copilot CLI and opencode, state only (2027-01-02)
+
+`internal/agentstat` lists their sessions for the catalog: id, folder, title, branch, model, and working, waiting or done. They are not in the session index, so there is no search, map, leak watch or count, and a row carries `status_only`. Nothing is enforced. Facts below were checked on 2027-01-02 on Linux by running Copilot CLI 1.0.129 and opencode 1.19.6 against a scripted local model, unless "source" is named.
+
+- **Copilot CLI** writes `session-state/<id>/events.jsonl`. `permission.requested` and `permission.completed` are in it. A question or plan event is not (its schema marks them as never written), but the tool call behind it is, so an `ask_user` or `exit_plan_mode` call without a result is that wait (`TestCopilotStateAfterEachEvent`, `TestCopilotTail`). A turn that ended waits for an instruction; the next one starts a millisecond later when the model goes on. Only the last 1 MB is read, and only of an open session. `exit_plan_mode` was not seen in a real session.
+- **Open or done.** Copilot holds `inuse.<pid>.lock`, and a killed process leaves it behind, so the process id is checked (`TestAlive`). A reused id can make a dead session look open; its wait is dropped after `lifecycle.WaitMax`.
+- **opencode** keeps sessions in SQLite, which would need a fourth dependency, and a pending permission in memory only. Its plugin interface has events for both. `opencode_plugin.js` keeps one record per session the person started, subagents' questions included, and rewrites it only when the state changes (`TestOpencodePlugin`, which also checks that no command, question or error text is stored). Every handler swallows its errors: it must not disturb opencode. Records are deleted with their session, or after 14 days.
+- **The plugin file** is written only by `watchdeck opencode install`. A file of that name that is not ours is neither replaced nor deleted (`TestPluginInstallAndUninstall`, `TestOpencodeInstallAndUninstall`).
+- **Refresh.** The catalog's one-second watch also compares `Reader.Sig`, a few stats per open session. Copilot's questions and opencode's permissions reached the page within about two seconds.
+- **Codex** rows wait for an instruction when the thread is open and its turn ended (`TestCatalogListsCodexSessions`). The log is read by the index refresh, so this can take 15 s.
+
+**Run end to end:** the real dashboard with both agents at once showed Copilot's question and opencode's permission, both in Home's list; opencode working again after the approval, then waiting for an instruction; and both as ended after they closed.
+
+### Known limits
+
+- opencode sessions from before the plugin, or from an opencode that was not restarted, are not listed.
+- `opencode serve` ends its sessions only when the server stops.
+- A machine with thousands of Copilot sessions was not measured.
+
+### Not verified yet
+
+- Real accounts and models; macOS; the plugin in opencode's terminal screen (the server was used).
+- In this test container opencode 1.19.6 stopped starting, with any plugin, when `BUN_OPTIONS=--smol` and proxy variables were set. The cause was not found.

@@ -98,9 +98,9 @@ function marked(text, q) {
 }
 
 /** agentTag(s): which coding agent a session belongs to, for any but Claude Code. */
-function agentTag(s) {
+export function agentTag(s) {
   const name = C.agents[s.harness];
-  return name ? h("span", { class: "tag none", title: C.agentTitle(name) }, name) : null;
+  return name ? h("span", { class: "tag none", title: (s.status_only ? C.statusOnly : C.agentTitle)(name) }, name) : null;
 }
 
 function stateBadge(state) {
@@ -165,7 +165,7 @@ export function liveCard(s) {
       "div",
       { class: "row sx-foot" },
       h("span", { class: "src mono sx-path", title: s.project || "" }, s.project || ""),
-      h("a", { class: "btn small", href: flowHash(s.id), "aria-label": C.card.openLabel(s.project_name) }, icon("flow", 13), C.card.open),
+      s.status_only ? null : h("a", { class: "btn small", href: flowHash(s.id), "aria-label": C.card.openLabel(s.project_name) }, icon("flow", 13), C.card.open),
     ),
   );
 }
@@ -258,7 +258,11 @@ function sessionsPage() {
       if (e instanceof ApiError && e.status === 401) return;
       if (!root) return;
     }
-    if (ok && laneMap) laneMap.setSessions(data.live, data.lastEnded);
+    if (ok && laneMap) {
+      const lanes = data.live.filter((s) => !s.status_only); // the others have no calls to draw
+      laneMap.setSessions(lanes, data.lastEnded);
+      n.lanes.hidden = !lanes.length && data.live.length > 0;
+    }
     renderLive();
   }
 
@@ -377,12 +381,14 @@ function sessionsPage() {
     const model = (s.models || [])[0] || "";
     const title = s.title || (s.direct ? C.byHand : "");
     const meta = [s.branch, model].filter(Boolean).join(" · ");
+    const unknown = () => h("span", { class: "muted" }, C.dash);
+    const name = s.project_name || s.project || s.id.slice(0, 8);
     const cells = [
       h("td", { class: "nowrap", title: s.waiting ? waitText(s.waiting) : null }, stateBadge(s.waiting ? "waiting" : st)),
       h(
         "td",
         { class: "sx-projcell", title: s.project || "" },
-        h("a", { class: "plain", href: flowHash(s.id), "aria-label": C.rowLabel(s.project_name || C.card.session, title) }, s.project_name || s.project || s.id.slice(0, 8)),
+        s.status_only ? name : h("a", { class: "plain", href: flowHash(s.id), "aria-label": C.rowLabel(s.project_name || C.card.session, title) }, name),
         " ",
         agentTag(s),
         h("div", { class: "src mono sx-path" }, meta || s.project || ""),
@@ -394,10 +400,11 @@ function sessionsPage() {
         s.snippet ? h("div", { class: "sx-snippet" }, "…", marked(s.snippet, f.q), "…") : null,
       ),
       h("td", { class: "nowrap src", title: s.last_ts ? new Date(s.last_ts).toLocaleString() : "" }, s.last_ts ? fmt.ago(s.last_ts) : C.dash),
-      h("td", { class: "nowrap num sx-tools" }, s.tool_calls ? String(s.tool_calls) : h("span", { class: "muted" }, C.zero)),
+      h("td", { class: "nowrap num sx-tools" }, s.status_only ? unknown() : s.tool_calls ? String(s.tool_calls) : h("span", { class: "muted" }, C.zero)),
       costCell(s.usage),
-      h("td", { class: "nowrap num" }, s.denials ? denyCount(s.denials, s.last_denial, true) : h("span", { class: "muted" }, C.zero)),
+      h("td", { class: "nowrap num" }, s.status_only ? unknown() : s.denials ? denyCount(s.denials, s.last_denial, true) : h("span", { class: "muted" }, C.zero)),
     ];
+    if (s.status_only) return h("tr", null, cells);
     return h("tr", { class: "click", on: { click: (e) => onRowClick(e, s) } }, cells);
   }
 

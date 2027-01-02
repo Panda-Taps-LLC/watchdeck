@@ -13,15 +13,16 @@ func TestResolveDefaults(t *testing.T) {
 	home := t.TempDir()
 	p := Resolve(home, map[string]string{})
 	want := Paths{
-		Home:      home,
-		ConfigDir: filepath.Join(home, ".config", "watchdeck"),
-		CacheBase: filepath.Join(home, ".cache"),
-		StateDir:  filepath.Join(home, ".local", "state", "watchdeck"),
-		Activity:  filepath.Join(home, ".local", "state", "watchdeck", "activity.jsonl"),
-		ClaudeDir: filepath.Join(home, ".claude"),
-		CodexDir:  filepath.Join(home, ".codex"),
-		Sessions:  filepath.Join(home, ".local", "state", "watchdeck", "sessions.jsonl"),
-		LiveDir:   filepath.Join(home, ".local", "state", "watchdeck", "live"),
+		Home:       home,
+		ConfigDir:  filepath.Join(home, ".config", "watchdeck"),
+		CacheBase:  filepath.Join(home, ".cache"),
+		StateDir:   filepath.Join(home, ".local", "state", "watchdeck"),
+		Activity:   filepath.Join(home, ".local", "state", "watchdeck", "activity.jsonl"),
+		ClaudeDir:  filepath.Join(home, ".claude"),
+		CodexDir:   filepath.Join(home, ".codex"),
+		CopilotDir: filepath.Join(home, ".copilot"),
+		Sessions:   filepath.Join(home, ".local", "state", "watchdeck", "sessions.jsonl"),
+		LiveDir:    filepath.Join(home, ".local", "state", "watchdeck", "live"),
 	}
 	if p != want {
 		t.Fatalf("Resolve defaults:\n got %+v\nwant %+v", p, want)
@@ -51,21 +52,26 @@ func TestResolveXDG(t *testing.T) {
 		"XDG_STATE_HOME":    "/x/state",
 		"CLAUDE_CONFIG_DIR": "/x/claude",
 		"CODEX_HOME":        "/x/codex",
+		"COPILOT_HOME":      "/x/copilot",
 	}
 	p := Resolve(home, env)
 	want := Paths{
-		Home:      home,
-		ConfigDir: "/x/cfg/watchdeck",
-		CacheBase: "/x/cache",
-		StateDir:  "/x/state/watchdeck",
-		Activity:  "/x/state/watchdeck/activity.jsonl",
-		ClaudeDir: "/x/claude",
-		CodexDir:  "/x/codex",
-		Sessions:  "/x/state/watchdeck/sessions.jsonl",
-		LiveDir:   "/x/state/watchdeck/live",
+		Home:       home,
+		ConfigDir:  "/x/cfg/watchdeck",
+		CacheBase:  "/x/cache",
+		StateDir:   "/x/state/watchdeck",
+		Activity:   "/x/state/watchdeck/activity.jsonl",
+		ClaudeDir:  "/x/claude",
+		CodexDir:   "/x/codex",
+		CopilotDir: "/x/copilot",
+		Sessions:   "/x/state/watchdeck/sessions.jsonl",
+		LiveDir:    "/x/state/watchdeck/live",
 	}
 	if p != want {
 		t.Fatalf("Resolve XDG:\n got %+v\nwant %+v", p, want)
+	}
+	if got := p.OpencodeDir(); got != "/x/cfg/opencode" {
+		t.Errorf("OpencodeDir = %q", got)
 	}
 	if got := p.OverridesFile(); got != "/x/cfg/watchdeck/overrides.yaml" {
 		t.Errorf("OverridesFile = %q", got)
