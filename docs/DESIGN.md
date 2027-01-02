@@ -3330,10 +3330,10 @@ Not tested: a real usage-limit stop, macOS, Claude Code in an editor or the desk
 ### Known limits
 
 - opencode sessions from before the plugin, or from an opencode that was not restarted, are not listed.
+- opencode 1.19.6 installs `@opencode-ai/plugin` from npm into its config directory on its first start, with or without plugins, and with any plugin (an empty one too) it answers nothing until that is done: 71 s of one busy core here, 0.1 s on the next start. The install message and the guide say so. Whether an opencode upgrade repeats it was not checked.
 - `opencode serve` ends its sessions only when the server stops.
 - A machine with thousands of Copilot sessions was not measured.
 
 ### Not verified yet
 
 - Real accounts and models; macOS; the plugin in opencode's terminal screen (the server was used).
-- In this test container opencode 1.19.6 stopped starting, with any plugin, when `BUN_OPTIONS=--smol` and proxy variables were set. The cause was not found.

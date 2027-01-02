@@ -14,7 +14,9 @@ Shows opencode sessions in the dashboard as working, waiting for you or done.
 opencode keeps a question on screen in memory only, so this needs a small
 plugin: install writes ~/.config/opencode/plugins/watchdeck.js, which records
 each session's title, folder, model and state in watchdeck's state directory
-on this computer. Restart opencode afterwards. The plugin blocks nothing:
+on this computer. Restart opencode afterwards; its
+first start with any plugin can take a minute, because opencode installs its
+own plugin packages from npm once. The plugin blocks nothing:
 watchdeck's rules, sandbox and budgets do not apply in opencode.
 uninstall deletes the plugin and what it recorded.
 Exit 0 on success, 2 when a file cannot be read or written, 3 usage.
@@ -43,7 +45,7 @@ func cmdOpencode(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "%s: already installed, nothing changed\n", path)
 			return 0
 		}
-		fmt.Fprintf(stdout, "wrote %s\nRestart opencode. Its sessions then show in the dashboard from their next turn on.\nThe plugin only reports: no rule, sandbox or budget applies in opencode.\n", path)
+		fmt.Fprintf(stdout, "wrote %s\nRestart opencode. Its sessions then show in the dashboard from their next turn on.\nIts first start with any plugin can take a minute: opencode installs its own plugin packages from npm once.\nThe plugin only reports: no rule, sandbox or budget applies in opencode.\n", path)
 	case "uninstall":
 		if changed, err = agentstat.UninstallPlugin(dir, status); err != nil {
 			break

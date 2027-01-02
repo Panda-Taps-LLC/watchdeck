@@ -713,6 +713,7 @@ Since 2027-01-02, unreleased. The dashboard lists the sessions of GitHub Copilot
 
 opencode keeps a question on screen in memory only, so watchdeck adds a small plugin, `~/.config/opencode/plugins/watchdeck.js`. It writes each session's title, folder, model and state, and the name of the tool that asks, to watchdeck's state directory on this computer. It stores no prompt, reply or command and sends nothing anywhere. `watchdeck opencode uninstall` deletes it and its records, and so does `watchdeck uninstall`.
 
+- opencode's first start with a plugin, any plugin, can hang for a minute: opencode then installs its own plugin packages from npm, once. It took 71 seconds on the test machine and 0.1 seconds the next time. watchdeck's plugin needs no package.
 - A session is done when its program is no longer running. Sessions from before the plugin was installed are not listed.
 - A wait older than 12 hours is no longer shown.
 - With `--no-transcripts`, Copilot CLI sessions are not read and opencode sessions have no title.
