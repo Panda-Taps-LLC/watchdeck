@@ -1,0 +1,47 @@
+name: desktop
+
+# The macOS menu bar app (desktop/macos): built, tested against a real
+# dashboard on a fixture home, and kept with its pictures as an artifact.
+# Only when something it is made of or reads changes.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "desktop/**"
+      - "scripts/build-app.sh"
+      - "scripts/test-app.sh"
+      - "cmd/watchdeck/ui*.go"
+      - "internal/ui/**"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths: *paths
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: true
+      - name: Build and test the app
+        run: sh scripts/test-app.sh "$RUNNER_TEMP/app"
+      - name: Keep the app and its pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: watchdeck-app
+          path: |
+            ${{ runner.temp }}/app/*.tar.gz
+            ${{ runner.temp }}/app/*.png
+          if-no-files-found: warn
