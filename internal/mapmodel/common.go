@@ -195,6 +195,7 @@ func (m *model) sessionInfo(o Options) SessionInfo {
 	}
 	var first, last time.Time
 	if m.s != nil {
+		si.Harness = activity.DefaultHarness(m.s.Harness)
 		si.Truncated = m.s.Truncated
 		first, last = m.s.Started, m.s.LastEvent
 	}

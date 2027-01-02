@@ -15,7 +15,7 @@ Playwright's browser cache, which the browser is launched from. The fixture's
 env file is written by `fixture-home.sh --env` only once the whole build
 succeeded, and `walk.sh` starts or stops the dashboard only after
 `scripts/fixture-env-check.sh` has seen `HOME`, the XDG dirs,
-`CLAUDE_CONFIG_DIR` and `WATCHDECK_ACTIVITY` all point inside the fixture;
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `WATCHDECK_ACTIVITY` all point inside the fixture;
 otherwise it exits 2 (`cmd/watchdeck` `TestWalkRefusesEnvOutsideFixture`).
 
 ## Install once

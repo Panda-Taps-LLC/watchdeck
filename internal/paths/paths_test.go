@@ -19,6 +19,7 @@ func TestResolveDefaults(t *testing.T) {
 		StateDir:  filepath.Join(home, ".local", "state", "watchdeck"),
 		Activity:  filepath.Join(home, ".local", "state", "watchdeck", "activity.jsonl"),
 		ClaudeDir: filepath.Join(home, ".claude"),
+		CodexDir:  filepath.Join(home, ".codex"),
 		Sessions:  filepath.Join(home, ".local", "state", "watchdeck", "sessions.jsonl"),
 		LiveDir:   filepath.Join(home, ".local", "state", "watchdeck", "live"),
 	}
@@ -49,6 +50,7 @@ func TestResolveXDG(t *testing.T) {
 		"XDG_CACHE_HOME":    "/x/cache",
 		"XDG_STATE_HOME":    "/x/state",
 		"CLAUDE_CONFIG_DIR": "/x/claude",
+		"CODEX_HOME":        "/x/codex",
 	}
 	p := Resolve(home, env)
 	want := Paths{
@@ -58,6 +60,7 @@ func TestResolveXDG(t *testing.T) {
 		StateDir:  "/x/state/watchdeck",
 		Activity:  "/x/state/watchdeck/activity.jsonl",
 		ClaudeDir: "/x/claude",
+		CodexDir:  "/x/codex",
 		Sessions:  "/x/state/watchdeck/sessions.jsonl",
 		LiveDir:   "/x/state/watchdeck/live",
 	}

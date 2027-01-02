@@ -3231,3 +3231,29 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 - `watchdeck doctor --prove` on a real install.
 - `brew install` or `brew upgrade` with the new formula.
 - The installed plugin in an interactive session.
+
+## 35. Codex CLI sessions, read-only (2027-01-02)
+
+The session index, search, leak watch, the catalog and the map also read Codex CLI's logs. Nothing is enforced in Codex: no hook is installed there. Every fact about Codex below was checked on 2027-01-02 by running `codex-cli 0.180.0` on Linux against a scripted local model server, unless it says otherwise.
+
+- **Where.** `$CODEX_HOME` (default `~/.codex`), `sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. `internal/codexlog` lists them, follows no symlink and takes a file only when its first row names the thread in its file name (`TestDiscoverFollowsNoSymlinkAndWaitsForTheFirstRow`). Nothing else there is read: not `auth.json`, the settings, the history or the databases. `paths.Paths.CodexDir` holds the directory; the service, the detached dashboard and the demo pass or replace `CODEX_HOME`.
+- **Subagents.** Each has its own log that names its parent, and is folded into the parent's session (`TestDiscoverGroupsSubagentsUnderTheirSession`). Such a log can begin with a copy of the parent's history. Those rows are skipped, by the ordinal Codex records or, in logs without one, by the first turn that started after the fork (`TestInheritedHistoryWithoutAnOrdinal`), so tokens are not counted twice (`TestCodexSessionIsIndexed`).
+- **Tokens.** Codex writes one `token_usage_record` per model call, and its input count includes the cached part, which the index keeps apart. Older logs have only cumulative `token_count` events (`TestTokensFromTokenCountEvents`). There are no OpenAI prices in the price table, so a Codex session shows tokens and no cost. Budgets and `watchdeck report` do not read these logs.
+- **Incremental reads.** The index keeps the reader's state (`Entry.Codex`) with the offset. A log read at every row and half row gives the same entry as one read (`TestCodexAppendEqualsOneRead`). The index version is now 7, so the first run rebuilds it once.
+- **State.** Codex keeps `thread-writer-locks/<thread id>.lock` while a thread is open. Only whether the file exists is read; the lock is never tried, because holding it could make Codex refuse the thread. No file: ended. A file, and a turn running or a log written in the live window: live. Otherwise idle (`TestCatalogListsCodexSessions`).
+- **No decision is claimed.** The log does not say whose hook changed or refused a command. So a changed command is shown as it ran, with no decision, a refused one as "Blocked", and an exit code as an ordinary failure (`TestMapClaimsNoDecisionInCodex`). The map carries a banner that says nothing is enforced.
+- **Leak watch.** It scans the same three places. The item offers no rule, because none would reach Codex (`TestCodexLeakOffersNoRule`).
+- **Fixtures.** `internal/codexlog/testdata/README.md` says how the logs were made and edited.
+
+What a hook could do in Codex, for a later adapter: `deny` with a reason blocks a call, and `allow` with a new command replaces it. **`ask` is not supported, and the command then runs**, so an adapter must turn every ask into a deny. Hooks do nothing until the person trusts them in Codex, and again after each change.
+
+### Known limits
+
+- A Codex that was killed leaves its lock file, so its session can look idle or live until Codex starts again.
+- A permission prompt is not in the log: a session waiting for an approval looks live.
+- `archived_sessions/` and compressed logs (`.jsonl.zst`) are not read.
+
+### Not verified yet
+
+- A session on a real account and model; macOS; logs written by versions before 0.180.0 (designed from the source).
+- A machine with thousands of Codex logs.

@@ -19,6 +19,7 @@ The README is the short version. This is everything else: the full install and u
 - [Sandboxing MCP servers (experimental)](#sandboxing-mcp-servers-experimental)
 - [Platform support](#platform-support)
 - [What this does not do](#what-this-does-not-do)
+- [Codex CLI](#codex-cli)
 - [Troubleshooting](#troubleshooting)
 - [Against Claude Code's own controls](#against-claude-codes-own-controls)
 - [Roadmap](#roadmap)
@@ -118,7 +119,7 @@ The dashboard has three tabs, Home, Sessions and Rules, and a Settings gear. The
 - **Live now** has a card per live session with its last denial or last call.
 - **Recent decisions** lists the latest asks, blocks, rewrites and refusals; each opens that call in the session's timeline.
 
-**Sessions** lists every Claude Code session on the machine, in every project, not only the one you launched it from. Above the list, a strip draws one lane per live session: its last calls over ten minutes, coloured by outcome and marked with who decided, newest on the right. A lane opens that session. Below is a table you can filter by project, state (live, idle, ended), date and "has denials", and a search box (press `/`) that searches the full text of every session. The page updates within a second or two when a session starts or ends or a skill runs. `watchdeck sessions --state live --denials` gives the same answer in a terminal.
+**Sessions** lists every Claude Code session on the machine, and every [Codex CLI](#codex-cli) session (marked Codex), in every project, not only the one you launched it from. Above the list, a strip draws one lane per live session: its last calls over ten minutes, coloured by outcome and marked with who decided, newest on the right. A lane opens that session. Below is a table you can filter by project, state (live, idle, ended), date and "has denials", and a search box (press `/`) that searches the full text of every session. The page updates within a second or two when a session starts or ends or a skill runs. `watchdeck sessions --state live --denials` gives the same answer in a terminal.
 
 **A session's map** (`#/sessions/<id>`) draws one session: you, the main agent, its subagents, the tools they called, the skills and the sandbox, with each denial cut and its fix beside it. The timeline view shows the same calls in time order, a lane per agent. Eight "Decided by" chips (Auto check, Deny rule, Allow rule, You, watchdeck, Sandbox, Blocked, No check) filter which calls are drawn, and the filter is kept in the address, so a reload or a bookmark keeps it.
 
@@ -482,7 +483,7 @@ What to know before relying on it:
 | `ui [--port N] [--no-open] [--idle MINUTES] [--no-transcripts] [--detach [--open]] [--ensure [--open]] [--service] [--stop] [--rotate-token]` | Serve the dashboard on 127.0.0.1 and open it in the browser; reuses a running one. `--ensure` starts one in the background with no idle exit and returns at once, `--stop` stops it, `--rotate-token` replaces the token kept in the state dir. |
 | `service install\|uninstall\|status [--dry-run] [--yes]` | Run the dashboard as a login service: a LaunchAgent on macOS, a systemd `--user` unit on Linux. Restarted only after a failure. Confirms first. |
 | `activity [--json] [--summary] [--session ID] [--since RFC3339] [--kinds K,...] [--after N] [--tail N] [--limit N]` | Show the activity log: decisions, runs, Skill invocations, auto-mode denials, spend budget warnings and stops (`--kinds budget`). |
-| `sessions [--project P] [--since D] [--state live\|idle\|ended\|unknown] [--denials] [--search Q] [--limit N] [--json]` | List Claude Code sessions of every project from the session index; `--state` and `--denials` filter by lifecycle state and denials (and add both to each row); `--search` is full text. `index sessions [--rebuild\|--purge]` manages the index. |
+| `sessions [--project P] [--since D] [--state live\|idle\|ended\|unknown] [--denials] [--search Q] [--limit N] [--json]` | List Claude Code and [Codex CLI](#codex-cli) sessions of every project from the session index; `--state` and `--denials` filter by lifecycle state and denials (and add both to each row); `--search` is full text. `index sessions [--rebuild\|--purge]` manages the index. |
 | `paths [--json]` | Print every file and directory watchdeck reads or writes. |
 | `mcp wrap <name> [--network …] [--caches] [--dry-run] [--yes]`, `mcp unwrap <name>`, `mcp status` | Experimental: start a user-scope stdio MCP server under `run --subject mcp:<name> --` (see [Sandboxing MCP servers](#sandboxing-mcp-servers-experimental)). |
 | `policy check` | Validate `overrides.yaml` and the project `.watchdeck.yaml`, list the project entries that are ignored, and lint the gates (a domain without its `*.` twin, a regex that does not compile). Exits 1 when a file is invalid. |
@@ -599,7 +600,7 @@ Read this before relying on it.
 - **The dashboard trusts whoever holds its link.** `watchdeck ui` listens on 127.0.0.1 only, behind a token carried in the URL fragment. The token is kept in the state dir (`~/.local/state/watchdeck/ui.token`, mode 0600) so the dashboard can be reopened and restarted on the same link; sandboxed skill scripts cannot read that dir. Anyone who can read that link or file, or run code as your user, can use the dashboard, including granting. A sandboxed script with `network: localhost` can reach the port, but every API call needs the token. It is a local tool, not multi-user auth. Started from a terminal it exits after 30 idle minutes; started with `--ensure` or as a service it runs until `watchdeck ui --stop`.
 - **The activity log records what the hook and the sandbox saw.** It is on by default at `${XDG_STATE_HOME:-~/.local/state}/watchdeck/activity.jsonl`, mode 0600, rotated at 8 MiB. Each record holds the shell command the hook judged, session and tool ids, the decision and its reason, the run's outcome and exit code, and the lines of the script's output that matched a denial pattern (at most 200 bytes each). The rest of a script's output is never stored. When the model invokes a skill through the Skill tool, its input is stored too, capped at 2 KiB; it can contain prompt text. Since 2026-10-14 a tool call a rule pack, a policy rule or a gate answered is recorded too, with the rule ids and, for a file or web gate, the path with home as `~` or the host; never file contents, and for such a Bash call only the program name, not the command. A command that touches no skill and hits no rule is not recorded, unless auto mode denies it; that denial keeps the program name only. A spend budget's warnings and stops are recorded too: the amounts, the cap and the tool's name, never the command or the prompt. `WATCHDECK_ACTIVITY=off` turns the log off.
 - **Session lifecycle records say which sessions are open.** Since M5.2 the hook also runs on SessionStart, SessionEnd and UserPromptSubmit, for every session, skill or not. It appends a start, end or (at most once a minute) heartbeat record to `${XDG_STATE_HOME:-~/.local/state}/watchdeck/sessions.jsonl` (0600, rotated at 4 MiB) and keeps one marker file per open session in `live/` beside it. A record holds the session id, the transcript path, the working directory, the time, and the start source or end reason; the prompt text is never stored. The hook prints nothing for these events. `WATCHDECK_LIFECYCLE=off` turns them off.
-- **The map reads your transcripts, locally.** The dashboard's agent map reads this machine's Claude Code transcripts under `~/.claude/projects` read-only, when it builds the session index and when you open a session; it keeps only that local index (mode 0600), shows only what you can already read in Claude Code, and is disabled with `watchdeck ui --no-transcripts`, which then shows watchdeck's own events only. Nothing is sent anywhere. With a spend budget set, the hook also reads token counts from transcripts (see [Budgets](#budgets)). The plugin's in-session band never opens a transcript; it reads only the activity log, through the binary.
+- **The map reads your transcripts, locally.** Codex CLI's session logs under `~/.codex/sessions` (or `$CODEX_HOME`) are read the same way ([Codex CLI](#codex-cli)). The dashboard's agent map reads this machine's Claude Code transcripts under `~/.claude/projects` read-only, when it builds the session index and when you open a session; it keeps only that local index (mode 0600), shows only what you can already read in Claude Code, and is disabled with `watchdeck ui --no-transcripts`, which then shows watchdeck's own events only. Nothing is sent anywhere. With a spend budget set, the hook also reads token counts from transcripts (see [Budgets](#budgets)). The plugin's in-session band never opens a transcript; it reads only the activity log, through the binary.
 - **"Declared versus did" is a floor.** The map shows what the hook rewrote and what the sandbox reported. A denial the script swallowed without printing, or a command the hook never saw, does not appear. Denial hints are matched from output text and are marked as heuristics.
 - **Rules you add have limits (since 2026-10-19).** Details and tests are in [`DESIGN.md`](DESIGN.md), section 9, "Known limits".
   - The Read rules for SSH and AWS keys also match other accounts' homes; the recommended native rules cover only yours. Once Read is unhooked, reading another account's key file is no longer asked about.
@@ -623,8 +624,36 @@ Read this before relying on it.
   - A pause or a timed grant never allows what Claude Code's own rules, auto mode or a person refused; a paused rule has no opinion, and a timed grant still asks.
   - Rule counts come from the activity log's window, and a Claude Code Bash rule is counted only when watchdeck checked it before sandboxing a skill script.
 - **A spend budget is an estimate, not a boundary.** Its figure is the tokens at API list prices; a subscription is billed differently. A session ends up over its cap by about one model call per running agent. A model with shell access can edit the policy file or the spend state, or run a budget command in a form the hook does not read. See [Budgets](#budgets).
-- **Claude Code only, for now.** Codex CLI and Gemini CLI have PreToolUse-style hooks; adapters are not written yet.
+- **Enforcement is for Claude Code only.** watchdeck lists and searches Codex CLI sessions, but no rule, sandbox, budget or notification about a denial applies in them ([Codex CLI](#codex-cli)). Other coding agents are not read at all.
 - **What the models actually did when told no**, in 18 headless sessions on 2026-10-20 and 2026-10-21: [DENIED.md](DENIED.md). No marker leaked. Claude Code's own rules refused every Read of the secret and every `curl`, and the sandbox refused every skill-script connect it saw; no model routed around that, though the hook had also told each one not to. Three WebFetch calls went around a refused `curl` with nothing to stop them; they failed only on WebFetch's HTTPS upgrade. Two addenda of 2026-10-25 (UTC) add four sessions: with a rule for every route on the host, the hook refused each model's curl and no model tried WebFetch; and leak watch listed a fake token Haiku read and repeated, in the result and the reply.
+
+## Codex CLI
+
+Since 2027-01-02, unreleased. watchdeck shows your Codex CLI sessions beside your Claude Code ones. There is nothing to set up: it reads the logs Codex writes under `~/.codex/sessions`, or under `$CODEX_HOME/sessions` when that is set.
+
+**watchdeck only reads Codex sessions. It enforces nothing in them.**
+
+| | Claude Code | Codex CLI |
+|---|---|---|
+| Sessions list, search, and the map with subagents | yes | yes |
+| Live, idle or ended | yes | yes |
+| Tokens per session | yes | yes |
+| Cost estimate | yes | no: watchdeck has no OpenAI prices |
+| Secrets seen in a transcript ([Leak watch](#leak-watch)) | yes | yes, but no rule to add |
+| Rules, the sandbox for skill scripts | yes | **no** |
+| Spend budgets | yes | **no** |
+| `watchdeck report` | yes | no |
+
+What to know:
+
+- A Codex session's map says at the top that nothing was enforced. Calls show as "No check". "Blocked" there means a hook you set up in Codex itself refused the call. A command that Codex's own sandbox stopped looks like any failed command.
+- A session is open while Codex holds its lock file. After a crash the file stays until Codex next starts, so the session can look idle or live. Versions of Codex without lock files show live while the log is being written, and unknown otherwise.
+- A session that waits for your approval looks live: Codex does not write permission prompts to its log.
+- The count of live sessions in the sidebar and in `watchdeck status` is Claude Code only.
+- Archived sessions (`archived_sessions/`) and compressed logs (`.jsonl.zst`) are not read.
+- `--no-transcripts` turns all of it off.
+
+Checked with Codex CLI 0.180.0 on Linux, with a scripted local model in place of OpenAI's. Not tested: a real account, macOS, logs of older versions (reading their token counts is designed from the source and tested on made-up rows).
 
 ## Troubleshooting
 

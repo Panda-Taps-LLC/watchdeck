@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/codexlog"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/leakscan"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
@@ -141,6 +142,8 @@ type builder struct {
 	// last is the message being counted in the file being read (the entry's
 	// LastMsg or a subagent FileState's Last); nil counts nothing.
 	last *MsgUsage
+	// codex is the same for a Codex log: the reader state of that file.
+	codex *codexlog.State
 	// hasUsage is tally.Has for the line being read: only such a line is
 	// decoded for tokens, so the index and every other reader of
 	// internal/tally count the same lines.
@@ -253,8 +256,20 @@ func (b *builder) scanCalls(lr *transcript.LineReader, c *tally.Calls) {
 }
 
 func (b *builder) scan(lr *transcript.LineReader, isMain, metaOnly bool) {
+	line := func(l []byte) bool {
+		var r row
+		if json.Unmarshal(l, &r) != nil {
+			return false
+		}
+		b.hasUsage = tally.Has(l)
+		b.row(&r, isMain, metaOnly)
+		return true
+	}
+	if b.e.Harness == codexlog.Harness {
+		line = func(l []byte) bool { return b.codexLine(l, isMain, metaOnly) }
+	}
 	for {
-		line, tooLong, partial, ok := lr.Next()
+		l, tooLong, partial, ok := lr.Next()
 		if !ok || partial {
 			return // a final line without a newline is read again next time
 		}
@@ -264,18 +279,9 @@ func (b *builder) scan(lr *transcript.LineReader, isMain, metaOnly bool) {
 			}
 			continue
 		}
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
+		if len(bytes.TrimSpace(l)) > 0 && !line(l) && !metaOnly {
+			b.e.SkippedLines++
 		}
-		var r row
-		if json.Unmarshal(line, &r) != nil {
-			if !metaOnly {
-				b.e.SkippedLines++
-			}
-			continue
-		}
-		b.hasUsage = tally.Has(line)
-		b.row(&r, isMain, metaOnly)
 	}
 }
 
@@ -593,8 +599,11 @@ func argv0(cmd string) string {
 	return cutRunes(filepath.Base(strings.Trim(w, `'"`)), 64)
 }
 
-// agentOf is the subagent id of agent-<id>.jsonl.
+// agentOf is the subagent id of agent-<id>.jsonl, or a Codex log's thread id.
 func agentOf(name string) string {
+	if id, ok := codexlog.ThreadID(name); ok {
+		return id
+	}
 	return strings.TrimSuffix(strings.TrimPrefix(name, "agent-"), ".jsonl")
 }
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Codex CLI sessions in the dashboard and in `watchdeck sessions`: list, search, subagents, live, idle or ended, token counts, secrets seen, and a map. watchdeck reads the logs under `~/.codex/sessions` (or `$CODEX_HOME`) and **enforces nothing in Codex**: no rule, sandbox or budget applies there, and a Codex session's map says so. There is no cost estimate for them, and `watchdeck report` covers Claude Code only. Checked with Codex CLI 0.180.0 on Linux against a scripted model, not with a real account or on macOS. `--no-transcripts` turns it off. The session index is rebuilt once after the upgrade.
+
 ## [0.6.1] - 2026-12-31
 
 ### Added

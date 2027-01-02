@@ -132,7 +132,7 @@ func (e *Env) ProbeCommand(python string) string {
 // naming a location are set to the demo tree instead.
 func replacedEnv(name string) bool {
 	switch name {
-	case "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR",
+	case "HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME",
 		"WATCHDECK_ACTIVITY", runner.ProfileEnvVar, "CLAUDE_SKILL_DIR":
 		return true
 	}
@@ -140,7 +140,7 @@ func replacedEnv(name string) bool {
 }
 
 // Environ is the parent environment pointed entirely at the demo tree: HOME,
-// the three XDG dirs, CLAUDE_CONFIG_DIR and WATCHDECK_ACTIVITY name demo
+// the three XDG dirs, CLAUDE_CONFIG_DIR, CODEX_HOME and WATCHDECK_ACTIVITY name demo
 // paths; WATCHDECK_PROFILE and CLAUDE_SKILL_DIR are dropped. A watchdeck
 // process started with it (the probe's runner, the dashboard) resolves every
 // location inside the demo tree, so it can neither read nor write the user's
@@ -160,6 +160,7 @@ func (e *Env) Environ(parent []string) []string {
 		"XDG_CACHE_HOME="+e.XDGCache,
 		"XDG_STATE_HOME="+e.XDGState,
 		"CLAUDE_CONFIG_DIR="+e.ClaudeDir,
+		"CODEX_HOME="+filepath.Join(e.Home, ".codex"),
 		"WATCHDECK_ACTIVITY="+e.Activity,
 	)
 }

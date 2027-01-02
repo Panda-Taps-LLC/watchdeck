@@ -6,8 +6,8 @@
 #   scripts/fixture-env-check.sh FIXTUREDIR
 #
 # Exit 0 when every location the binary reads from its environment (HOME,
-# XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_STATE_HOME, CLAUDE_CONFIG_DIR and
-# WATCHDECK_ACTIVITY) is set, absolute and, with symlinks resolved, inside
+# XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_STATE_HOME, CLAUDE_CONFIG_DIR,
+# CODEX_HOME and WATCHDECK_ACTIVITY) is set, absolute and, with symlinks resolved, inside
 # FIXTUREDIR. Otherwise it names the first that is not and exits 2, so a
 # fixture build that failed (an env file that is empty, missing or partial
 # leaves your own values in place) never starts a dashboard against your
@@ -34,7 +34,7 @@ fixture = sys.argv[1]
 if not os.path.isdir(fixture):
     refuse("the fixture dir %s does not exist" % fixture)
 root = os.path.realpath(fixture)
-for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "WATCHDECK_ACTIVITY"):
+for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "WATCHDECK_ACTIVITY"):
     v = os.environ.get(k, "")
     if not v:
         refuse("%s is not set" % k)

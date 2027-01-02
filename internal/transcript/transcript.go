@@ -71,7 +71,7 @@ type SessionRef struct {
 // for the life of one request; nothing is derived on disk.
 type Session struct {
 	ID           string
-	Harness      string    // coding agent: always "claude-code" for this loader
+	Harness      string    // coding agent: "claude-code" for Load, "codex" for codexlog.Load
 	Path         string    // the path Load was given, cleaned and made absolute
 	Cwd          string    // first cwd seen in the main file
 	Started      time.Time // first user or assistant row of the main agent (hook rows at startup are earlier and ignored)
@@ -82,7 +82,7 @@ type Session struct {
 	Agents       []Agent   // Agents[0] is main; subagents follow ordered by first timestamp, then id
 	Events       []Event   // all agents merged, ordered by (TS, Seq); rows without a timestamp sort last
 	Prompts      []Prompt  // user turns of the main agent, in file order
-	Version      string    // Claude Code version from the first row carrying one, "" when absent
+	Version      string    // the agent's version, for Claude Code from the first row carrying one, "" when absent
 }
 
 // Agent is the main agent or one subagent.

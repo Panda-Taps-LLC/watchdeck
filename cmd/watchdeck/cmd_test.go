@@ -41,6 +41,7 @@ func newTestEnv(t *testing.T) testEnv {
 	t.Setenv("XDG_CACHE_HOME", e.cache)
 	t.Setenv("XDG_STATE_HOME", e.state)
 	t.Setenv("CLAUDE_CONFIG_DIR", e.claude)
+	t.Setenv("CODEX_HOME", "")
 	t.Setenv("WATCHDECK_ACTIVITY", "")
 	t.Setenv("WATCHDECK_LIFECYCLE", "")
 	t.Chdir(e.proj)
@@ -327,6 +328,7 @@ func TestPathsJSON(t *testing.T) {
 		"stateDir":       filepath.Join(e.state, "watchdeck"),
 		"activity":       custom,
 		"claudeDir":      e.claude,
+		"codexDir":       filepath.Join(e.home, ".codex"),
 		"overridesFile":  filepath.Join(e.cfg, "watchdeck", "overrides.yaml"),
 		"indexFile":      filepath.Join(e.cache, "watchdeck", "index.json"),
 		"claudeSettings": filepath.Join(e.claude, "settings.json"),

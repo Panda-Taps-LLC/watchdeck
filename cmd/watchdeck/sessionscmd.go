@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sessionindex"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sessionsapi"
@@ -18,15 +19,18 @@ import (
 const sessionsUsage = `usage: watchdeck sessions [--project P] [--since D] [--state S] [--denials]
                           [--search Q] [--limit N] [--json]
 
-Lists Claude Code sessions of every project from the session index
-(<stateDir>/index), refreshing it first: new and grown transcripts are read,
-vanished ones pruned. --project matches the project dir name, the session's
+Lists Claude Code and Codex CLI sessions of every project from the session
+index (<stateDir>/index), refreshing it first: new and grown transcripts are
+read, vanished ones pruned. A Codex session is marked [codex] and its
+"harness" is "codex" in --json; watchdeck reads those and enforces nothing
+in them. --project matches the project dir name, the session's
 cwd, or a path (escaped the way Claude Code names project dirs). --since takes
 RFC3339, a date (2006-01-02) or a duration (48h). --search is a
 case-insensitive substring search over the full session text (prompts,
 replies, tool inputs and results); one hit per session, newest first.
 --state live|idle|ended|unknown keeps sessions in that lifecycle state
-(SessionStart/SessionEnd records and live markers; unknown: neither) and
+(SessionStart/SessionEnd records and live markers; unknown: neither; for
+Codex, its own lock files and log) and
 --denials keeps sessions whose activity log shows a denial, as the
 dashboard's GET /api/sessions?state=...&denials=1 does.
 --json prints each index entry whole, its leak watch findings included
@@ -54,7 +58,7 @@ type sessionRow struct {
 }
 
 func sessionIndexOptions(hp paths.Paths, noTranscripts bool) sessionindex.Options {
-	return sessionindex.Options{Dir: hp.SessionIndexDir(), ProjectsDir: hp.ClaudeProjectsDir(), NoTranscripts: noTranscripts}
+	return sessionindex.Options{Dir: hp.SessionIndexDir(), ProjectsDir: hp.ClaudeProjectsDir(), CodexDir: hp.CodexDir, NoTranscripts: noTranscripts}
 }
 
 func cmdSessions(args []string, stdout, stderr io.Writer) int {
@@ -217,8 +221,11 @@ func cmdSessions(args []string, stdout, stderr io.Writer) int {
 			last = r.Mtime
 		}
 		flags := ""
+		if r.Harness != activity.HarnessClaudeCode {
+			flags = "  [" + r.Harness + "]"
+		}
 		if r.Truncated {
-			flags = "  [truncated]"
+			flags += "  [truncated]"
 		}
 		if r.Denials > 0 {
 			flags += fmt.Sprintf("  [%d denied]", r.Denials)

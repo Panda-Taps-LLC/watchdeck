@@ -37,6 +37,7 @@ type inputs struct {
 	transcript string   // the resolved main transcript, "" when none was found
 	subagents  string   // <dir>/<id>/subagents next to it (unresolved), "" when none
 	root       string   // the projects dir, symlinks resolved: subagents must resolve under it
+	codex      []string // a Codex session's log files, main first
 	candidates []string // transcript paths the activity log names that were not usable (missing, outside the projects dir): Stat only
 	activity   string   // paths.Activity ("" when the log is off); its ".1" is hashed too
 	overrides  []string // the user overrides.yaml and the project .watchdeck.yaml
@@ -70,6 +71,9 @@ func (a *api) etag(in *inputs) string {
 		}
 	}
 	stat("transcript", in.transcript)
+	for _, p := range in.codex {
+		stat("codex", p)
+	}
 	if in.subagents != "" {
 		// Resolved and prefix-checked as transcript.Load does before it reads
 		// the dir: a subagents dir (or <id> dir) that is a symlink leading out

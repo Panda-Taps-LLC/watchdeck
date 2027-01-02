@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/codexlog"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mapmodel"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
@@ -340,7 +341,15 @@ func (a *api) handleMap(w http.ResponseWriter, r *http.Request) {
 	}
 	in := &inputs{view: view, hideNone: hide, authorities: authKey, noTranscripts: a.d.NoTranscripts, activity: a.d.Paths.Activity}
 	var s *transcript.Session
-	if res.ref != nil {
+	if res.codex != nil {
+		in.codex = append(in.codex, res.codex.Main.Path)
+		for _, f := range res.codex.SubagentFiles {
+			in.codex = append(in.codex, f.Path)
+		}
+		if ss, err := codexlog.Load(res.codex); err == nil {
+			s = ss
+		}
+	} else if res.ref != nil {
 		if real, err := filepath.EvalSymlinks(res.ref.Path); err == nil {
 			in.transcript = real
 			if root, err := projectsRoot(a.d.Paths.ClaudeProjectsDir()); err == nil {
@@ -415,11 +424,12 @@ func (a *api) handleMap(w http.ResponseWriter, r *http.Request) {
 // resolution is how one session id maps to records and a transcript.
 type resolution struct {
 	direct    bool
-	cwd       string                 // the recorded cwd (display value and run-matching cwd)
-	recs      []activity.Record      // what Build gets
-	ref       *transcript.SessionRef // the transcript Discover found, nil when none
-	named     []string               // transcript paths the session's records name (Stat-only ETag candidates when ref is nil)
-	shownPath string                 // the path the "not found" banner names
+	cwd       string                   // the recorded cwd (display value and run-matching cwd)
+	recs      []activity.Record        // what Build gets
+	codex     *transcript.SessionFiles // the Codex session's log files, nil for any other session
+	ref       *transcript.SessionRef   // the transcript Discover found, nil when none
+	named     []string                 // transcript paths the session's records name (Stat-only ETag candidates when ref is nil)
+	shownPath string                   // the path the "not found" banner names
 }
 
 // resolve finds a session by id. The transcript comes only from Discover
@@ -477,7 +487,12 @@ func (a *api) resolve(id string, recs []activity.Record, base string) (resolutio
 			res.cwd = res.ref.CwdGuess
 		}
 	}
-	return res, g != nil || res.ref != nil
+	if res.ref == nil {
+		if res.codex = a.codexSession(id); res.codex != nil {
+			res.shownPath = res.codex.Path
+		}
+	}
+	return res, g != nil || res.ref != nil || res.codex != nil
 }
 
 // declared builds mapmodel.Declared for each named skill found on disk, from

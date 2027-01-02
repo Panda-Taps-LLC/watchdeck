@@ -143,7 +143,7 @@ func TestScreenshotsRefusesWordsAfterOutdir(t *testing.T) {
 // fixtureEnvVars are the locations the binary reads from its environment
 // (paths.Resolve), each of which a fixture's env file must point inside
 // the fixture before a script starts the binary there.
-var fixtureEnvVars = []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "WATCHDECK_ACTIVITY"}
+var fixtureEnvVars = []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "WATCHDECK_ACTIVITY"}
 
 // fixtureEnvIn is a fixture env with HOME at dir/home, as fixture-home.sh
 // prints it.
@@ -155,6 +155,7 @@ func fixtureEnvIn(dir string) map[string]string {
 		"XDG_CACHE_HOME":     filepath.Join(h, ".cache"),
 		"XDG_STATE_HOME":     filepath.Join(h, ".local", "state"),
 		"CLAUDE_CONFIG_DIR":  filepath.Join(h, ".claude"),
+		"CODEX_HOME":         filepath.Join(h, ".codex"),
 		"WATCHDECK_ACTIVITY": filepath.Join(h, ".local", "state", "watchdeck", "activity.jsonl"),
 	}
 }
@@ -406,7 +407,8 @@ export XDG_CACHE_HOME='$h/.cache'
 export XDG_STATE_HOME='$h/.local/state'
 export WATCHDECK_ACTIVITY='$h/.local/state/watchdeck/activity.jsonl'"
 [ "$STUB_FIXTURE" = partial ] || text="$text
-export CLAUDE_CONFIG_DIR='$h/.claude'"
+export CLAUDE_CONFIG_DIR='$h/.claude'
+export CODEX_HOME='$h/.codex'"
 if [ -n "$envf" ]; then printf '%s\n' "$text" >"$envf"; else printf '%s\n' "$text"; fi
 `)
 	// the person's own dirs, with a session open
@@ -421,7 +423,7 @@ if [ -n "$envf" ]; then printf '%s\n' "$text" >"$envf"; else printf '%s\n' "$tex
 	h.env = []string{
 		"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + h.real, "XDG_CONFIG_HOME=" + h.real + "/.config", "XDG_CACHE_HOME=" + h.real + "/.cache",
-		"XDG_STATE_HOME=" + h.real + "/.local/state", "CLAUDE_CONFIG_DIR=" + h.real + "/.claude",
+		"XDG_STATE_HOME=" + h.real + "/.local/state", "CLAUDE_CONFIG_DIR=" + h.real + "/.claude", "CODEX_HOME=" + h.real + "/.codex",
 		"WATCHDECK_ACTIVITY=" + h.real + "/.local/state/watchdeck/activity.jsonl",
 		"TMPDIR=" + scratch, "PLAYWRIGHT_BROWSERS_PATH=" + filepath.Join(scratch, "pw"),
 		"STUB_BIN=" + stubBin, "STUB_BIN_LOG=" + h.binLog, "STUB_FIXTURE_LOG=" + h.fixLog, "STUB_NODE_LOG=" + h.nodeLog,

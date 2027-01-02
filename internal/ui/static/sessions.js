@@ -1,5 +1,5 @@
-// Sessions page (M5.5): every Claude Code session the machine knows, across
-// every project: "Live now" (the live lane map from livemap.js over the
+// Sessions page (M5.5): every Claude Code and Codex session the machine
+// knows, across every project: "Live now" (the live lane map from livemap.js over the
 // live and idle cards), then a filterable, searchable table; a row opens its
 // map (#/sessions/<id>). liveCard is exported for the Home page.
 // With a session id in the route (#/sessions/<id>[/timeline]) the page shows
@@ -96,6 +96,12 @@ function marked(text, q) {
   return out;
 }
 
+/** agentTag(s): which coding agent a session belongs to, for any but Claude Code. */
+function agentTag(s) {
+  const name = C.agents[s.harness];
+  return name ? h("span", { class: "tag none", title: C.agentTitle(name) }, name) : null;
+}
+
 function stateBadge(state) {
   const s = state || "unknown";
   return h("span", { class: `sx-state ${s}` }, h("span", { class: `light sm ${STATE_LIGHT[s] || "off"}`, "aria-hidden": "true" }), STATE_WORD[s] || s);
@@ -132,6 +138,7 @@ export function liveCard(s) {
       { class: "row sx-top" },
       h("span", { class: `light ${STATE_LIGHT[st] || "off"}`, title: st, "aria-hidden": "true" }),
       h("span", { class: "card-title sx-name", title: s.project || "" }, name),
+      agentTag(s),
       h("span", { class: "grow" }),
       h("span", { class: "src nowrap" }, st === "live" ? C.card.live : C.card.idle(fmt.ago(s.last_ts))),
     ),
@@ -363,6 +370,8 @@ function sessionsPage() {
         "td",
         { class: "sx-projcell", title: s.project || "" },
         h("a", { class: "plain", href: flowHash(s.id), "aria-label": C.rowLabel(s.project_name || C.card.session, title) }, s.project_name || s.project || s.id.slice(0, 8)),
+        " ",
+        agentTag(s),
         h("div", { class: "src mono sx-path" }, meta || s.project || ""),
       ),
       h(

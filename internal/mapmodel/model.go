@@ -112,7 +112,7 @@ type Graph struct {
 // SessionInfo is the header block.
 type SessionInfo struct {
 	ID                string `json:"id"`
-	Harness           string `json:"harness"` // stub: always claude-code until a harness is read from the records
+	Harness           string `json:"harness"` // the transcript's; claude-code without one
 	Cwd               string `json:"cwd"`
 	Live              bool   `json:"live"`
 	Truncated         bool   `json:"truncated"`

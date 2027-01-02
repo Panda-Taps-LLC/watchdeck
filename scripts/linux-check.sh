@@ -139,7 +139,7 @@ main() {
 	mkdir -p "$tmp/home/.local/bin" "$tmp/work"
 	export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" XDG_STATE_HOME="$tmp/home/.local/state" \
 		XDG_CACHE_HOME="$tmp/home/.cache" XDG_DATA_HOME="$tmp/home/.local/share" \
-		CLAUDE_CONFIG_DIR="$tmp/home/.claude" PATH="$tmp/home/.local/bin:$PATH"
+		CLAUDE_CONFIG_DIR="$tmp/home/.claude" CODEX_HOME="$tmp/home/.codex" PATH="$tmp/home/.local/bin:$PATH"
 	unset WATCHDECK_VERIFY WATCHDECK_ACTIVITY WATCHDECK_LIFECYCLE WATCHDECK_PROFILE
 	mkdir -p "$CLAUDE_CONFIG_DIR"
 	cd "$tmp/work"
