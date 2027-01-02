@@ -22,8 +22,8 @@ const sessionsUsage = `usage: watchdeck sessions [--project P] [--since D] [--st
 Lists Claude Code and Codex CLI sessions of every project from the session
 index (<stateDir>/index), refreshing it first: new and grown transcripts are
 read, vanished ones pruned. A Codex session is marked [codex] and its
-"harness" is "codex" in --json; watchdeck reads those and enforces nothing
-in them. --project matches the project dir name, the session's
+"harness" is "codex" in --json; watchdeck's own rules apply in it only after
+'watchdeck enforce install --codex'. --project matches the project dir name, the session's
 cwd, or a path (escaped the way Claude Code names project dirs). --since takes
 RFC3339, a date (2006-01-02) or a duration (48h). --search is a
 case-insensitive substring search over the full session text (prompts,

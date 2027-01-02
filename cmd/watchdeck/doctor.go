@@ -326,6 +326,9 @@ func runDoctor(forcePlugin bool) doctorReport {
 		doctorActivity(add, hp.Activity, changed, time.Now())
 	}
 
+	// Codex CLI, when it is on this machine
+	doctorCodex(add, hp, time.Now())
+
 	// install date (Plan 02 Task 8)
 	doctorInstalledAt(add, hp)
 

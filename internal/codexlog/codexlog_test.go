@@ -250,7 +250,7 @@ func TestCallNames(t *testing.T) {
 
 func TestPatchFiles(t *testing.T) {
 	got := PatchFiles("*** Begin Patch\n*** Update File: src/a.go\n*** Move to: src/b.go\n@@\n-x\n+*** not a header\n*** Add File: .env\n+K=v\n*** Delete File: old\n*** Update File: src/a.go\n*** End Patch\n")
-	want := []PatchFile{{"Update", "src/a.go"}, {"Move", "src/b.go"}, {"Add", ".env"}, {"Delete", "old"}}
+	want := []PatchFile{{"Update", "src/a.go", ""}, {"Move", "src/b.go", "*** not a header\n"}, {"Add", ".env", "K=v\n"}, {"Delete", "old", ""}}
 	if len(got) != len(want) {
 		t.Fatalf("files = %v", got)
 	}

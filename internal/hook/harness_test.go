@@ -15,7 +15,7 @@ import (
 // Every record the hook writes names its harness: claude-code by default,
 // the --harness value when set.
 func TestHarnessOnEveryRecord(t *testing.T) {
-	for _, tc := range []struct{ set, want string }{{"", "claude-code"}, {"codex", "codex"}} {
+	for _, tc := range []struct{ set, want string }{{"", "claude-code"}, {"other-agent", "other-agent"}} {
 		f := newFx(t)
 		logp := f.withLog(t)
 		f.writeUser(t, richUser)

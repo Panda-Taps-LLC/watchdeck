@@ -254,6 +254,10 @@ func runSetup(c *console, o setupOptions) int {
 		setupNotify(c, hp, env)
 	}
 	if !o.exclusionOnly {
+		if l := codexHint(hp); l != "" {
+			fmt.Fprintln(out)
+			fmt.Fprintln(out, l)
+		}
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, "Next: watchdeck demo (see a denial), watchdeck doctor (check the install)")
 	}

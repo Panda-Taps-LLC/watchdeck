@@ -63,6 +63,9 @@ const (
 // whatSep joins an item's tool and target in What; Suggest splits on it.
 const whatSep = " · "
 
+// codexHarness is the harness of a Codex CLI session's item.
+const codexHarness = "codex"
+
 // Item is one thing in the inbox. What is "<tool> · <target>" (the
 // program name for Bash; the tool alone when there is no target), Why the
 // reason sentence and Authority the map's word for who decided. RuleIDs
@@ -668,7 +671,9 @@ func Suggest(it Item) []AddRequest {
 			}
 		}
 	}
-	if more := suggestRule(it); more != nil {
+	// A rule for a tool goes into Claude Code's settings or names Claude
+	// Code's tools; a Codex session would not see it.
+	if more := suggestRule(it); more != nil && it.Harness != codexHarness {
 		out = append(out, withEverywhere(more)...)
 	}
 	return out

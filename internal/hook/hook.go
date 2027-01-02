@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/codexlog"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/index"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
@@ -154,6 +155,9 @@ func Decide(in Input, env Env) *Output {
 // not run for a stopped call. A budget warning rides on whatever they
 // answer, including nothing.
 func decide(in Input, env Env) (*Output, meta) {
+	if in.Harness == HarnessCodex {
+		return codexDecide(in, env)
+	}
 	if in.HookEventName == EventPostToolUse {
 		return postDecide(in, env)
 	}
@@ -617,6 +621,9 @@ func Run(stdin io.Reader, stdout io.Writer, env Env) int {
 	go func() {
 		defer func() { _ = recover() }() // handle recovers its own; belt and braces
 		out, m := handle(in, env)
+		if in.Harness == HarnessCodex {
+			out = codexAnswer(out)
+		}
 		done <- result{out, m}
 	}()
 	timer := time.NewTimer(DecideTimeout)
@@ -638,7 +645,11 @@ func Run(stdin io.Reader, stdout io.Writer, env Env) int {
 		// registration beyond Bash and Skill exists only because the policy
 		// has gates or rules for that tool (M6.3).
 		if in.HookEventName == "" || in.HookEventName == "PreToolUse" {
-			_ = json.NewEncoder(stdout).Encode(ask(SlowReason, nil, ""))
+			slow := ask(SlowReason, nil, "")
+			if in.Harness == HarnessCodex {
+				slow = codexAnswer(slow)
+			}
+			_ = json.NewEncoder(stdout).Encode(slow)
 		}
 		if f := onTimeout; f != nil {
 			safely(func() { f(in, env) })
@@ -710,6 +721,9 @@ func handle(in Input, env Env) (*Output, meta) {
 	switch in.HookEventName {
 	case EventSessionStart, EventSessionEnd, EventUserPromptSubmit:
 		safely(func() { recordLifecycle(in, env) })
+		if in.Harness == HarnessCodex {
+			return nil, meta{} // no budget is counted for Codex
+		}
 		if in.HookEventName == EventUserPromptSubmit {
 			return promptBudget(in, env)
 		}
@@ -816,6 +830,11 @@ func addPolicyFields(r *activity.Record, in Input, m meta) {
 // its command (the run join needs it). The cwd of such a record is shown
 // with the home directory as ~ (no run joins it).
 func redactUntouched(r *activity.Record, home string) {
+	if r.ToolName == codexlog.ToolPatch { // its "command" is the patch: file contents
+		r.Command = ""
+		r.Cwd = tildeHome(r.Cwd, home)
+		return
+	}
 	if r.ToolName != "Bash" || r.Command == "" || len(r.Skills) > 0 {
 		return
 	}

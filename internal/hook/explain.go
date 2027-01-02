@@ -61,6 +61,9 @@ func Explain(in Input, env Env) (*Output, Explanation) {
 	in.TranscriptPath = ""
 	in.Harness = activity.DefaultHarness(env.Harness)
 	out, m := decideSafely(in, env)
+	if in.Harness == HarnessCodex {
+		out = codexAnswer(out)
+	}
 	ex := Explanation{
 		Verdict:     "none",
 		Rules:       m.Rules,
@@ -80,7 +83,9 @@ func Explain(in Input, env Env) (*Output, Explanation) {
 			ex.Rewritten, _ = s.UpdatedInput["command"].(string)
 		}
 	}
-	ex.NativeRule = nativeRuleFor(in, env, m)
+	if in.Harness != HarnessCodex { // Codex does not apply Claude Code's rules
+		ex.NativeRule = nativeRuleFor(in, env, m)
+	}
 	return out, ex
 }
 

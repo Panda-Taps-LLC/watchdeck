@@ -389,27 +389,36 @@ func shellCommand(argv []string) string {
 // PatchFiles are the files a patch in Codex's format touches, as written,
 // each once, with the verb it uses ("Add", "Update", "Delete", "Move").
 func PatchFiles(patch string) (files []PatchFile) {
-	seen := map[string]bool{}
+	at := map[string]int{} // path -> index in files
+	cur := -1
 	for _, line := range strings.Split(patch, "\n") {
-		line = strings.TrimSpace(line)
-		rest, ok := strings.CutPrefix(line, patchHeader)
+		if added, ok := strings.CutPrefix(line, "+"); ok && cur >= 0 {
+			files[cur].Added += strings.TrimSuffix(added, "\r") + "\n"
+			continue
+		}
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), patchHeader)
 		if !ok {
 			continue
 		}
 		for _, h := range [...][2]string{{"Add File: ", "Add"}, {"Update File: ", "Update"}, {"Delete File: ", "Delete"}, {"Move to: ", "Move"}} {
-			if p, ok := strings.CutPrefix(rest, h[0]); ok {
-				if p = strings.TrimSpace(p); p != "" && !seen[p] {
-					seen[p] = true
-					files = append(files, PatchFile{Verb: h[1], Path: p})
-				}
+			p, ok := strings.CutPrefix(rest, h[0])
+			if p = strings.TrimSpace(p); !ok || p == "" {
+				continue
 			}
+			i, seen := at[p]
+			if !seen {
+				i = len(files)
+				at[p] = i
+				files = append(files, PatchFile{Verb: h[1], Path: p})
+			}
+			cur = i // after a "Move to", the added lines go to the new path
 		}
 	}
 	return files
 }
 
-// PatchFile is one file of a patch.
-type PatchFile struct{ Verb, Path string }
+// PatchFile is one file of a patch, with the lines the patch adds to it.
+type PatchFile struct{ Verb, Path, Added string }
 
 // failed tells a refused or failed call from its output.
 func failed(out string) bool {
