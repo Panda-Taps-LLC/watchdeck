@@ -62,8 +62,6 @@ app_pid="$(pgrep -f "$app/Contents/MacOS/Watchdeck" | head -n 1)" # macOS may sp
 [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null || { cat "$tmp/app.err"; fail "the app is not running"; }
 if grep -q '#t=' "$tmp/app.err"; then fail "the app wrote the launch link to stderr"; fi
 screencapture -x "$out/screen.png" || echo "note: no screen picture"
-# TEMPORARY: the pictures, small, in the log
-for p in window screen; do echo "PIC $p"; sips -s format jpeg -s formatOptions 45 -Z 1100 "$out/$p.png" --out "$tmp/$p.jpg" >/dev/null; base64 -b 180 -i "$tmp/$p.jpg" | sed 's/^/PICDATA /'; done
 echo "app: $(du -sk "$app" | cut -f1) KB on disk, $(ps -o rss= -p "$app_pid" | tr -d ' ') KB resident with the window open"
 echo "ok: the built app runs"
 echo PASS
