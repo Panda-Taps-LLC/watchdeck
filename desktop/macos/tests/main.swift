@@ -107,8 +107,10 @@ func run(_ bin: URL, _ args: String...) async -> RunResult {
     await until("the window loads the dashboard") { w.ready }
     await until("Home says what needs you") { await text(w).contains("Needs you") }
     check(await js(w, "location.href").contains("t=") == false, "the token is gone from the address")
-    let count = await js(w, "document.querySelector('.count-pill')?.textContent ?? ''")
-    check(count == "\(shown.needs)", "Home shows the same number: \(count)")
+    // The heading is there before the page has fetched the list.
+    await until("Home shows the same number: \(shown.needs)") {
+        await js(w, "document.querySelector('.count-pill')?.textContent ?? ''") == "\(shown.needs)"
+    }
     try? await Task.sleep(nanoseconds: 1_000_000_000)
     if let img = try? await w.web?.takeSnapshot(configuration: nil), let t = img.tiffRepresentation,
        let png = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) {
