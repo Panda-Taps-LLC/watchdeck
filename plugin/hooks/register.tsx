@@ -35,6 +35,7 @@ import {
   type ActivityPage,
 } from './activity'
 import { candidateDirs, isUnder, missingReason, parseVersionOutput, type BinRoots } from './bin'
+import { LIMITS_EVERY_MS, limitsInput } from './limits'
 import { quoteArgv, validateGrantArgv } from './grant'
 import {
   DEBOUNCE_MS,
@@ -400,6 +401,32 @@ function scheduleRefresh($: Engine): void {
     })
   } catch (err) {
     debugLog($, `could not arm the refresh timer: ${String(err)}`)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// plan limits
+
+/**
+ * Hands the plan limits Claude Code has for this session to `watchdeck limits
+ * record`, when they changed. The plain `$.session.usage()` sends no request.
+ */
+async function recordLimits($: Engine, atMostEvery: number): Promise<void> {
+  try {
+    if (live.limitsOff) return
+    const binary = await read($, binaryAtom)
+    if (binary.state !== 'ok' || !binary.path) return
+    const now = await $.clock.now()
+    if (now - live.limitsAt < atMostEvery) return
+    live.limitsAt = now
+    const stdin = limitsInput(await $.session.id(), (await $.session.usage()).rateLimits)
+    if (stdin === null || stdin === live.limitsSent) return
+    live.limitsSent = stdin
+    const r = await $.process.run([binary.path, 'limits', 'record'], { stdin, timeoutMs: 5000 })
+    if (r.exitCode === 3) live.limitsOff = true
+    if (r.exitCode !== 0) debugLog($, `limits record: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
+  } catch (err) {
+    debugLog($, `plan limits not recorded: ${String(err)}`)
   }
 }
 
@@ -775,6 +802,7 @@ export const register: Register = on => {
       debugLog($, `tool.call observe (before) failed: ${String(err)}`)
     }
     const ran = await next(e)
+    void recordLimits($, LIMITS_EVERY_MS) // not awaited: a tool call never waits for it
     if (!tracked) return ran
     try {
       const node = await patchCall($, e.tool_use_id, n => {
@@ -861,6 +889,7 @@ export const register: Register = on => {
           live.refreshTimer = undefined
           await refreshActivity($)
           await updateStatus($)
+          await recordLimits($, 0)
         }
       }
     } catch (err) {

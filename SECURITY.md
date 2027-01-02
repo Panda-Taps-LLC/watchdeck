@@ -78,6 +78,10 @@ Only while a `budget:` block is set in `~/.config/watchdeck/overrides.yaml`:
 - **The policy lock.** Every write of `overrides.yaml` holds `.overrides.yaml.lock` beside it (0600, opened without following a link). The file is empty, and it stays after the write.
 - **Budget records** in the activity log hold the session and tool ids, the transcript path, the working directory with home as `~`, the tool's name, the amounts in micro-dollars, the cap and the cause words of a floor; never a command, a prompt or a reason.
 
+## What the plan limits keep
+
+`watchdeck limits record` gets its input from the plugin, or from a status line script you wrote. It keeps each limit's percentage and reset time and when they were reported, in one file per session under `<state dir>/limits/claude` (directory 0700, files 0600, named by the session id), and nothing else from that input. Files unchanged for eight days go with the next write; `watchdeck uninstall --purge` removes all of them. watchdeck makes no request for these figures and reads no credentials. They are information only: no rule or budget depends on them, and a program running as you can write false ones.
+
 ## Verify a release
 
 Every release ships `checksums.txt`, a keyless cosign bundle `checksums.txt.sigstore.json` and a GitHub build-provenance attestation, all made by this repository's release workflow for the tag. You need cosign 3.x (`brew install cosign`). The identity is bound to the tag, so substitute the tag you downloaded:

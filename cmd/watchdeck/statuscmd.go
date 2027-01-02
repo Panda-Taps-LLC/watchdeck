@@ -10,6 +10,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/planlimits"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
@@ -21,7 +22,8 @@ const statusUsage = `usage: watchdeck status [--json] [--plugin] [--exit-zero]
 
 One screen: whether this machine is protected, how many Claude Code
 sessions are live, how many items need you, the spend budget when one is
-set (its caps, what is counted for today so far, and a pause), whether the
+set (its caps, what is counted for today so far, and a pause), what is left
+of your Claude plan's limits when Claude Code has reported it, whether the
 dashboard is running, and the install checks (the same checks "watchdeck
 doctor" runs), with one line per warning or failure.
 
@@ -32,6 +34,7 @@ run but the sandbox exclusion is missing).
 
   --json       {"version","protection":"protected|partial|off","live","idle",
                "needs","needs_enabled","dashboard":{"running","port"},
+               "limits":[as "watchdeck limits --json"],
                "doctor":{"ok","checks":[...]}}
   --plugin     treat the plugin as active (/watchdeck:status passes it)
   --exit-zero  exit 0 even when a check fails (for slash commands)
@@ -57,6 +60,8 @@ type statusReport struct {
 	NeedsEnabled bool            `json:"needs_enabled"`
 	Dashboard    statusDashboard `json:"dashboard"`
 	Doctor       doctorReport    `json:"doctor"`
+
+	Limits []planlimits.Limits `json:"limits"` // never null; empty when none was reported
 
 	liveText, needsText string // the text lines' values
 	shadow              bool   // shadow mode is on (text only: the JSON carries it in doctor.checks)
@@ -164,6 +169,7 @@ func buildStatus(hp paths.Paths, forcePlugin bool) statusReport {
 
 	rep.shadow, _ = policy.ShadowOn(hp.OverridesFile()) // an error reads as off; doctor warns
 	rep.budget = budgetStatusLine(hp, budgetClock())    // reads the day ledger, never a transcript
+	rep.Limits = planlimits.Current(hp.StateDir, time.Now())
 	rep.Doctor = runDoctor(forcePlugin)
 	return rep
 }
@@ -185,6 +191,7 @@ func printStatus(w io.Writer, rep statusReport) {
 	if rep.budget != "" {
 		fmt.Fprintln(w, rep.budget)
 	}
+	fmt.Fprint(w, limitsStatusLines(rep.Limits, time.Now()))
 	if rep.Dashboard.Running {
 		fmt.Fprintf(w, "Dashboard: running at http://127.0.0.1:%d\n", rep.Dashboard.Port)
 	} else {

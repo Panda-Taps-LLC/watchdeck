@@ -41,12 +41,13 @@ To see a refusal without touching your own setup, run `watchdeck demo` in a term
   - `3` fix, shown only when Claude Code's own sandbox is on and watchdeck's commands are not excluded from it: after you press Fix, it adds `watchdeck run *` to `sandbox.excludedCommands` in your user Claude Code settings, after a backup.
 
   Nothing in the band runs because the model asked; every change needs your key press and confirm.
+- **Plan limits, in the same file:** after a turn, and at most every 30 seconds during one, it reads how much of your plan's limits Claude Code says is used and when they reset. When that changed, it hands the figures to `watchdeck limits record`. Reading them sends no request.
 - **Two commands you type,** `/watchdeck:open` (starts the dashboard if needed and opens it in your browser) and `/watchdeck:status` (one screen of status and the fix for each problem). The model cannot run either.
 - **One explanation skill, `watchdeck`,** that tells the model how to read a sandbox denial. It runs nothing.
 
 ## Data
 
-watchdeck reads Claude Code's session files and its own logs on your machine. It sends nothing to any service, and the dashboard listens on your machine's loopback address only. What it keeps of a session is a local search index, and token counts when you set a spend budget; `watchdeck ui --no-transcripts` turns transcript reading off in the dashboard. Its logs and index stay until you remove them with `watchdeck uninstall --purge`.
+watchdeck reads Claude Code's session files and its own logs on your machine. It sends nothing to any service, and the dashboard listens on your machine's loopback address only. What it keeps of a session is a local search index, token counts when you set a spend budget, and the last plan limits Claude Code reported; `watchdeck ui --no-transcripts` turns transcript reading off in the dashboard. Its logs and index stay until you remove them with `watchdeck uninstall --purge`.
 
 ## Help
 

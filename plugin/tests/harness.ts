@@ -42,11 +42,15 @@ export type WorldOptions = {
   files?: Record<string, { text: string; size?: number }>
   /** What `$.settings.read` returns (the merged settings); default `{}`. */
   settings?: Record<string, unknown>
+  /** The plan limits `$.session.usage()` reports; default none. */
+  limits?: { kind: string; percentUsed: number; resetsAt?: string }[]
 }
 
 export type World = {
   clock: MockClock
   runs: string[][]
+  /** The runs that were given standard input, with it. */
+  stdins: { argv: string[]; stdin: string }[]
   toasts: string[]
   statuses: (string | undefined)[]
   logs: string[]
@@ -86,6 +90,7 @@ export function world(on: On, options: WorldOptions = {}): World {
   const w: World = {
     clock: mock.clock(on, { now: 1_760_000_000_000 }),
     runs: [],
+    stdins: [],
     toasts: [],
     statuses: [],
     logs: [],
@@ -104,6 +109,7 @@ export function world(on: On, options: WorldOptions = {}): World {
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: SESSION }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: options.limits ?? [] } }))
   on('session.cwd', () => ({ value: CWD }))
   on('session.surfaces', () => ({ value: ['terminal'] as const }))
   on('settings.read', () => ({ value: options.settings ?? {} }))
@@ -140,6 +146,7 @@ export function world(on: On, options: WorldOptions = {}): World {
   on('process.run', ($, e) => {
     const argv = [...e.argv]
     w.runs.push(argv)
+    if (e.init?.stdin !== undefined) w.stdins.push({ argv, stdin: e.init.stdin })
     const sub = argv[0] === BIN ? argv[1] ?? '' : ''
     if (sub === 'activity' && options.log) {
       const records = options.log(w)

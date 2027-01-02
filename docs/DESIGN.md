@@ -3231,3 +3231,19 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 - `watchdeck doctor --prove` on a real install.
 - `brew install` or `brew upgrade` with the new formula.
 - The installed plugin in an interactive session.
+
+## 35. Plan limits (2027-01-02)
+
+What is left of the Claude plan's limits and when each resets, beside the cost figures.
+
+- **The source.** Claude Code gives the figures to a status line command (`rate_limits`) and to a hooks module (`$.session.usage().rateLimits`); both were read in its documentation and type declarations on 2027-01-02. The plain `usage()` call sends no request. Transcripts and hook input do not carry them. Asking the service with the user's login was not considered further: it would break the promise that watchdeck sends nothing and reads no credentials.
+- **Why the plugin.** There is one status line slot and it is the person's, so watchdeck never takes it. The mod reads the figures after each main turn and, during one, at most every 30 seconds after a tool call (not awaited), and runs `watchdeck limits record` only when they changed. It uses `turn.complete`, which the mod already hooks, and not the newer `session.measure`: what an older Claude Code does with an event it does not know was not tested. A program without the command answers with exit 3 and is not asked again in that session.
+- **One input shape.** The mod and a person's own status line script both hand over the status line's JSON on standard input (`planlimits.Record`). A kind watchdeck does not know, a figure out of range, and a limit without a future reset time are dropped.
+- **Storage.** One file per session, `<state dir>/limits/<provider>/<session id>.json`. The newest reading wins whole: readings of two sessions are never mixed, as they can be of two accounts. An idle session's status line can run on a timer and repeat old figures, so a reading that says nothing new keeps its old time (`TestRepeatedFiguresAreNotNews`). Another provider gets its own directory and an entry in `providers()`.
+- **Never a guess.** Past its reset time a limit has no figure (`TestNoFigureAfterTheReset`), and every screen shows the age of what it shows. Home shows the line only while some limit has a figure.
+- **Surfaces.** `GET /api/limits`, read by Home with its other polls; `watchdeck limits [--json]`; a line in `status` and `limits` in `status --json`. The line sits outside Home's live region, since its age changes at every poll.
+- **Guard.** `watchdeck limits` is read-only for a model; `limits record` gets the mutating guard's ask. The figures decide nothing.
+
+Verified on Linux with a made-up reading in a fixture home: `limits`, `status` and Home in Chromium, wide in light and 390 px in dark, with no console error and no sideways scroll.
+
+Not tested: real figures from a signed-in Claude subscription, a gateway, Safari, and the hook's speed on a Mac (the hook's own code gained one `case`).

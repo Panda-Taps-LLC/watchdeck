@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Plan limits: how much of your Claude plan's 5-hour and weekly limits is left and when each resets, on Home beside today's spend, in `watchdeck status` and in the new `watchdeck limits`. The figures are the ones Claude Code itself reports, with their age; watchdeck asks no service for them and reads no login, and a limit that has reset shows no figure until Claude Code reports again. The plugin stores them (plugin version 0.1.5); without it, your own status line script can pass them to `watchdeck limits record`. `status --json` gains `limits`.
+
 ## [0.6.1] - 2026-12-31
 
 ### Added

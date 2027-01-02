@@ -15,6 +15,11 @@
 .page-home .home-today:empty { display: none; }
 .page-home .home-today-link { text-decoration: none; white-space: nowrap; }
 .page-home .home-today-link:hover { text-decoration: underline; }
+/* the plan's limits: a line of its own under the lead, wrapping between limits */
+.page-home .home-limits { flex: 1 0 100%; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-src); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.page-home .home-limits:empty { display: none; }
+.page-home .home-limit { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.page-home .home-limit-low { color: var(--tone-deny); font-weight: 600; }
 
 /* ---- sections ---- */
 .page-home .home-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }

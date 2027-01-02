@@ -176,6 +176,7 @@ type (
 	statsRouter    interface{ statsRoutes() []route }
 	tryRouter      interface{ tryRoutes() []route }
 	changesRouter  interface{ changesRoutes() []route }
+	limitsRouter   interface{ limitsRoutes() []route }
 )
 
 // Init-free: everything below is a constant. Package-level maps, errors.New
@@ -253,6 +254,9 @@ func New(o Options) (*Server, error) {
 	}
 	if m, ok := any(s).(changesRouter); ok {
 		routes = append(routes, m.changesRoutes()...)
+	}
+	if m, ok := any(s).(limitsRouter); ok {
+		routes = append(routes, m.limitsRoutes()...)
 	}
 	keys := make([]string, 0, len(o.Routes))
 	for k := range o.Routes {
