@@ -86,7 +86,7 @@ Auto mode decides one call at a time, inside one session, and its Recently denie
 - **`bypassPermissions` mode.** Claude Code can settle an ask there without you, so watchdeck's asks drop the sandbox rewrite; an interactive bypass session is not verified.
 - **A person turning it off.** Anyone who can edit your Claude Code settings can remove watchdeck's hooks; `watchdeck doctor` says when it is not installed.
 - **Commands built at run time.** Words another program produces when the command runs, such as `tr`, `sed` or `base64` output piped into a shell, are not seen.
-- **Anything outside Claude Code.** Codex CLI sessions are listed and searched, but [nothing is enforced in them](docs/GUIDE.md#codex-cli). A program running as you that Claude Code did not start is out of reach.
+- **Anything outside Claude Code.** Codex CLI sessions are listed and searched; [watchdeck's own rules work there once you turn them on, the sandbox and budgets do not](docs/GUIDE.md#codex-cli). A program running as you that Claude Code did not start is out of reach.
 - **A model set on spending past its budget.** The budget is an estimate that stops runaway sessions. A session ends up over its cap by about one model call per running agent, and a model with shell access can edit the policy file or type a budget command in a form the hook does not read.
 
 The full list, with the tests behind each line: [docs/GUIDE.md](docs/GUIDE.md#what-this-does-not-do).

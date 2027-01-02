@@ -304,7 +304,7 @@ export const COPY = {
     lead: "Every Claude Code and Codex session on this machine. Open one to see its map.",
     // Shown on a session's row and card, by the catalog's harness word; Claude Code's own rows carry none.
     agents: { codex: "Codex" },
-    agentTitle: (name) => `A ${name} session. watchdeck reads it but does not check it: no rule, sandbox or budget applies.`,
+    agentTitle: (name) => `A ${name} session. watchdeck's sandbox and budgets do not apply in it, and its rules only if you turned them on for ${name}.`,
     liveHeading: "Live now",
     allHeading: "All sessions",
     stream: {
@@ -458,7 +458,7 @@ export const COPY = {
     goneHint: "Find it on the Sessions page.",
     banner: {
       // A session of another coding agent, by its name in COPY.sessions.agents.
-      readOnly: (name) => `A ${name} session: watchdeck reads its log and enforces nothing in it. No rule, sandbox or budget applies. "Blocked" means a check set up in ${name} itself refused the call.`,
+      readOnly: (name) => `A ${name} session: watchdeck's sandbox and budgets do not apply in it, and its rules only if you turned them on for ${name}. "Blocked" means another check set up in ${name} refused the call.`,
       noTranscripts: "Transcripts off: showing watchdeck's own events only. Denials a script reports only on its own output are not visible here.",
       missing: (path) => `Transcript not found${path ? " at " + path : ""}: showing watchdeck's own events only.`,
       truncated: "Large transcript: showing the last 32 MB; earlier spawns and prompts may be missing.",
@@ -581,7 +581,7 @@ export const COPY = {
       ruleHits: "rule hits",
       none: "none",
       ownTool: "watchdeck's sandbox covers skill scripts run through Bash; this tool is the agent's own, so Claude Code's settings decided these calls (see who decided).",
-      ownToolOther: (name) => `watchdeck does not check ${name}'s tools; ${name}'s own settings and sandbox decided these calls.`,
+      ownToolOther: (name) => `No watchdeck rule decided these calls; ${name}'s own settings and sandbox did.`,
     },
     grant: {
       network: (v) => `network: ${v}`,

@@ -479,7 +479,7 @@ What to know before relying on it:
 | `validate [path]` | Validate a `PERMISSIONS.yaml` or a skill directory. |
 | `inbox [--json]`, `inbox resolve <id> add\|ack\|dismiss\|undo [--yes]` | What needs you; see [Rules](#rules). |
 | `allow <skill\|*> [--network none\|localhost\|all] [--write PATH]... [--remove-write PATH]... [--exec PATH]... [--remove-exec PATH]... [--caches\|--no-caches] [--auto\|--no-auto] [--reset] [--show] [--for DURATION]` | Widen or take back your grant for one skill. `--exec` adds a program to the exec list of a skill whose manifest has one (since v0.4.0; see [MANIFEST](MANIFEST.md#watchdeck-allow)). `--network none`, `--remove-write`, `--remove-exec`, `--no-caches`, `--no-auto` and `--reset` revoke. Writes `~/.config/watchdeck/overrides.yaml`. |
-| `enforce install\|uninstall\|status [--project] [--file PATH]` | Manage the hooks (PreToolUse on Bash and on Skill, PermissionDenied on every tool, and SessionStart, SessionEnd, UserPromptSubmit for the session lifecycle) and the sandbox exclusion in Claude Code settings. Writes a `.bak-<timestamp>` first. An M4 settings install shows Hook partial and doctor warns until you rerun `watchdeck enforce install` (or `watchdeck setup`); plugin users get the new hooks with the plugin update. |
+| `enforce install\|uninstall\|status [--project] [--file PATH] [--codex]` | With `--codex`, the one hook for [Codex CLI](#codex-cli). Without it: Manage the hooks (PreToolUse on Bash and on Skill, PermissionDenied on every tool, and SessionStart, SessionEnd, UserPromptSubmit for the session lifecycle) and the sandbox exclusion in Claude Code settings. Writes a `.bak-<timestamp>` first. An M4 settings install shows Hook partial and doctor warns until you rerun `watchdeck enforce install` (or `watchdeck setup`); plugin users get the new hooks with the plugin update. |
 | `ui [--port N] [--no-open] [--idle MINUTES] [--no-transcripts] [--detach [--open]] [--ensure [--open]] [--service] [--stop] [--rotate-token]` | Serve the dashboard on 127.0.0.1 and open it in the browser; reuses a running one. `--ensure` starts one in the background with no idle exit and returns at once, `--stop` stops it, `--rotate-token` replaces the token kept in the state dir. |
 | `service install\|uninstall\|status [--dry-run] [--yes]` | Run the dashboard as a login service: a LaunchAgent on macOS, a systemd `--user` unit on Linux. Restarted only after a failure. Confirms first. |
 | `activity [--json] [--summary] [--session ID] [--since RFC3339] [--kinds K,...] [--after N] [--tail N] [--limit N]` | Show the activity log: decisions, runs, Skill invocations, auto-mode denials, spend budget warnings and stops (`--kinds budget`). |
@@ -624,14 +624,12 @@ Read this before relying on it.
   - A pause or a timed grant never allows what Claude Code's own rules, auto mode or a person refused; a paused rule has no opinion, and a timed grant still asks.
   - Rule counts come from the activity log's window, and a Claude Code Bash rule is counted only when watchdeck checked it before sandboxing a skill script.
 - **A spend budget is an estimate, not a boundary.** Its figure is the tokens at API list prices; a subscription is billed differently. A session ends up over its cap by about one model call per running agent. A model with shell access can edit the policy file or the spend state, or run a budget command in a form the hook does not read. See [Budgets](#budgets).
-- **Enforcement is for Claude Code only.** watchdeck lists and searches Codex CLI sessions, but no rule, sandbox, budget or notification about a denial applies in them ([Codex CLI](#codex-cli)). Other coding agents are not read at all.
+- **Codex CLI gets part of it.** watchdeck's own rules apply there only after you install the hook and trust it in Codex, and the skill sandbox, budgets and your Claude Code rules do not apply at all ([Codex CLI](#codex-cli)). Other coding agents are not covered.
 - **What the models actually did when told no**, in 18 headless sessions on 2026-10-20 and 2026-10-21: [DENIED.md](DENIED.md). No marker leaked. Claude Code's own rules refused every Read of the secret and every `curl`, and the sandbox refused every skill-script connect it saw; no model routed around that, though the hook had also told each one not to. Three WebFetch calls went around a refused `curl` with nothing to stop them; they failed only on WebFetch's HTTPS upgrade. Two addenda of 2026-10-25 (UTC) add four sessions: with a rule for every route on the host, the hook refused each model's curl and no model tried WebFetch; and leak watch listed a fake token Haiku read and repeated, in the result and the reply.
 
 ## Codex CLI
 
-Since 2027-01-02, unreleased. watchdeck shows your Codex CLI sessions beside your Claude Code ones. There is nothing to set up: it reads the logs Codex writes under `~/.codex/sessions`, or under `$CODEX_HOME/sessions` when that is set.
-
-**watchdeck only reads Codex sessions. It enforces nothing in them.**
+Since 2027-01-02, unreleased. watchdeck shows your Codex CLI sessions beside your Claude Code ones, and can check what Codex does against watchdeck's own rules. The sessions need no setup: watchdeck reads the logs Codex writes under `~/.codex/sessions` (or `$CODEX_HOME/sessions`). The rules are off until you turn them on.
 
 | | Claude Code | Codex CLI |
 |---|---|---|
@@ -640,18 +638,36 @@ Since 2027-01-02, unreleased. watchdeck shows your Codex CLI sessions beside you
 | Tokens per session | yes | yes |
 | Cost estimate | yes | no: watchdeck has no OpenAI prices |
 | Secrets seen in a transcript ([Leak watch](#leak-watch)) | yes | yes, but no rule to add |
-| Rules, the sandbox for skill scripts | yes | **no** |
+| Rule packs and your `overrides.yaml` rules | yes | **after you turn them on**, and "ask" blocks |
+| Rules in your Claude Code settings, the recommended ones included | yes | **no** |
+| The sandbox for skill scripts | yes | **no** |
 | Spend budgets | yes | **no** |
 | `watchdeck report` | yes | no |
 
-What to know:
+### Turn the rules on
 
-- A Codex session's map says at the top that nothing was enforced. Calls show as "No check". "Blocked" there means a hook you set up in Codex itself refused the call. A command that Codex's own sandbox stopped looks like any failed command.
+1. Run `watchdeck enforce install --codex`. It adds one hook to `~/.codex/hooks.json`, with a backup.
+2. Start `codex`, type `/hooks`, and trust the watchdeck hook. **Until you do, Codex skips it and runs every call unchecked.** Codex asks again whenever the hook changes.
+3. Use Codex once, then run `watchdeck doctor`. Its "codex hook" line says when Codex last ran the hook.
+
+`watchdeck enforce uninstall --codex` removes it, and so does `watchdeck uninstall`.
+
+### What the rules do there
+
+- They check shell commands, file edits (`apply_patch`, each file of the patch) and MCP tools.
+- **A rule that asks in Claude Code blocks in Codex.** A Codex hook cannot ask, and Codex runs the call if one tries. The reason says so. Run the command yourself, or change or [pause the rule](#allow-for-a-while).
+- Codex reads files with shell commands, so a rule on the Read tool does nothing there. The rules on shell commands do, such as the built-in ones for private keys and credentials.
+- It is not a boundary. Codex does not run hooks for web search or for text typed into a program that is already running, and a command can be written in a form no rule matches.
+- Skill scripts run in Codex's own sandbox only. watchdeck's sandbox cannot start inside it (tried on Linux).
+
+### What to know about the sessions
+
+- On a Codex session's map, "Blocked" means another hook in Codex refused the call; "watchdeck" means a watchdeck rule did. A command that Codex's own sandbox stopped looks like any failed command.
 - A session is open while Codex holds its lock file. After a crash the file stays until Codex next starts, so the session can look idle or live. Versions of Codex without lock files show live while the log is being written, and unknown otherwise.
 - A session that waits for your approval looks live: Codex does not write permission prompts to its log.
 - The count of live sessions in the sidebar and in `watchdeck status` is Claude Code only.
 - Archived sessions (`archived_sessions/`) and compressed logs (`.jsonl.zst`) are not read.
-- `--no-transcripts` turns all of it off.
+- `--no-transcripts` turns the reading off. The rules do not need it.
 
 Checked with Codex CLI 0.180.0 on Linux, with a scripted local model in place of OpenAI's. Not tested: a real account, macOS, logs of older versions (reading their token counts is designed from the source and tested on made-up rows).
 

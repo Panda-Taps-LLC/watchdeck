@@ -3234,18 +3234,16 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 
 ## 35. Codex CLI sessions, read-only (2027-01-02)
 
-The session index, search, leak watch, the catalog and the map also read Codex CLI's logs. Nothing is enforced in Codex: no hook is installed there. Every fact about Codex below was checked on 2027-01-02 by running `codex-cli 0.180.0` on Linux against a scripted local model server, unless it says otherwise.
+The session index, search, leak watch, the catalog and the map also read Codex CLI's logs. Reading enforces nothing; section 36 is the hook. Every fact about Codex below was checked on 2027-01-02 by running `codex-cli 0.180.0` on Linux against a scripted local model server, unless it says otherwise.
 
 - **Where.** `$CODEX_HOME` (default `~/.codex`), `sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. `internal/codexlog` lists them, follows no symlink and takes a file only when its first row names the thread in its file name (`TestDiscoverFollowsNoSymlinkAndWaitsForTheFirstRow`). Nothing else there is read: not `auth.json`, the settings, the history or the databases. `paths.Paths.CodexDir` holds the directory; the service, the detached dashboard and the demo pass or replace `CODEX_HOME`.
 - **Subagents.** Each has its own log that names its parent, and is folded into the parent's session (`TestDiscoverGroupsSubagentsUnderTheirSession`). Such a log can begin with a copy of the parent's history. Those rows are skipped, by the ordinal Codex records or, in logs without one, by the first turn that started after the fork (`TestInheritedHistoryWithoutAnOrdinal`), so tokens are not counted twice (`TestCodexSessionIsIndexed`).
 - **Tokens.** Codex writes one `token_usage_record` per model call, and its input count includes the cached part, which the index keeps apart. Older logs have only cumulative `token_count` events (`TestTokensFromTokenCountEvents`). There are no OpenAI prices in the price table, so a Codex session shows tokens and no cost. Budgets and `watchdeck report` do not read these logs.
 - **Incremental reads.** The index keeps the reader's state (`Entry.Codex`) with the offset. A log read at every row and half row gives the same entry as one read (`TestCodexAppendEqualsOneRead`). The index version is now 7, so the first run rebuilds it once.
 - **State.** Codex keeps `thread-writer-locks/<thread id>.lock` while a thread is open. Only whether the file exists is read; the lock is never tried, because holding it could make Codex refuse the thread. No file: ended. A file, and a turn running or a log written in the live window: live. Otherwise idle (`TestCatalogListsCodexSessions`).
-- **No decision is claimed.** The log does not say whose hook changed or refused a command. So a changed command is shown as it ran, with no decision, a refused one as "Blocked", and an exit code as an ordinary failure (`TestMapClaimsNoDecisionInCodex`). The map carries a banner that says nothing is enforced.
-- **Leak watch.** It scans the same three places. The item offers no rule, because none would reach Codex (`TestCodexLeakOffersNoRule`).
+- **No decision is claimed.** The log does not say whose hook changed or refused a command. So a changed command is shown as it ran, with no decision, a refused one as "Blocked", and an exit code as an ordinary failure (`TestMapClaimsNoDecisionInCodex`). The map carries a banner that says what does not apply there.
+- **Leak watch.** It scans the same three places. The item offers no rule, because the one it would offer goes into Claude Code's settings (`TestCodexLeakOffersNoRule`).
 - **Fixtures.** `internal/codexlog/testdata/README.md` says how the logs were made and edited.
-
-What a hook could do in Codex, for a later adapter: `deny` with a reason blocks a call, and `allow` with a new command replaces it. **`ask` is not supported, and the command then runs**, so an adapter must turn every ask into a deny. Hooks do nothing until the person trusts them in Codex, and again after each change.
 
 ### Known limits
 
@@ -3257,3 +3255,26 @@ What a hook could do in Codex, for a later adapter: `deny` with a reason blocks 
 
 - A session on a real account and model; macOS; logs written by versions before 0.180.0 (designed from the source).
 - A machine with thousands of Codex logs.
+
+## 36. Rules for Codex CLI (2027-01-02)
+
+`watchdeck enforce install --codex` adds one `PreToolUse` entry without a matcher to `$CODEX_HOME/hooks.json`: `watchdeck hook --harness codex`. Facts about Codex were checked by running `codex-cli 0.180.0` on Linux against a scripted local model on 2027-01-02, except where "source" is named.
+
+- **Codex fails open on answers it does not support.** An `ask` is one: the hook shows as failed and the command runs. So `codexAnswer` is the last step of every path, the watchdog and a panic included. It lets out a deny with a reason or nothing, and turns every ask into a deny that says why (`TestCodexAnswerNeverAsks`, `TestCodexPipeline`, `TestCodexFailsClosed`). Exceptions are the ones Claude Code has too: a hook that cannot start, or input that is not JSON, is no answer.
+- **The pipeline is the gate stage** (`internal/hook/codex.go`): rule packs, the person's rules, path, MCP and agent gates, pauses and shadow mode (`TestCodexShadowMode`). The guards on watchdeck's own commands stay.
+- **No sandbox stage.** `watchdeck run` needs bubblewrap, which could not create a namespace inside Codex's Linux sandbox ("Creating new namespace failed: Operation not permitted"). A rewrite would make every skill script fail. macOS was not tried. Running it outside Codex's sandbox through a Codex exec rule was not built: the model could then type a `watchdeck run` that escapes Codex's own sandbox.
+- **No budget** (`TestBudgetNotCountedForCodex`) and no Claude Code rules: the first counts Claude Code transcripts, and the second are Claude Code's to apply.
+- **Patches.** `apply_patch` carries one text for many files. Each file, and the target of a move, goes through the gates as an Edit and as a Write with the lines added to it, and the strongest answer wins. Codex also applies a patch given to the shell as `apply_patch <<EOF`, and its hook call then shows only the command, so that text is read too. The header parsing accepts at least what Codex's parser accepts (source). The record of a patch keeps the path that decided and never the text (`TestCodexRecord`).
+- **Trust.** Codex runs a hook only after the person trusts it, ties the trust to the entry's content and position, and skips an untrusted one without a word in `codex exec`. watchdeck does not write that trust itself: reviewing it is the person's. Our entry goes after every existing one, so theirs keep their position (`TestCodexInstallAndUninstall`). Each call touches an empty file, `codex-hook-seen`, in the state dir, and `doctor` warns when it is missing or older than `hooks.json` (`TestCodexHookInstallDoctorUninstall`).
+- **Needs you.** A blocked Codex call offers to raise the built-in rule that fired, and no Claude Code rule (`TestSuggestForCodex`).
+- **Run end to end.** With the hook trusted for the run (`--dangerously-bypass-hook-trust`), Codex blocked a command by a policy rule, a two-file patch by a path gate and the same patch given to the shell, and ran the calls no rule matched. Without trust it ran all of them, and `doctor` said the hook had never run.
+
+### Known limits
+
+- Hooks do not see web search or input typed into a running program (source).
+- A relative path in a shell patch is resolved from the session's directory and a leading `cd`; the working directory the model passes beside a command is not in the hook's input (source).
+- A file read through the shell is checked as a command, not as a path.
+
+### Not verified yet
+
+- The trust prompt followed by a real call in an interactive session; a real account; macOS; MCP tools from a real server in Codex (unit tests only).

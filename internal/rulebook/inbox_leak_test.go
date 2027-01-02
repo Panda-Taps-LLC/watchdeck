@@ -108,3 +108,17 @@ func TestInboxLeakNotHiddenByExistingRule(t *testing.T) {
 		}
 	}
 }
+
+// A blocked Codex call offers to raise the built-in rule, which Codex's
+// hook reads too, and never a Claude Code rule.
+func TestSuggestForCodex(t *testing.T) {
+	it := Item{Kind: ItemAsk, Harness: "codex", What: "Bash · curl", RuleIDs: []string{"pipe-to-shell/curl-pipe-shell"}}
+	got := Suggest(it)
+	if len(got) != 1 || got[0].What != WhatPackRule {
+		t.Fatalf("fixes = %+v", got)
+	}
+	it.RuleIDs = nil
+	if got := Suggest(it); len(got) != 0 {
+		t.Fatalf("fixes = %+v", got)
+	}
+}

@@ -308,6 +308,23 @@ func TestBudgetStopOutranksPipeline(t *testing.T) {
 	}
 }
 
+// TestBudgetNotCountedForCodex: a Codex call is never stopped or warned by
+// the spend budget, whatever transcript it names.
+func TestBudgetNotCountedForCodex(t *testing.T) {
+	b := newBudgetFx(t)
+	b.writeUser(t, "version: 2\nbudget: {session: 0.005, day: 0.005}\n")
+	b.env.Harness = HarnessCodex
+	if got := b.run(t, b.bash(b1Fork, "git status")); got != "" {
+		t.Fatalf("answered %s", got)
+	}
+	if got := b.run(t, Input{HookEventName: EventUserPromptSubmit, SessionID: b1Fork, Cwd: b.cwd}); got != "" {
+		t.Fatalf("prompt answered %s", got)
+	}
+	if n := len(b.budgetRecords(t)); n != 0 {
+		t.Fatalf("%d budget records", n)
+	}
+}
+
 // TestBudgetStopInsideSubagent: a call from a subagent is stopped with the
 // same answer as the main agent's; the record names the subagent.
 func TestBudgetStopInsideSubagent(t *testing.T) {
@@ -316,12 +333,12 @@ func TestBudgetStopInsideSubagent(t *testing.T) {
 	main := b.run(t, b.bash(b1Fork, "git status"))
 	in := b.bash(b1Fork, "git status")
 	in.AgentID, in.AgentType = "a1b2c3", "Explore"
-	b.env.Harness = "codex" // the record names its harness, as every record does
+	b.env.Harness = "other-agent" // the record names its harness, as every record does
 	if sub := b.run(t, in); sub != main {
 		t.Fatalf("subagent stop differs:\n%s\n%s", sub, main)
 	}
 	recs := b.budgetRecords(t)
-	if len(recs) != 2 || recs[1].AgentID != "a1b2c3" || recs[1].AgentType != "Explore" || recs[1].Event != activity.BudgetStop || recs[1].Harness != "codex" {
+	if len(recs) != 2 || recs[1].AgentID != "a1b2c3" || recs[1].AgentType != "Explore" || recs[1].Event != activity.BudgetStop || recs[1].Harness != "other-agent" {
 		t.Fatalf("records %+v", recs)
 	}
 }

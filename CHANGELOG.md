@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Codex CLI sessions in the dashboard and in `watchdeck sessions`: list, search, subagents, live, idle or ended, token counts, secrets seen, and a map. watchdeck reads the logs under `~/.codex/sessions` (or `$CODEX_HOME`) and **enforces nothing in Codex**: no rule, sandbox or budget applies there, and a Codex session's map says so. There is no cost estimate for them, and `watchdeck report` covers Claude Code only. Checked with Codex CLI 0.180.0 on Linux against a scripted model, not with a real account or on macOS. `--no-transcripts` turns it off. The session index is rebuilt once after the upgrade.
+- Codex CLI sessions in the dashboard and in `watchdeck sessions`: list, search, subagents, live, idle or ended, token counts, secrets seen, and a map. watchdeck reads the logs under `~/.codex/sessions` (or `$CODEX_HOME`). There is no cost estimate for them, and `watchdeck report` covers Claude Code only. Checked with Codex CLI 0.180.0 on Linux against a scripted model, not with a real account or on macOS. `--no-transcripts` turns it off. The session index is rebuilt once after the upgrade.
+- Rules for Codex CLI. `watchdeck enforce install --codex` adds a hook that checks Codex's shell commands, file edits and MCP tools against the rule packs and `overrides.yaml`. **Codex skips the hook until you trust it there (`/hooks`)**; `watchdeck doctor` says whether it has run. A rule that asks in Claude Code blocks in Codex, because a Codex hook cannot ask. The skill sandbox, spend budgets and the rules in your Claude Code settings do not apply in Codex.
 
 ## [0.6.1] - 2026-12-31
 

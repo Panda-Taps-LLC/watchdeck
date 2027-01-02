@@ -13,7 +13,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
 )
 
-const enforceUsage = `usage: watchdeck enforce <install|uninstall|status> [--project] [--file PATH]
+const enforceUsage = `usage: watchdeck enforce <install|uninstall|status> [--project] [--file PATH] [--codex]
 
   install     register the six hooks (PreToolUse Bash, PreToolUse Skill,
               PermissionDenied on every tool, and SessionStart, SessionEnd,
@@ -35,6 +35,14 @@ const enforceUsage = `usage: watchdeck enforce <install|uninstall|status> [--pro
   --project   edit <git root>/.claude/settings.json (the current directory
               when no .git is found) instead of ~/.claude/settings.json
   --file      edit this settings file instead
+  --codex     Codex CLI instead of Claude Code: one PreToolUse hook in
+              ~/.codex/hooks.json ($CODEX_HOME). It checks shell commands,
+              file edits and MCP tools against watchdeck's own rules
+              (rule packs and overrides.yaml). A rule that would ask blocks
+              the call, because a Codex hook cannot ask. Your Claude Code
+              rules, the skill sandbox and spend budgets do not apply there.
+              Codex runs the hook only after you trust it: type /hooks in
+              Codex. Not with --project or --file.
 
 The user settings file is $CLAUDE_CONFIG_DIR/settings.json when that
 variable is set.
@@ -50,8 +58,16 @@ func cmdEnforce(args []string) int {
 	fs.SetOutput(os.Stderr)
 	project := fs.Bool("project", false, "edit the project settings file")
 	file := fs.String("file", "", "settings file to edit")
+	codex := fs.Bool("codex", false, "Codex CLI's hooks file")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 3
+	}
+	if *codex {
+		if *project || *file != "" {
+			fmt.Fprintln(os.Stderr, "watchdeck enforce: --codex does not go with --project or --file")
+			return 3
+		}
+		return enforceCodex(sub)
 	}
 	path, err := settingsPath(*project, *file)
 	if err != nil {
