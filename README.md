@@ -40,6 +40,12 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 **Status:** v0.6.1, 2026-12-31. macOS enforcement is verified end to end. Linux (bubblewrap) passes CI but has not run on a developer machine. License: Apache-2.0.
 
+**Mac app** (from v0.7.0). The dashboard in its own window, and how many things need you in the menu bar. With watchdeck installed by any route above:
+```sh
+curl -fsSL https://raw.githubusercontent.com/Panda-Taps-LLC/watchdeck/main/scripts/install.sh | sh -s -- --app
+```
+It is small and uses the same local dashboard. [Guide](docs/GUIDE.md#the-mac-app).
+
 ## What it does
 
 Besides the map and the one-click rule:

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Watchdeck.app, a menu bar app for macOS 13 and later. The menu bar shows how many things need you, its menu also counts live sessions, and the dashboard opens in a window of its own. It is a front for the installed `watchdeck` program and the dashboard it already serves: 1.3 MB, no second copy of the program, no account. `install.sh --app` puts it in `~/Applications`; `watchdeck uninstall` removes it. It is not notarized by Apple, so a copy downloaded with a browser needs Open Anyway in the Mac's settings; one from `install.sh` opens without a warning. Each release has it as `watchdeck-app_<version>_darwin_universal.tar.gz`, covered by the same signature and attestation as the other archives.
+- `watchdeck ui --counts` prints what the running dashboard counts as one line of JSON, from the new `GET /api/counts`. It starts nothing.
+
 ## [0.6.1] - 2026-12-31
 
 ### Added

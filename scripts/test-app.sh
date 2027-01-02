@@ -58,8 +58,8 @@ until "$bin" ui --counts | grep -q '"running":true'; do
 	sleep 0.5
 done
 sleep 8
-app_pid="$(pgrep -f "^$app/Contents/MacOS/Watchdeck" | head -n 1)"
-[ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null || { cat "$tmp/app.err"; fail "the app exited"; }
+app_pid="$(pgrep -f "$app/Contents/MacOS/Watchdeck" | head -n 1)" # macOS may spell /var as /private/var
+[ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null || { cat "$tmp/app.err"; fail "the app is not running"; }
 if grep -q '#t=' "$tmp/app.err"; then fail "the app wrote the launch link to stderr"; fi
 screencapture -x "$out/screen.png" || echo "note: no screen picture"
 # TEMPORARY: the pictures, small, in the log

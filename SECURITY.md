@@ -39,7 +39,8 @@ You will get an acknowledgement within seven days. Fixes are released as soon as
 - Text from a skill's output or from a project's `.watchdeck.yaml` that watchdeck echoes in a way that imitates its own reason or trailer (for example a fake "requested but not granted" clause).
 - The activity log recording more than `docs/DESIGN.md` section 7 states: anything from stdout or stderr beyond lines that matched a denial pattern (at most 200 bytes each, 8 per run), transcript content, or the dashboard token; or a log file readable by other users. Also: the hook opening the log for a command it has no opinion on.
 - Transcript content reaching the dashboard page beyond the compact view (agents, tools, decisions, a 240-character Bash snippet). That includes assistant text, thinking, file contents, absolute file paths, or a transcript outside Claude Code's projects directory being read at all, or read with `--no-transcripts`.
-- A release archive whose `checksums.txt` verifies but whose cosign bundle or provenance attestation does not match this repository's release workflow and the tag, or a published binary that differs from a rebuild of the tag with the same Go toolchain (see "Verify a release" below; the archives' tar headers are not asserted reproducible, the binaries are).
+- A release archive whose `checksums.txt` verifies but whose cosign bundle or provenance attestation does not match this repository's release workflow and the tag, or a published binary that differs from a rebuild of the tag with the same Go toolchain (see "Verify a release" below; the archives' tar headers are not asserted reproducible, the binaries are). The Mac app is built by Apple's compiler and is not asserted reproducible; its bundle and attestation are checked the same way.
+- The Mac app (`desktop/macos`) loading anything but the dashboard's own origin on 127.0.0.1 in its window, or writing the launch link or its token to a log, a setting or the clipboard.
 
 ## What we do not stop
 
@@ -55,6 +56,7 @@ These are known and documented limits, not vulnerabilities.
 - **Copy-then-run and unrecognised forms.** A command that references no skill path gets no opinion, and an ambiguous command you approve runs unsandboxed; the prompt says so.
 - **Network is binary.** `none | localhost | all`, with no hostname filtering; WebFetch domain rules are hook gates, not OS-enforced.
 - **Linux is weaker and Windows has nothing.** Linux does not enforce `exec` allow-lists, treats `localhost` as `none`, hides only literal deny paths, and is CI-tested only; the binary does not build for Windows.
+- **The Mac app is not notarized by Apple.** Its signature is ad hoc and names nobody; the release's signature and attestation are what say where it came from.
 - **The dashboard trusts whoever holds its link.** It listens on loopback only, behind a token; anyone who can read the link or the token file, or run code as you, can use it. It is a local tool, not multi-user auth.
 - **"Declared versus did" and denial hints are a floor.** A denial the script swallowed, or a command the hook never saw, does not appear; hints are matched from output text.
 - **A person's "No" is not recorded**, because Claude Code's `PermissionDenied` hook fires in auto mode only. A Read, Write or Edit call that Claude Code's own deny rule refused shows in the session map, from the transcript, and not in Home's Recent decisions. A Bash call that the hook's mirror of your rules denied shows in both.
