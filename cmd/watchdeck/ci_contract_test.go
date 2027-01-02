@@ -19,7 +19,7 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 	s := string(b)
 
 	lines := strings.Split(s, "\n")
-	for _, job := range []string{"test", "lint", "vuln", "install", "ubuntu-userns", "plugin", "fuzz", "latency", "repro-a", "repro-b", "repro-compare", "secrets"} {
+	for _, job := range []string{"test", "lint", "vuln", "install", "npm", "ubuntu-userns", "plugin", "fuzz", "latency", "repro-a", "repro-b", "repro-compare", "secrets"} {
 		want := "  " + job + ":"
 		found := false
 		for _, l := range lines {
@@ -42,6 +42,7 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 		"sh scripts/test-install.sh",
 		"sh scripts/test-release-scripts.sh",
 		"sh scripts/test-budget-e2e.sh",
+		"sh scripts/test-npm.sh",
 		"bash scripts/test-ubuntu-userns.sh",
 		"os: [ubuntu-24.04, ubuntu-26.04]",
 		"- target: FuzzEval",
@@ -71,8 +72,8 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 	if n := strings.Count(s, "runs-on: macos-latest"); n != 1 {
 		t.Errorf("runs-on: macos-latest appears %d times, want 1 (the latency job)", n)
 	}
-	if n := strings.Count(s, "os: [macos-latest, ubuntu-24.04]"); n != 2 {
-		t.Errorf("os matrix [macos-latest, ubuntu-24.04] appears %d times, want 2 (test, install)", n)
+	if n := strings.Count(s, "os: [macos-latest, ubuntu-24.04]"); n != 3 {
+		t.Errorf("os matrix [macos-latest, ubuntu-24.04] appears %d times, want 3 (test, install, npm)", n)
 	}
 
 	// secrets: the job's own lines and the config it names.

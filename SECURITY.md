@@ -103,6 +103,8 @@ A failure means the bundle or the attestation was not made by this repository's 
 
 The release workflow signs and attests only when GitHub reports the repository's visibility as `public`. Any other value, including an absent one, produces an unsigned draft, and the job summary says so. The repository went public on 2026-11-04, and v0.1.0 (2026-11-05) is the first signed release. An archive without a `checksums.txt.sigstore.json` beside its `checksums.txt` is such an unsigned draft. The installer does these checks for you: `scripts/install.sh --verify` (or `WATCHDECK_VERIFY=1`) runs the `gh` line above on the downloaded archive when `gh` is signed in, else the cosign line on `checksums.txt` with the bundle from the release, and then the sha256 check; it refuses when neither tool is usable, reports a release without the bundle as an unsigned draft, and installs nothing when any of that fails. In CI it is tested against stubs for both tools (`scripts/test-install.sh`, cases 9 to 14). Against the real v0.1.0 release on 2026-11-05 its cosign route ran and passed; its `gh` route has run against stubs only.
 
+The npm packages are prepared and not on npm yet. They hold the binaries of the GitHub release: `scripts/npm-release.sh` runs `scripts/verify-release.sh` on the release's files, takes the binaries out of those same archives, and builds nothing when a check fails. The packages have no install scripts. To compare one yourself, the sha256 of `watchdeck` in `@panda-taps-llc/watchdeck-<os>-<cpu>` equals that of `watchdeck` in the release archive.
+
 ## Supported versions
 
 The latest minor release is supported: v0.6.x as of 2026-12-31. Reports against `main` are welcome. Releases are signed from the public repository only.

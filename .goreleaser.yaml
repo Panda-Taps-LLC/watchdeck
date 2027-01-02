@@ -81,5 +81,5 @@ release:
 #     test: |
 #       assert_match "watchdeck", shell_output("#{bin}/watchdeck version")
 #
-# npm publishing waits for the npm scope (owner action). License: Apache-2.0
-# (chosen 2026-10-12).
+# npm: scripts/npm-release.sh builds the packages from the published archives
+# (CONTRIBUTING "Releasing"). License: Apache-2.0 (chosen 2026-10-12).

@@ -1,0 +1,6 @@
+[
+  { "os": "darwin", "cpu": "arm64", "archive": "darwin_arm64.tar.gz", "binary": "watchdeck" },
+  { "os": "darwin", "cpu": "x64", "archive": "darwin_amd64.tar.gz", "binary": "watchdeck" },
+  { "os": "linux", "cpu": "arm64", "archive": "linux_arm64.tar.gz", "binary": "watchdeck" },
+  { "os": "linux", "cpu": "x64", "archive": "linux_amd64.tar.gz", "binary": "watchdeck" }
+]
