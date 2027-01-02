@@ -274,6 +274,7 @@ func New(o Options) (*Server, error) {
 func (s *Server) coreRoutes() []route {
 	return []route{
 		{"GET /api/status", http.HandlerFunc(s.handleStatus)},
+		{"GET /api/counts", http.HandlerFunc(s.handleCounts)},
 		{"GET /api/skills", http.HandlerFunc(s.handleSkills)},
 		{"GET /api/skills/{name}", http.HandlerFunc(s.handleSkill)},
 		{"POST /api/skills/{name}/grant", http.HandlerFunc(s.handleGrant)},

@@ -5,6 +5,7 @@ The README is the short version. This is everything else: the full install and u
 - [Install, set up, uninstall](#install-set-up-uninstall)
 - [How it works](#how-it-works)
 - [The dashboard](#the-dashboard)
+- [The Mac app](#the-mac-app)
 - [Policies beyond skills](#policies-beyond-skills)
 - [Rules](#rules)
 - [Leak watch](#leak-watch)
@@ -46,7 +47,7 @@ Or, typed inside Claude Code, the plugin, which gives the band above the prompt,
 /plugin install watchdeck --marketplace Panda-Taps-LLC/watchdeck
 ```
 
-The repository went public on 2026-11-04 and v0.1.0, released 2026-11-05, is its first release; the three routes above were each run against it that day. The installer is tested against a fake local release (`scripts/test-install.sh`, 14 cases, with stubs standing in for `gh` and cosign) in CI, and its verify step was run once against the real v0.1.0 release. `checksums.txt` comes from the same release as the archive, so the sha256 check alone catches a corrupt or truncated download, not a tampered release; `--verify` checks that (see [`SECURITY.md`](../SECURITY.md#verify-a-release), "Verify a release"). For maintainers, `scripts/verify-release.sh <tag>` runs the cosign block on `checksums.txt`, the `gh` block on every archive and every sha256 of a release. Or build from source (Go 1.27 or later):
+The repository went public on 2026-11-04 and v0.1.0, released 2026-11-05, is its first release; the three routes above were each run against it that day. The installer is tested against a fake local release (`scripts/test-install.sh`, 15 cases, with stubs standing in for `gh` and cosign) in CI, and its verify step was run once against the real v0.1.0 release. `checksums.txt` comes from the same release as the archive, so the sha256 check alone catches a corrupt or truncated download, not a tampered release; `--verify` checks that (see [`SECURITY.md`](../SECURITY.md#verify-a-release), "Verify a release"). For maintainers, `scripts/verify-release.sh <tag>` runs the cosign block on `checksums.txt`, the `gh` block on every archive and every sha256 of a release. Or build from source (Go 1.27 or later):
 
 ```
 git clone https://github.com/Panda-Taps-LLC/watchdeck && cd watchdeck
@@ -63,7 +64,7 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 **When something is off, run `watchdeck doctor`.** It checks for missing or duplicate hooks, the sandbox exclusion against Claude Code's own sandbox setting, whether the binary is on your PATH, when the hook last fired, and a sandbox self-test; it exits 1 if anything is wrong. `watchdeck doctor --prove` goes further and exercises the registered hook end to end (a rewrite, a sandboxed network denial, a denied Read, shadow off) in a throwaway tree under `/var/tmp`, from your user-scope settings only; it runs the binary your settings name, not Claude Code itself, so it proves the hook's answers, not that Claude Code calls it for every tool. [Troubleshooting](#troubleshooting) lists the common cases by hand.
 
-**Uninstall (one command).** `watchdeck uninstall` prints what it will remove, asks once, then stops the dashboard, removes the login service, unwraps any MCP server it wrapped, removes the hooks and the sandbox exclusion from your Claude Code settings (with a backup), removes the rules it added from every settings file it recorded them in (a project's `.claude/settings.json` included; rules you wrote stay), turns dashboard autostart off and, last, deletes the binary if the installer put it in `~/.local/share/watchdeck/bin` (a Homebrew or `go build` binary gets a hint instead). Your grants (`~/.config/watchdeck/overrides.yaml`) and the activity log stay unless you add `--purge`. `--purge` keeps the state dir when a rule watchdeck added could not be removed (its file is missing or unreadable, or the write failed) or its record of those rules does not load, so you can fix that and rerun. `--dry-run` shows the plan and changes nothing; `--project` also cleans the current project's `.claude/settings.json`. If the plugin is installed, it tells you to remove it with `claude plugin uninstall watchdeck`.
+**Uninstall (one command).** `watchdeck uninstall` prints what it will remove, asks once, then removes the [Mac app](#the-mac-app) with its saved settings, stops the dashboard, removes the login service, unwraps any MCP server it wrapped, removes the hooks and the sandbox exclusion from your Claude Code settings (with a backup), removes the rules it added from every settings file it recorded them in (a project's `.claude/settings.json` included; rules you wrote stay), turns dashboard autostart off and, last, deletes the binary if the installer put it in `~/.local/share/watchdeck/bin` (a Homebrew or `go build` binary gets a hint instead). Your grants (`~/.config/watchdeck/overrides.yaml`) and the activity log stay unless you add `--purge`. `--purge` keeps the state dir when a rule watchdeck added could not be removed (its file is missing or unreadable, or the write failed) or its record of those rules does not load, so you can fix that and rerun. `--dry-run` shows the plan and changes nothing; `--project` also cleans the current project's `.claude/settings.json`. If the plugin is installed, it tells you to remove it with `claude plugin uninstall watchdeck`.
 
 ### Plugin instead of hooks in settings
 
@@ -182,6 +183,28 @@ net: DENIED(1)
 ```
 
 The hook also tells the agent not to copy the script elsewhere or retry outside the sandbox, but to report the denial.
+
+## The Mac app
+
+From v0.7.0, on macOS 13 or later, Apple silicon or Intel. The app is a front for the `watchdeck` program, so install that first ([Install](#install-set-up-uninstall)), then:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Panda-Taps-LLC/watchdeck/main/scripts/install.sh | sh -s -- --app
+```
+
+That puts `Watchdeck.app` in the Applications folder of your home folder and opens it; `--verify` checks it like the program. Run the same line again to update it.
+
+- **In the menu bar**, a shield and a number: how many things need you, the same count as on Home. No number means zero. The shield is dimmed when there is nothing to count: the dashboard is stopped, or the program is missing or too old.
+- **Its menu** says the same in words with the number of live sessions, and each line opens its page. Open in Browser opens the dashboard the old way. Open at Login starts the app with your Mac, without opening the window.
+- **The window** is the dashboard. Links to other web sites open in your browser. Closing the window frees the memory it used; the number stays. Quit ends the app and leaves the dashboard running (`watchdeck ui --stop` stops that).
+
+The app starts the dashboard when you open the app, and when you ask it to. A dashboard you stopped stays stopped.
+
+**What macOS says about it.** The app is not notarized, which takes a paid Apple developer account. Installed by the line above, it opens without a warning, because macOS checks only files a browser or a similar app marked as downloaded. If you download the archive from the releases page with a browser instead, macOS says it could not verify the app and offers Done or Move to Trash. To open it then: choose Done, go to Privacy & Security in your Mac's settings, find Watchdeck near the bottom and choose Open Anyway. Before you do, check where it came from ([Verify a release](../SECURITY.md#verify-a-release)).
+
+**What it runs.** Every five seconds `watchdeck ui --counts`, which answers with numbers only; `watchdeck ui --ensure` and `watchdeck ui --detach` when it opens the window. The link with the token goes from the program into the window and is not written anywhere. The window loads nothing but the dashboard on 127.0.0.1. No telemetry, and it does not look for updates.
+
+**When it does not find watchdeck.** An app does not see your shell's PATH. It looks in `~/.local/share/watchdeck/bin`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`; for another place, use "Choose the watchdeck Program…" in its menu. It does not see shell settings such as `XDG_STATE_HOME` either, so with those set it can show a different, empty dashboard.
 
 ## Policies beyond skills
 
@@ -479,7 +502,7 @@ What to know before relying on it:
 | `inbox [--json]`, `inbox resolve <id> add\|ack\|dismiss\|undo [--yes]` | What needs you; see [Rules](#rules). |
 | `allow <skill\|*> [--network none\|localhost\|all] [--write PATH]... [--remove-write PATH]... [--exec PATH]... [--remove-exec PATH]... [--caches\|--no-caches] [--auto\|--no-auto] [--reset] [--show] [--for DURATION]` | Widen or take back your grant for one skill. `--exec` adds a program to the exec list of a skill whose manifest has one (since v0.4.0; see [MANIFEST](MANIFEST.md#watchdeck-allow)). `--network none`, `--remove-write`, `--remove-exec`, `--no-caches`, `--no-auto` and `--reset` revoke. Writes `~/.config/watchdeck/overrides.yaml`. |
 | `enforce install\|uninstall\|status [--project] [--file PATH]` | Manage the hooks (PreToolUse on Bash and on Skill, PermissionDenied on every tool, and SessionStart, SessionEnd, UserPromptSubmit for the session lifecycle) and the sandbox exclusion in Claude Code settings. Writes a `.bak-<timestamp>` first. An M4 settings install shows Hook partial and doctor warns until you rerun `watchdeck enforce install` (or `watchdeck setup`); plugin users get the new hooks with the plugin update. |
-| `ui [--port N] [--no-open] [--idle MINUTES] [--no-transcripts] [--detach [--open]] [--ensure [--open]] [--service] [--stop] [--rotate-token]` | Serve the dashboard on 127.0.0.1 and open it in the browser; reuses a running one. `--ensure` starts one in the background with no idle exit and returns at once, `--stop` stops it, `--rotate-token` replaces the token kept in the state dir. |
+| `ui [--port N] [--no-open] [--idle MINUTES] [--no-transcripts] [--detach [--open]] [--ensure [--open]] [--service] [--stop] [--rotate-token] [--counts]` | Serve the dashboard on 127.0.0.1 and open it in the browser; reuses a running one. `--ensure` starts one in the background with no idle exit and returns at once, `--stop` stops it, `--rotate-token` replaces the token kept in the state dir. `--counts` prints what the running dashboard counts as one line of JSON (`running`, `needs`, `live`) and starts nothing; the Mac app reads it. |
 | `service install\|uninstall\|status [--dry-run] [--yes]` | Run the dashboard as a login service: a LaunchAgent on macOS, a systemd `--user` unit on Linux. Restarted only after a failure. Confirms first. |
 | `activity [--json] [--summary] [--session ID] [--since RFC3339] [--kinds K,...] [--after N] [--tail N] [--limit N]` | Show the activity log: decisions, runs, Skill invocations, auto-mode denials, spend budget warnings and stops (`--kinds budget`). |
 | `sessions [--project P] [--since D] [--state live\|idle\|ended\|unknown] [--denials] [--search Q] [--limit N] [--json]` | List Claude Code sessions of every project from the session index; `--state` and `--denials` filter by lifecycle state and denials (and add both to each row); `--search` is full text. `index sessions [--rebuild\|--purge]` manages the index. |

@@ -30,7 +30,7 @@ import (
 
 const uiUsage = `usage: watchdeck ui [--port N] [--no-open] [--idle MINUTES] [--no-transcripts]
                     [--detach [--open]] [--ensure [--open]] [--service]
-                    [--stop] [--rotate-token]
+                    [--stop] [--rotate-token] [--counts]
 
 Serves the dashboard on 127.0.0.1 (never another address) and opens it in
 the browser. One dashboard runs per state dir: when one is already running
@@ -62,6 +62,9 @@ with --ensure or --service has no idle exit.
   --stop             stop the running dashboard (authenticated, with a nonce)
   --rotate-token     replace the token; open tabs and remembered tokens stop
                      working, a running dashboard switches at once
+  --counts           print what the running dashboard counts, as one line of
+                     JSON: {"running","needs","live"}, or {"running":false};
+                     starts nothing (the macOS app reads it)
 
 `
 
@@ -92,6 +95,7 @@ func cmdUI(args []string, stdout, stderr io.Writer) int {
 	service := fs.Bool("service", false, "")
 	stop := fs.Bool("stop", false, "")
 	rotate := fs.Bool("rotate-token", false, "")
+	counts := fs.Bool("counts", false, "")
 	// Internal: the mode of a server started by --ensure (auto); --service
 	// is mode service; a terminal run is manual.
 	mode := fs.String("mode", "", "")
@@ -109,7 +113,7 @@ func cmdUI(args []string, stdout, stderr io.Writer) int {
 		}
 	})
 	actions := 0
-	for _, b := range []bool{*detach, *ensure, *service, *stop, *rotate} {
+	for _, b := range []bool{*detach, *ensure, *service, *stop, *rotate, *counts} {
 		if b {
 			actions++
 		}
@@ -128,7 +132,7 @@ func cmdUI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "watchdeck ui: --open and --no-open contradict each other")
 		return 3
 	case actions > 1:
-		fmt.Fprintln(stderr, "watchdeck ui: --detach, --ensure, --service, --stop and --rotate-token exclude each other")
+		fmt.Fprintln(stderr, "watchdeck ui: --detach, --ensure, --service, --stop, --rotate-token and --counts exclude each other")
 		return 3
 	case *detach && *detachedFD != 0:
 		fmt.Fprintln(stderr, "watchdeck ui: --detach cannot be nested")
@@ -154,6 +158,8 @@ func cmdUI(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case *stop:
 		return uiStop(ctx, hp, stdout, stderr)
+	case *counts:
+		return uiCounts(ctx, hp, stdout, stderr)
 	case *rotate:
 		return uiRotate(hp, stdout, stderr)
 	case *ensure:

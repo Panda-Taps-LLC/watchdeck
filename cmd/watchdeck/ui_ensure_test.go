@@ -308,3 +308,32 @@ func TestUIActionFlagsExcludeEachOther(t *testing.T) {
 		}
 	}
 }
+
+// TestUICounts: --counts starts nothing, prints the running dashboard's
+// numbers, and never the token.
+func TestUICounts(t *testing.T) {
+	bin := testBinary(t)
+	newTestEnv(t)
+	t.Setenv("BROWSER", "/usr/bin/false")
+
+	code, out, errOut, _ := runBin(t, bin, "ui", "--counts")
+	if code != 0 || out != "{\"running\":false}\n" {
+		t.Fatalf("ui --counts without a dashboard: %d %q %q", code, out, errOut)
+	}
+	notRunning(t)
+
+	if code, _, errOut, _ := runBin(t, bin, "ui", "--ensure"); code != 0 {
+		t.Fatalf("ui --ensure: %d %q", code, errOut)
+	}
+	inst := running(t)
+	code, out, errOut, _ = runBin(t, bin, "ui", "--counts")
+	if code != 0 || out != "{\"live\":0,\"needs\":0,\"running\":true}\n" {
+		t.Errorf("ui --counts: %d %q %q", code, out, errOut)
+	}
+	if strings.Contains(out+errOut, inst.Token) {
+		t.Error("ui --counts printed the token")
+	}
+	if code, _, _, _ := runBin(t, bin, "ui", "--stop"); code != 0 {
+		t.Errorf("ui --stop: %d", code)
+	}
+}

@@ -3231,3 +3231,29 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 - `watchdeck doctor --prove` on a real install.
 - `brew install` or `brew upgrade` with the new formula.
 - The installed plugin in an interactive session.
+
+## 35. The Mac app (2027-01-02; not released)
+
+`desktop/macos` is a menu bar app: a count, a menu, and the dashboard in a window. User guide: GUIDE, "The Mac app".
+
+**Shape.** Native AppKit and WebKit in Swift, built with `swiftc`, universal, macOS 13 and later. It adds nothing to the Go binary's dependencies, which stay three with cgo off, and carries no browser engine: the app is 1.3 MB on disk. It does not contain the `watchdeck` program, so there is one copy to update, the one the hooks name. It finds that program in fixed places, not through a login shell, which would run the person's shell files.
+
+**The seam is the command line.**
+
+| The app needs | It runs | Why that one |
+|---|---|---|
+| a dashboard | `ui --ensure` | no idle exit, and a no-op when one runs |
+| the numbers | `ui --counts` | new; the probe of section 7 comes first, so the token goes only to a server that proved it holds it, and the app never sees the token for this |
+| the launch link | `ui --detach` | prints the running dashboard's link on stdout, into a pipe only the app reads |
+
+`GET /api/counts` answers `{"needs","live"}`: `needs` is the count of `GET /api/needs` in user scope, `live` that of `GET /api/status`. It holds numbers only and mints no nonce. A `waiting` number is used when it is there: the badge is then the sessions waiting, and Needs you stays in the menu. An authenticated request touches the idle clock, so while the app runs a dashboard started from a terminal does not idle out.
+
+**The window.** A link is loaded only if it is exactly `http://127.0.0.1:<port>/#t=<token>`. Navigation is allowed to that origin alone; a clicked http or https link elsewhere opens in the browser, and everything else is refused. The web view is made when the window opens and dropped when it closes, which also ends its event stream. `--ensure` runs at launch and when the person opens the window or chooses Start, never from the timer, so `ui --stop` holds.
+
+**Not notarized.** The signature is ad hoc. macOS checks notarization only for a file marked as downloaded (`com.apple.quarantine`), which browsers set and `curl` does not, so `install.sh --app` gives an app that opens at once, after the same sha256 check and, with `--verify`, the same provenance check as the program. A browser download needs Open Anyway.
+
+**Release.** A macOS job builds the archive before goreleaser, which adds it to `checksums.txt` and to the release, so the cosign bundle and the attestation cover it. `verify-release.sh` expects it from v0.7.0. It has no SBOM and is not asserted reproducible.
+
+**Verified** in the `desktop` workflow on GitHub's macOS 26 machine (arm64), with `scripts/test-app.sh`: the checks in `desktop/macos/tests/main.swift` (the count equals the program's and Home's, the token leaves the address, the page cannot leave the dashboard, a stopped dashboard stays stopped, a missing program is explained), the signature after unpacking the archive, and the built app opened through LaunchServices. In Go: `TestCountsMatchNeeds`, `TestCountsNeedsToken`, `TestUICounts`, `TestUninstallRemovesMacApp`, `TestReleaseShipsTheMacApp`. A snapshot build with goreleaser listed the app's archive in `checksums.txt`.
+
+**Not verified.** The app on a person's own Mac; Open at Login; the Open Anyway steps on a browser download; any macOS but 26; an Intel Mac; the release workflow's new job, which runs first at the next tag.

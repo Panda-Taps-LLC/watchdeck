@@ -29,7 +29,8 @@ Removes watchdeck in one confirmed step. It prints the plan, asks once,
 then works in this order:
 
   1. stops the running dashboard
-  2. removes the login service ('watchdeck service install'), if installed
+  2. quits and deletes the Mac app in ~/Applications with its saved settings,
+     and removes the login service ('watchdeck service install'), if installed
   3. unwraps every MCP server 'watchdeck mcp wrap' wrapped
   4. forgets the rules watchdeck added that you have since removed by hand
      (as 'watchdeck rules reconcile' does; a recommended one is declined,
@@ -208,7 +209,8 @@ func planUninstall(hp paths.Paths, env map[string]string, o uninstallOptions) (*
 	home := hp.Home
 	ctx := context.Background()
 
-	// a. dashboard
+	// a. the Mac app first: it reads the dashboard; then the dashboard
+	planMacApp(p, home, serviceRunner)
 	switch inst, err := uistate.Running(ctx, hp); {
 	case err == nil:
 		p.add(uninstallStep{

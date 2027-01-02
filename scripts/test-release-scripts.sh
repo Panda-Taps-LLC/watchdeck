@@ -30,7 +30,7 @@ sha256_of() {
 # The fake release: four archives, each holding a watchdeck sh script that
 # prints the version (the real binary is never built or downloaded here), a
 # .sbom.json beside each, checksums.txt in goreleaser's format over all
-# eight, and a bundle file the cosign stub accepts. $tmp/rel is the pristine
+# eight and the macOS app's archive, and a bundle file the cosign stub accepts. $tmp/rel is the pristine
 # copy; the cases that tamper work on their own copy.
 build_release() { # build_release <dir> <printed-version>
 	mkdir -p "$1"
@@ -50,10 +50,17 @@ build_release() { # build_release <dir> <printed-version>
 			echo "$(sha256_of "$1/$name.sbom.json")  $name.sbom.json" >>"$1/checksums.txt"
 		done
 	done
+	name="watchdeck-app_${ver}_darwin_universal.tar.gz"
+	stage="$tmp/stage-app"
+	rm -rf "$stage"
+	mkdir -p "$stage/Watchdeck.app/Contents/MacOS"
+	echo "fake app" >"$stage/Watchdeck.app/Contents/MacOS/Watchdeck"
+	tar -czf "$1/$name" -C "$stage" Watchdeck.app
+	echo "$(sha256_of "$1/$name")  $name" >>"$1/checksums.txt"
 	printf '{"stub": "not a real bundle"}\n' >"$1/checksums.txt.sigstore.json"
 }
 build_release "$tmp/rel" "$tag"
-[ "$(wc -l <"$tmp/rel/checksums.txt" | tr -d ' ')" = "8" ] || fail "fixture checksums.txt has the wrong line count"
+[ "$(wc -l <"$tmp/rel/checksums.txt" | tr -d ' ')" = "9" ] || fail "fixture checksums.txt has the wrong line count"
 
 # From here on nothing may see the real home, the real GitHub CLI config or
 # any token; TMPDIR is a temp dir of its own so the scripts' cleanup can be
@@ -102,7 +109,9 @@ printf '%s %s\n' "${0##*/}" "$*" >>"$STUB_LOG"
 [ -z "${STUB_ERR:-}" ] || echo "$STUB_ERR" >&2
 exit "${STUB_COSIGN_RC:-${STUB_RC:-0}}"
 STUB
-chmod 0755 "$tmp/stubs/gh" "$tmp/stubs/cosign"
+# The fake app has no signature; only a Mac reaches this one.
+printf '#!/bin/sh\nexit 0\n' >"$tmp/stubs/codesign"
+chmod 0755 "$tmp/stubs/gh" "$tmp/stubs/cosign" "$tmp/stubs/codesign"
 cp -p "$tmp/stubs/gh" "$tmp/stubs-gh/gh"
 for t in sh uname grep tar sha256sum shasum; do
 	if command -v "$t" >/dev/null 2>&1; then ln -s "$(command -v "$t")" "$tmp/minbin/$t"; fi
@@ -131,7 +140,7 @@ dir_digest() {
 before="$(dir_digest "$tmp/rel")"
 rm -f "$STUB_LOG"
 sh "$verify" "$tag" --from "$tmp/rel" >"$tmp/out1" 2>&1 || { cat "$tmp/out1"; fail "verify --from failed"; }
-grep -q "^ok: read 10 files from " "$tmp/out1" || { cat "$tmp/out1"; fail "no read line"; }
+grep -q "^ok: read 11 files from " "$tmp/out1" || { cat "$tmp/out1"; fail "no read line"; }
 grep -q "^ok: cosign bundle verifies checksums.txt (identity release.yml@refs/tags/$tag)$" "$tmp/out1" || { cat "$tmp/out1"; fail "no cosign ok line"; }
 for p in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
 	grep -q "^ok: attestation verifies watchdeck_${ver}_${p}.tar.gz (signer release.yml)$" "$tmp/out1" || { cat "$tmp/out1"; fail "no attestation ok line for $p"; }
@@ -142,11 +151,11 @@ for p in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
 	grep -q "^$(printf "$gh_line" "$p")" "$STUB_LOG" || { cat "$STUB_LOG"; fail "gh attestation verify line wrong for $p"; }
 done
 grep -q "^ok: watchdeck version from $host prints $ver$" "$tmp/out1" || { cat "$tmp/out1"; fail "no version line"; }
-grep -q "^PASS: $tag verified (10 files, cosign bundle, 4 attestations, 8 checksums)$" "$tmp/out1" || { cat "$tmp/out1"; fail "no PASS line"; }
-[ "$(grep -c '^ok: ' "$tmp/out1")" = "19" ] || { cat "$tmp/out1"; fail "expected 19 ok lines"; }
+grep -q "^PASS: $tag verified (11 files, cosign bundle, 5 attestations, 9 checksums)$" "$tmp/out1" || { cat "$tmp/out1"; fail "no PASS line"; }
+[ "$(grep -c '^ok: ' "$tmp/out1")" = "22" ] || { cat "$tmp/out1"; fail "expected 22 ok lines"; }
 grep -q "^$cosign_line" "$STUB_LOG" || { cat "$STUB_LOG"; fail "cosign verify-blob line wrong"; }
 grep -q "^gh auth status$" "$STUB_LOG" || fail "gh auth status not checked"
-[ "$(grep -c '^gh attestation verify ' "$STUB_LOG")" = "4" ] || { cat "$STUB_LOG"; fail "expected 4 attestation calls"; }
+[ "$(grep -c '^gh attestation verify ' "$STUB_LOG")" = "5" ] || { cat "$STUB_LOG"; fail "expected 5 attestation calls"; }
 if grep -q "^gh release" "$STUB_LOG"; then fail "--from reached gh release"; fi
 [ "$(dir_digest "$tmp/rel")" = "$before" ] || fail "--from directory changed"
 tmpdir_clean "case 1"
@@ -171,12 +180,29 @@ grep -q "FAIL: --keep: $tmp/keep1b already holds checksums.txt" "$tmp/out1kb" ||
 [ "$(cat "$tmp/keep1b/checksums.txt")" = "stale" ] || fail "--keep refusal touched the existing file"
 echo "ok: both verify blocks pass on a good release (--from); --keep leaves the two verified files"
 
+# a release from before the app (v0.6.x) has ten files and still passes; from
+# v0.7.0 on a release without the app refuses
+real_ver="$ver"
+ver=0.6.1
+build_release "$tmp/rel1old" "v$ver"
+rm "$tmp/rel1old/watchdeck-app_${ver}_darwin_universal.tar.gz"
+grep -v "watchdeck-app_" "$tmp/rel1old/checksums.txt" >"$tmp/rel1old/c.tmp"
+mv "$tmp/rel1old/c.tmp" "$tmp/rel1old/checksums.txt"
+sh "$verify" "v$ver" --from "$tmp/rel1old" >"$tmp/out1o" 2>&1 || { cat "$tmp/out1o"; fail "a release without the app, from before it, refused"; }
+grep -q "^PASS: v$ver verified (10 files, cosign bundle, 4 attestations, 8 checksums)$" "$tmp/out1o" || { cat "$tmp/out1o"; fail "no PASS line for v$ver"; }
+ver="$real_ver"
+build_release "$tmp/rel1app" "$tag"
+rm "$tmp/rel1app/watchdeck-app_${ver}_darwin_universal.tar.gz"
+if sh "$verify" "$tag" --from "$tmp/rel1app" >"$tmp/out1a" 2>&1; then fail "a release without the app accepted"; fi
+grep -q "FAIL: missing from $tmp/rel1app: watchdeck-app_${ver}_darwin_universal.tar.gz" "$tmp/out1a" || { cat "$tmp/out1a"; fail "no missing-app message"; }
+echo "ok: the macOS app is expected from v0.7.0 on"
+
 # 2. the download path through the gh stub: the release is looked up, then
 # every file downloaded by name into the script's temp dir
 rm -f "$STUB_LOG"
 STUB_REL="$tmp/rel" sh "$verify" "$tag" >"$tmp/out2" 2>&1 || { cat "$tmp/out2"; fail "verify with download failed"; }
 grep -q "^ok: release $tag is published$" "$tmp/out2" || { cat "$tmp/out2"; fail "no published line"; }
-grep -q "^ok: downloaded 10 files of $tag$" "$tmp/out2" || { cat "$tmp/out2"; fail "no downloaded line"; }
+grep -q "^ok: downloaded 11 files of $tag$" "$tmp/out2" || { cat "$tmp/out2"; fail "no downloaded line"; }
 grep -q "^PASS: " "$tmp/out2" || { cat "$tmp/out2"; fail "no PASS after download"; }
 grep -q "^gh release view $tag --repo Panda-Taps-LLC/watchdeck --json isDraft --jq .isDraft$" "$STUB_LOG" || { cat "$STUB_LOG"; fail "release view line wrong"; }
 dl="$(grep '^gh release download ' "$STUB_LOG" || true)"
@@ -188,7 +214,7 @@ esac
 for f in checksums.txt checksums.txt.sigstore.json "$host" "$host.sbom.json"; do
 	case "$dl" in *" --pattern $f"*) ;; *) echo "$dl"; fail "download does not name $f" ;; esac
 done
-[ "$(printf '%s\n' "$dl" | grep -o -- '--pattern ' | wc -l | tr -d ' ')" = "10" ] || fail "expected 10 --pattern flags"
+[ "$(printf '%s\n' "$dl" | grep -o -- '--pattern ' | wc -l | tr -d ' ')" = "11" ] || fail "expected 11 --pattern flags"
 tmpdir_clean "case 2"
 echo "ok: downloads every file by name through gh release download"
 
@@ -236,7 +262,7 @@ mv "$tmp/rel6/c.tmp" "$tmp/rel6/checksums.txt"
 grep -q "^0000" "$tmp/rel6/checksums.txt" || fail "fixture: tamper did not apply"
 if sh "$verify" "$tag" --from "$tmp/rel6" >"$tmp/out6" 2>&1; then fail "tampered checksum accepted"; fi
 grep -q "^ok: cosign bundle verifies" "$tmp/out6" || { cat "$tmp/out6"; fail "verify did not run before the checksum"; }
-[ "$(grep -c '^ok: attestation verifies' "$tmp/out6")" = "4" ] || { cat "$tmp/out6"; fail "attestations did not all pass before the checksum"; }
+[ "$(grep -c '^ok: attestation verifies' "$tmp/out6")" = "5" ] || { cat "$tmp/out6"; fail "attestations did not all pass before the checksum"; }
 grep -q "FAIL: checksum mismatch for watchdeck_${ver}_linux_amd64.tar.gz (expected 0000" "$tmp/out6" || { cat "$tmp/out6"; fail "no mismatch message"; }
 if grep -q "^ok: unpacked" "$tmp/out6"; then fail "unpacked after a mismatch"; fi
 # with --keep, a failing run copies nothing: DIR is created and stays empty
@@ -306,7 +332,7 @@ echo "ok: checksums.txt must list exactly the release files with well-formed dig
 build_release "$tmp/rel9" "v0.0.0-wrong"
 if sh "$verify" "$tag" --from "$tmp/rel9" >"$tmp/out9" 2>&1; then fail "wrong version accepted"; fi
 grep -q "FAIL: watchdeck version from $host printed 'watchdeck v0.0.0-wrong', expected it to name $ver" "$tmp/out9" || { cat "$tmp/out9"; fail "no wrong-version message"; }
-[ "$(grep -c '^ok: unpacked' "$tmp/out9")" = "4" ] || { cat "$tmp/out9"; fail "archives not all unpacked before the version check"; }
+[ "$(grep -c '^ok: unpacked' "$tmp/out9")" = "5" ] || { cat "$tmp/out9"; fail "archives not all unpacked before the version check"; }
 build_release "$tmp/rel9b" "$tag"
 mkdir "$tmp/stage-empty"
 echo "fake license" >"$tmp/stage-empty/LICENSE"

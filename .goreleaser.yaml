@@ -37,8 +37,15 @@ archives:
 sboms:
   - artifacts: archive
 
+# The macOS app is built on a Mac by the release workflow's first job, which
+# leaves its archive in app-dist/; here it joins checksums.txt, so the
+# signature and the attestation cover it, and the release's files. It has no
+# SBOM: it is two Swift files and no dependency. A dry run without app-dist/
+# leaves it out.
 checksum:
   name_template: checksums.txt
+  extra_files:
+    - glob: ./app-dist/*.tar.gz
 
 # Keyless cosign signature of checksums.txt as one Sigstore bundle,
 # checksums.txt.sigstore.json (certificate and Rekor entry inside). The release
@@ -64,6 +71,8 @@ release:
     name: watchdeck
   # owner publishes after review
   draft: true
+  extra_files:
+    - glob: ./app-dist/*.tar.gz
 
 # Homebrew: enable once the tap repo Panda-Taps-LLC/homebrew-tap exists and a
 # token with write access is in the release workflow (owner actions). A
