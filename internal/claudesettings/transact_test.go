@@ -11,6 +11,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // Helper-process environment: the marker selects the role, the others carry
@@ -105,7 +107,7 @@ func TestTransactLoadsEditsSaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("ledger mode = %v", fi.Mode().Perm())
 	}
 	led, err := LoadLedger(dir)
@@ -183,7 +185,7 @@ func TestTransactTimesOut(t *testing.T) {
 	if elapsed < 1900*time.Millisecond || elapsed > 2500*time.Millisecond {
 		t.Fatalf("timed out after %v, want about 2 s", elapsed)
 	}
-	if fi, err := os.Lstat(filepath.Join(dir, LockFile)); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Lstat(filepath.Join(dir, LockFile)); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("lock file: %v %v", fi, err)
 	}
 }

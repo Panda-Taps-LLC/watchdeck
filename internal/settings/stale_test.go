@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestInstallRepointsMissingBinary: hooks that name a binary which is gone
@@ -12,6 +14,7 @@ import (
 // place, reported as Updated, and a second install changes nothing. A hook
 // whose binary still exists is left alone.
 func TestInstallRepointsMissingBinary(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "new", "watchdeck")
 	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {

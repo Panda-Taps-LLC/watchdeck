@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestScriptsBasicFixture(t *testing.T) {
@@ -111,6 +114,9 @@ func TestScriptsHeuristics(t *testing.T) {
 	got, err := Scripts(root, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ostest.NoBits() {
+		got = slices.Insert(got, 2, Script{Rel: "scripts/execbit_noext", Lang: "other", InGlob: true}) // only its mode says it is a script
 	}
 	want := []Script{
 		{Rel: "Tool.APPLESCRIPT", Lang: "applescript"},

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -50,7 +51,7 @@ func fixtureHome(t *testing.T) string {
 				return err
 			}
 			if d.Name() == "installed_plugins.json" {
-				b = bytes.ReplaceAll(b, []byte("__HOME__"), []byte(dst))
+				b = bytes.ReplaceAll(b, []byte("__HOME__"), []byte(strings.ReplaceAll(dst, `\`, `\\`)))
 			}
 			return os.WriteFile(target, b, 0o644)
 		}
@@ -407,7 +408,7 @@ func TestMalformedRegistriesAreErrors(t *testing.T) {
 func TestRegistryV1Shape(t *testing.T) {
 	home := fixtureHome(t)
 	reg := filepath.Join(home, ".claude", "plugins", "installed_plugins.json")
-	v1 := `{"version":1,"plugins":{"on@mkt":{"installPath":"` + filepath.Join(home, ".claude", "plugins", "cache", "mkt", "on", "1.0.0") + `","version":"1.0.0"}}}`
+	v1 := `{"version":1,"plugins":{"on@mkt":{"installPath":` + strconv.Quote(filepath.Join(home, ".claude", "plugins", "cache", "mkt", "on", "1.0.0")) + `,"version":"1.0.0"}}}`
 	if err := os.WriteFile(reg, []byte(v1), 0o644); err != nil {
 		t.Fatal(err)
 	}

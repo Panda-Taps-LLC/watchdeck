@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // --state and --denials filter as GET /api/sessions?state=&denials=1 does
 // (both read the session catalog).
 func TestSessionsStateAndDenials(t *testing.T) {
+	ostest.PosixPaths(t)
 	src := fixtureASrc(t)
 	actSrc, err := filepath.Abs(filepath.Join("..", "..", "internal", "mapmodel", "testdata", "activity-a.jsonl"))
 	if err != nil {

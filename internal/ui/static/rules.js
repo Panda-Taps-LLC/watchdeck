@@ -831,6 +831,8 @@ function rulesPage() {
 
   function noticeBlock() {
     const out = [];
+    // No rule is applied on this system: said above the rules, whose writes are refused.
+    if (store.status && store.status.readOnly) out.push(h("div", { class: "banner deny" }, store.status.readOnly));
     // Shadow mode: the dashboard only says so; the command is the way back.
     if (store.status && store.status.shadow === true)
       out.push(h("div", { class: "banner" }, h("p", { class: "lbl" }, COPY.shadow.rulesTitle), h("p", null, COPY.shadow.rulesBody, COPY.shadow.how, h("code", { class: "mono" }, COPY.shadow.command))));
@@ -1812,13 +1814,14 @@ function rulesPage() {
       root = r;
       if (store.status && store.status.claudeDir && store.status.claudeDir.endsWith("/.claude")) setHome(store.status.claudeDir.slice(0, -"/.claude".length));
       // Status polls every few seconds; the list is rebuilt for it only when
-      // shadow mode changed (the banner), so focus is not lost on each poll.
-      let shadowShown = !!(store.status && store.status.shadow === true);
+      // a banner in it changed (shadow mode, or no rules on this system), so focus is not lost on each poll.
+      const bannerKey = () => String(!!(store.status && store.status.shadow === true)) + ((store.status && store.status.readOnly) || "");
+      let bannerShown = bannerKey();
       unsub = store.subscribe((ev) => {
         if (ev === "status") {
-          const now = !!(store.status && store.status.shadow === true);
-          if (now === shadowShown) return;
-          shadowShown = now;
+          const now = bannerKey();
+          if (now === bannerShown) return;
+          bannerShown = now;
         }
         if ((ev === "skills" || ev === "status") && view === "list") renderList();
       });

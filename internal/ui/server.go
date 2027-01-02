@@ -45,6 +45,12 @@ type Options struct {
 	// hands it to Phase B's route constructor.
 	NoTranscripts bool
 
+	// ReadOnly, when set, says why this dashboard only shows things (Windows,
+	// where nothing it could set takes effect yet). The guard then refuses
+	// every write but a shutdown and accepting a skill's changes, with this
+	// text, and /api/status carries it for the pages.
+	ReadOnly string
+
 	// Routes adds handlers under /api/ (Phase B). Keys are Go 1.22 mux
 	// patterns "METHOD /api/...", e.g. "GET /api/sessions/{id}/map". New
 	// rejects a key without a method, a path outside /api/, a nil handler

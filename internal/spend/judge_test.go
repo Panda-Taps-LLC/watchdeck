@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
@@ -178,7 +178,7 @@ func TestMark(t *testing.T) {
 			t.Errorf("mark %q is not marks/<64 hex>", name)
 		}
 		st, err := os.Stat(filepath.Join(Dir(e.state), name))
-		if err != nil || st.Size() != 0 || st.Mode().Perm() != 0o600 {
+		if err != nil || st.Size() != 0 || !ostest.ModeIs(st, 0o600) {
 			t.Errorf("mark %q: %v %v", name, st, err)
 		}
 	}
@@ -222,8 +222,8 @@ func TestMark(t *testing.T) {
 // symlink where the spend dir goes is not written through: the session is
 // still counted, from its start each time.
 func TestPermissions(t *testing.T) {
-	old := syscall.Umask(0)
-	defer syscall.Umask(old)
+	old := ostest.Umask(0)
+	defer ostest.Umask(old)
 	e := newEnv(t)
 	c := newClock()
 	path := e.session("-p", "s-1")
@@ -252,7 +252,7 @@ func TestPermissions(t *testing.T) {
 		} else {
 			n++
 		}
-		if info.Mode().Perm() != want || info.Mode()&os.ModeSymlink != 0 {
+		if !ostest.ModeIs(info, want) || info.Mode()&os.ModeSymlink != 0 {
 			t.Errorf("%s has mode %v, want %v", p, info.Mode(), want)
 		}
 		return nil

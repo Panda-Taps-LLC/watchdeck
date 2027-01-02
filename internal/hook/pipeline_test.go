@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 )
 
@@ -269,7 +270,7 @@ func TestNoOpinionOpensNoPolicyFile(t *testing.T) {
 	if out := Decide(f.tool("mcp__github__delete_repo", nil), f.env); decisionOf(out) != "deny" {
 		t.Fatalf("after user file: %+v", out)
 	}
-	if fi, err := os.Stat(cache); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(cache); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("cache: %v %v", fi, err)
 	}
 }

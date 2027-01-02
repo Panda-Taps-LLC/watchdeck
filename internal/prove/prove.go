@@ -27,6 +27,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/demo"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/runner"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sandbox"
@@ -336,7 +337,7 @@ func lookPath(name string, env []string) string {
 		}
 		p := filepath.Join(dir, name)
 		fi, err := os.Stat(p)
-		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+		if err != nil || !osfile.Executable(p, fi) {
 			continue
 		}
 		if r, err := filepath.EvalSymlinks(p); err == nil {

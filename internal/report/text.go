@@ -171,6 +171,9 @@ func (r *Report) models(p func(string, ...any), public bool) {
 }
 
 func (r *Report) matches(p func(string, ...any)) {
+	if n := r.PowerShellCalls; n > 0 {
+		defer p("  Not checked: %s, which the rules cannot read yet.\n", plural(n, "PowerShell command"))
+	}
 	if len(r.RuleMatches) == 0 {
 		p("  none\n")
 		return

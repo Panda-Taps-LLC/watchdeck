@@ -8,9 +8,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestSessionFilesForFixtures: one session's files from its transcript
@@ -82,7 +83,7 @@ func TestSessionFilesForRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	fifo := filepath.Join(projects, "-p", "s-6.jsonl")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+	if err := ostest.Mkfifo(fifo); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(projects, "-p", "s-7.jsonl"), 0o700); err != nil {
@@ -271,7 +272,7 @@ func TestModifiedSinceRefusesOutsideAndDedupes(t *testing.T) {
 	must(os.Symlink(filepath.Join(projects, "-real", "s-1.jsonl"), filepath.Join(projects, "-real", "s-3.jsonl")))
 	must(os.Symlink(filepath.Join(projects, "-real"), filepath.Join(projects, "-alias")))
 	must(os.Mkdir(filepath.Join(projects, "-real", "s-4.jsonl"), 0o700))
-	if err := syscall.Mkfifo(filepath.Join(projects, "-real", "s-5.jsonl"), 0o600); err != nil {
+	if err := ostest.Mkfifo(filepath.Join(projects, "-real", "s-5.jsonl")); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
 
@@ -337,7 +338,7 @@ func TestModifiedSinceStops(t *testing.T) {
 // A dir gone since the projects dir was listed is not reported: it holds
 // nothing to miss.
 func TestModifiedSinceReportsUnlistedDir(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root lists a dir of any mode")
 	}
 	projects := filepath.Join(t.TempDir(), "projects")

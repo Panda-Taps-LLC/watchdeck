@@ -4,13 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 )
 
 // Options controls Load.

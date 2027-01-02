@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // Every test builds its home under t.TempDir(); nothing here reads the
@@ -43,6 +45,7 @@ func TestResolveDefaults(t *testing.T) {
 }
 
 func TestResolveXDG(t *testing.T) {
+	ostest.PosixPaths(t)
 	home := t.TempDir()
 	env := map[string]string{
 		"XDG_CONFIG_HOME":   "/x/cfg",
@@ -107,6 +110,7 @@ func TestLifecycleOff(t *testing.T) {
 }
 
 func TestActivityOverride(t *testing.T) {
+	ostest.PosixPaths(t)
 	home := t.TempDir()
 	if p := Resolve(home, map[string]string{"WATCHDECK_ACTIVITY": "/x/y.jsonl"}); p.Activity != "/x/y.jsonl" {
 		t.Errorf("Activity = %q, want /x/y.jsonl", p.Activity)
@@ -166,6 +170,7 @@ func TestProjectRootStopsAtHome(t *testing.T) {
 // Directory spec and fall back to the defaults, so state never lands under
 // the current directory (and the run sandbox's state-dir deny stays absolute).
 func TestRelativeXDGIgnored(t *testing.T) {
+	ostest.PosixPaths(t)
 	p := Resolve("/h", map[string]string{"XDG_CONFIG_HOME": "cfg", "XDG_CACHE_HOME": "./cache", "XDG_STATE_HOME": "state"})
 	if p.ConfigDir != "/h/.config/watchdeck" || p.CacheBase != "/h/.cache" || p.StateDir != "/h/.local/state/watchdeck" {
 		t.Errorf("relative XDG used: %+v", p)

@@ -3,6 +3,8 @@ package mapapi
 import (
 	"net/http"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestCwdlessSessionsAndMap: with no Deps.Cwd (auto or service mode) the
@@ -10,6 +12,7 @@ import (
 // path its records name and its recorded cwd), and ?project= is taken only
 // for a known root.
 func TestCwdlessSessionsAndMap(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t, func(d *Deps) {
 		d.Cwd = ""
 		d.ProjectRoots = func() []string { return []string{cwdA} }

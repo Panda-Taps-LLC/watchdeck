@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func logPath(t *testing.T) string {
@@ -44,11 +46,11 @@ func TestAppendCreatesFile0600(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("file mode %v", fi.Mode().Perm())
 	}
 	di, _ := os.Stat(filepath.Dir(p))
-	if di.Mode().Perm() != 0o700 {
+	if !ostest.ModeIs(di, 0o700) {
 		t.Fatalf("dir mode %v", di.Mode().Perm())
 	}
 	b, _ := os.ReadFile(p)

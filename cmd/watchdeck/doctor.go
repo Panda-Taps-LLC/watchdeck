@@ -19,6 +19,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/index"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
@@ -611,7 +612,7 @@ func hookBinary(cmd string) string {
 
 func isExecutable(p string) bool {
 	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+	return err == nil && osfile.Executable(p, fi)
 }
 
 // doctorFileTools adds the "file tools" check for the settings file at path

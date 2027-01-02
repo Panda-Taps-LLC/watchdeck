@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestRootsAddsGitRootsAndDedupes(t *testing.T) {
@@ -18,14 +20,16 @@ func TestRootsAddsGitRootsAndDedupes(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got := Roots([]string{sub, "", "relative", sub + "/", repo, "/nowhere/x"}, home)
-	want := []string{sub, repo, "/nowhere/x"}
+	nowhere := filepath.Join(filepath.VolumeName(home)+string(filepath.Separator), "nowhere", "x")
+	got := Roots([]string{sub, "", "relative", sub + "/", repo, nowhere}, home)
+	want := []string{sub, repo, nowhere}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Roots = %v, want %v", got, want)
 	}
 }
 
 func TestResolve(t *testing.T) {
+	ostest.PosixPaths(t)
 	home := t.TempDir()
 	repo := filepath.Join(home, "repo")
 	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)

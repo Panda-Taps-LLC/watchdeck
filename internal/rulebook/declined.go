@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/claudesettings"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
@@ -153,7 +154,7 @@ func writeDeclined(stateDir string, d Declined) error {
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(stateDir, ".declined-*.tmp") // created 0600
@@ -179,7 +180,7 @@ func writeDeclined(stateDir string, d Declined) error {
 		os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, filepath.Join(stateDir, DeclinedFile)); err != nil {
+	if err := osfile.Rename(name, filepath.Join(stateDir, DeclinedFile)); err != nil {
 		os.Remove(name)
 		return err
 	}

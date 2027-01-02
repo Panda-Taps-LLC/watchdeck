@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/goccy/go-yaml"
+
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/claudesettings"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/demo"
@@ -23,7 +25,6 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sandbox"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/userconfig"
-	"github.com/goccy/go-yaml"
 )
 
 // passSelfTest stands in for the real sandbox self-test in command tests.
@@ -460,7 +461,7 @@ func TestDemoUICommandUsesTheDemoTree(t *testing.T) {
 		env[k] = v
 	}
 	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "WATCHDECK_ACTIVITY"} {
-		if !strings.HasPrefix(env[k], d.Base+"/") {
+		if !strings.HasPrefix(env[k], d.Base+string(filepath.Separator)) {
 			t.Errorf("%s = %q, not under the demo tree %s", k, env[k], d.Base)
 		}
 	}

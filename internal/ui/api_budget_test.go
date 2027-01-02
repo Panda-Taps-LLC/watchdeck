@@ -13,6 +13,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
@@ -111,6 +112,7 @@ func budgetStop(o Options, scope, session string, ago time.Duration, spent, limi
 }
 
 func TestBudgetGetShape(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	o := fixtureOptions(t)
 	ts := startServer(t, o)
 	v, raw := getBudget(t, ts)
@@ -176,6 +178,7 @@ func TestBudgetGetShape(t *testing.T) {
 // TestBudgetGetSaysWhereItIsChecked (R37): the Rules page's state line
 // reads where the budget is checked from the same facts doctor reads.
 func TestBudgetGetSaysWhereItIsChecked(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	o := fixtureOptions(t)
 	ts := startServer(t, o)
 	setBudgetFile(t, o)
@@ -206,6 +209,7 @@ func TestBudgetGetSaysWhereItIsChecked(t *testing.T) {
 // empty exactly when GET says every tool call and each prompt are checked,
 // and any_tool_hook is the same on both.
 func TestBudgetWriteWarnsWhatGetSays(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	o := fixtureOptions(t)
 	ts := startServer(t, o)
 	setBudgetFile(t, o)
@@ -779,7 +783,7 @@ func TestBudgetTodayFigure(t *testing.T) {
 		t.Errorf("as_of = %q", v.Today.AsOf)
 	}
 	// the state is under the state dir, 0700, and nowhere else
-	if fi, err := os.Stat(o.Paths.SpendDir()); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(o.Paths.SpendDir()); err != nil || !ostest.ModeIs(fi, 0o700) {
 		t.Errorf("spend dir: %v %v", fi, err)
 	}
 
@@ -917,7 +921,7 @@ func TestBudgetSurfacesCarryNoSecret(t *testing.T) {
 		if strings.Contains(string(b), fakeToken) || strings.Contains(string(b), fakeToken[:9]) || strings.Contains(p, fakeToken[:9]) {
 			t.Errorf("the spend state %s holds the marker", filepath.Base(p))
 		}
-		if fi, err := d.Info(); err != nil || fi.Mode().Perm() != 0o600 {
+		if fi, err := d.Info(); err != nil || !ostest.ModeIs(fi, 0o600) {
 			t.Errorf("%s: mode %v, want 0600 (%v)", filepath.Base(p), fi.Mode().Perm(), err)
 		}
 		return nil
@@ -1145,7 +1149,7 @@ func TestBudgetItemDateAndTodayDateAgree(t *testing.T) {
 // today.incomplete: a session file the dashboard cannot read leaves the
 // figure a floor that says so, with the readable sessions still counted.
 func TestBudgetTodayIncomplete(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root reads a file of mode 000")
 	}
 	o := fixtureOptions(t)

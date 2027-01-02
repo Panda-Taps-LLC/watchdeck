@@ -21,8 +21,9 @@ type statusJSON struct {
 	Mode                 string         `json:"mode"` // manual | auto | service ("" from a caller that sets none)
 	PID                  int            `json:"pid"`
 	EnforcementAvailable bool           `json:"enforcementAvailable"`
-	Cwd                  string         `json:"cwd"`         // "" in auto and service mode without ?project=
-	ProjectRoot          string         `json:"projectRoot"` // "" when cwd is in no git repository below home
+	ReadOnly             string         `json:"readOnly,omitempty"` // why this dashboard only shows things; "" when it does more
+	Cwd                  string         `json:"cwd"`                // "" in auto and service mode without ?project=
+	ProjectRoot          string         `json:"projectRoot"`        // "" when cwd is in no git repository below home
 	OverridesPath        string         `json:"overridesPath"`
 	ClaudeDir            string         `json:"claudeDir"`
 	NoTranscripts        bool           `json:"noTranscripts"`
@@ -63,6 +64,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Mode:                 o.Mode,
 		PID:                  os.Getpid(),
 		EnforcementAvailable: sandbox.Available(),
+		ReadOnly:             s.opts.ReadOnly,
 		Cwd:                  cwd,
 		ProjectRoot:          paths.ProjectRoot(cwd, o.Paths.Home),
 		OverridesPath:        o.Paths.OverridesFile(),

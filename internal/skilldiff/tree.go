@@ -14,6 +14,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/inventory"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/scan"
 )
@@ -117,7 +118,7 @@ func ReadSkill(root string) (State, error) {
 	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
 		return State{}, errors.New("its directory cannot be read")
 	}
-	r := reader{real: real, st: State{Entries: map[string]Entry{}}, gits: map[fileID]bool{}}
+	r := reader{real: real, st: State{Entries: map[string]Entry{}}, gits: map[osfile.FileID]bool{}}
 	if err := r.walk(); err != nil {
 		return State{}, err
 	}
@@ -136,7 +137,7 @@ type reader struct {
 	st    State
 	total int64
 	// gits are the .git directories the walk skipped.
-	gits map[fileID]bool
+	gits map[osfile.FileID]bool
 }
 
 // checkLinks lists in State.Outside every link but PERMISSIONS.yaml and
@@ -191,13 +192,11 @@ func (r *reader) walk() error {
 			if p != r.real && d.Name() == ".git" {
 				// Not read; kept so that a link into it under another
 				// spelling is still named (linkCheck).
-				info, err := d.Info()
-				if err != nil {
+				id, ok := osfile.ID(p)
+				if !ok {
 					return fmt.Errorf("%s cannot be read", rel)
 				}
-				if id, ok := idOf(info); ok {
-					r.gits[id] = true
-				}
+				r.gits[id] = true
 				return fs.SkipDir
 			}
 			return nil

@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
@@ -233,7 +234,7 @@ func (w *Watcher) save() {
 		return
 	}
 	dir := filepath.Dir(w.Path)
-	if os.MkdirAll(dir, 0o700) != nil {
+	if osfile.MkdirPrivate(dir) != nil {
 		return
 	}
 	tmp, err := os.CreateTemp(dir, ".notified-*.tmp")
@@ -243,7 +244,7 @@ func (w *Watcher) save() {
 	name := tmp.Name()
 	_, werr := tmp.Write(b)
 	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Chmod(name, 0o600) != nil || os.Rename(name, w.Path) != nil {
+	if werr != nil || cerr != nil || os.Chmod(name, 0o600) != nil || osfile.Rename(name, w.Path) != nil {
 		os.Remove(name)
 	}
 }

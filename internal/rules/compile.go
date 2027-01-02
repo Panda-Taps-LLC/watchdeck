@@ -9,8 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Panda-Taps-LLC/watchdeck/internal/lazyre"
 	"github.com/goccy/go-yaml"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/lazyre"
 )
 
 // cmdPos anchors a command name at command position: start of input, after

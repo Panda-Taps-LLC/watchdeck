@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/scan"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
@@ -220,7 +221,7 @@ func Save(stateDir, key string, b Baseline) error {
 		return ErrRecordTooLarge
 	}
 	dir := filepath.Join(stateDir, DirName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".baseline-*")
@@ -246,7 +247,7 @@ func Save(stateDir, key string, b Baseline) error {
 		os.Remove(name)
 		return fmt.Errorf("writing the record failed: %w", err)
 	}
-	if err := os.Rename(name, Path(stateDir, key)); err != nil {
+	if err := osfile.Rename(name, Path(stateDir, key)); err != nil {
 		os.Remove(name)
 		return err
 	}

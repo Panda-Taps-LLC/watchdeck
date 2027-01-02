@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/userconfig"
 )
 
@@ -36,7 +37,7 @@ func TestSetupAsksAutostart(t *testing.T) {
 		!strings.Contains(out.String(), "The session hook starts it") {
 		t.Fatalf("output:\n%s", out)
 	}
-	if fi, err := os.Stat(cfgPath); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(cfgPath); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("config.yaml: %v %v", err, fi)
 	}
 

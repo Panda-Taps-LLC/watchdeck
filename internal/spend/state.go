@@ -8,9 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
@@ -212,7 +212,7 @@ func writeAtomic(path string, b []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	return osfile.Rename(name, path)
 }
 
 // tmpPrefix starts the name of every temp file the package makes.
@@ -225,7 +225,7 @@ var errNotDir = errors.New("spend: not a directory")
 func ensureDir(dir string) error {
 	st, err := os.Lstat(dir)
 	if err != nil {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		if err := osfile.MkdirPrivate(dir); err != nil {
 			return err
 		}
 		if st, err = os.Lstat(dir); err != nil {
@@ -235,8 +235,8 @@ func ensureDir(dir string) error {
 	if !st.IsDir() {
 		return errNotDir // a symlink too: Lstat does not follow it
 	}
-	if st.Mode().Perm() != 0o700 {
-		return os.Chmod(dir, 0o700)
+	if !osfile.PrivateDir(dir, st) {
+		return osfile.MakePrivate(dir)
 	}
 	return nil
 }
@@ -246,7 +246,7 @@ func ensureDir(dir string) error {
 // file: a FIFO or a link planted where a transcript was listed cannot hold
 // the hook or lead it elsewhere.
 func openRegular(path string) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := osfile.OpenNoFollow(path, os.O_RDONLY|osfile.NonBlock, 0)
 	if err != nil {
 		return nil, nil, err
 	}

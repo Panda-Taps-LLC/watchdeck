@@ -20,10 +20,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 )
 
 // Version is the schema version written into every record.
@@ -251,16 +251,16 @@ func Append(path string, r Record) error {
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := osfile.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
 	if fi, err := os.Stat(path); err == nil && fi.Size() > MaxBytes {
 		// A racing appender may have rotated first; then this Rename fails on
 		// a missing source and the new file is simply appended to.
-		_ = os.Rename(path, path+".1")
+		_ = osfile.Rename(path, path+".1")
 	}
 	// O_NOFOLLOW: a symlink planted at the log path is refused, not followed.
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	f, err := osfile.OpenNoFollow(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}

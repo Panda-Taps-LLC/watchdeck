@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 )
 
@@ -60,8 +61,8 @@ type statsJSON struct {
 // ready (the maps are made on the first clear).
 type statsFold struct {
 	mu   sync.Mutex
-	next int64       // offset in the current file after the last complete line read
-	file os.FileInfo // the current file as it was before the last read; nil = absent or never read
+	next int64         // offset in the current file after the last complete line read
+	file osfile.FileID // the current file as it was before the last read; zero = absent or never read
 
 	records              int
 	since, until         time.Time
@@ -103,11 +104,10 @@ func (s *Server) handleRuleStats(w http.ResponseWriter, r *http.Request) {
 // and when activity.ReadFrom reports Reset (the file shrank in place).
 // Either way every record in the two files counts once.
 func (f *statsFold) update(path string) {
-	cur, err := os.Stat(path)
-	if err != nil {
-		cur = nil
-	}
-	if f.file != nil && (cur == nil || !os.SameFile(f.file, cur)) {
+	// Not os.SameFile: on Windows it looks a FileInfo's file up by its path
+	// when it compares, and the path names the new file by then.
+	cur, _ := osfile.ID(path)
+	if f.file != (osfile.FileID{}) && f.file != cur {
 		f.next = 0
 	}
 	if f.next == 0 {

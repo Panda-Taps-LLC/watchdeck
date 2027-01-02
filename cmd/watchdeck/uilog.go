@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/uistate"
 )
@@ -28,11 +29,11 @@ func rotateServiceLog(hp paths.Paths, stderr io.Writer) {
 	if err != nil || !os.SameFile(out, fi) {
 		return
 	}
-	if err := os.Rename(log, log+".1"); err != nil {
+	if err := osfile.Rename(log, log+".1"); err != nil {
 		fmt.Fprintf(stderr, "watchdeck ui: could not rotate %s: %v\n", log, err)
 		return
 	}
-	f, err := os.OpenFile(log, os.O_WRONLY|os.O_CREATE|os.O_APPEND|oNoFollow, 0o600)
+	f, err := osfile.OpenNoFollow(log, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		fmt.Fprintf(stderr, "watchdeck ui: could not reopen %s: %v\n", log, err)
 		return

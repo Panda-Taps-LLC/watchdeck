@@ -12,9 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
@@ -111,7 +111,7 @@ func (r *run) openDay(write bool) *day {
 		flag = os.O_RDWR | os.O_APPEND
 	}
 	for try := 0; try < 4; try++ {
-		f, err := os.OpenFile(path, flag|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+		f, err := osfile.OpenNoFollow(path, flag|osfile.NonBlock, 0)
 		if errors.Is(err, fs.ErrNotExist) && write {
 			if err := createLedger(path, d.key); err != nil && !errors.Is(err, fs.ErrExist) {
 				return d

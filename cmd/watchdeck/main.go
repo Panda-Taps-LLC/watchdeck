@@ -74,6 +74,9 @@ func runWith(args []string, stdout, stderr io.Writer, tty bool) int {
 		} else {
 			fmt.Fprint(stdout, usage)
 		}
+		if onWindows {
+			fmt.Fprintf(stdout, "\n%s\n", windowsNote)
+		}
 		return 0
 	case "advanced":
 		return cmdAdvanced(args[1:], stdout, stderr)
@@ -89,6 +92,15 @@ func runWith(args []string, stdout, stderr io.Writer, tty bool) int {
 // when no command has that name. Keep it a switch: the binary is the hook
 // and must stay init-free (no lookup map).
 func dispatch(name string, args []string, stdout, stderr io.Writer) (code int, ok bool) {
+	if onWindows && !windowsRuns(name) {
+		switch name {
+		case "hook":
+			return 0, true // no opinion: Claude Code's own permissions decide
+		case "status", "enforce", "init", "validate", "run", "allow", "rules", "inbox", "setup", "uninstall", "doctor", "demo", "service", "policy", "mcp":
+			fmt.Fprintf(stderr, "%s %s does not work on Windows yet.\n%s\n", paths.BinaryName, name, windowsNote)
+			return 2, true
+		}
+	}
 	switch name {
 	case "version":
 		return cmdVersion(args, stdout, stderr), true

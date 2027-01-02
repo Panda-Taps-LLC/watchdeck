@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
@@ -252,7 +253,7 @@ func TestIndexCallThatCannotBeCounted(t *testing.T) {
 // A record that is listed and cannot be read leaves the session in the
 // index, marks its totals a floor, and is read on a later update.
 func TestIndexUnreadableCallsRecord(t *testing.T) {
-	if os.Getuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root reads any file")
 	}
 	e := newEnv(t)
@@ -291,7 +292,7 @@ func TestIndexUnreadableCallsRecord(t *testing.T) {
 // finds it so changes the entry (its totals become a floor), the ones
 // after it change nothing, and what was counted before stays.
 func TestIndexCallsRecordTurnsUnreadable(t *testing.T) {
-	if os.Getuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root reads any file")
 	}
 	e := newEnv(t)

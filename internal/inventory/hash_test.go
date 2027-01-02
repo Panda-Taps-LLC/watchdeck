@@ -6,9 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // nodePort is a faithful port of computeSkillFolderHash from
@@ -248,7 +249,7 @@ func mustWrite(t *testing.T, p, content string) {
 // not a read that blocks forever.
 func TestHashFileRefusesFIFO(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "pipe")
-	if err := syscall.Mkfifo(p, 0o600); err != nil {
+	if err := ostest.Mkfifo(p); err != nil {
 		t.Skip("mkfifo:", err)
 	}
 	done := make(chan error, 1)
@@ -279,6 +280,9 @@ func TestClassifyHeadMatchesClassify(t *testing.T) {
 		{"plain", "text\n", 0o600},
 		{"x.lock", "#!/bin/sh\n", 0o700},
 	} {
+		if ostest.NoBits() {
+			c.mode &^= 0o111 // classify cannot see it, so it is not part of the comparison
+		}
 		p := filepath.Join(dir, c.name)
 		if err := os.WriteFile(p, []byte(c.text), c.mode); err != nil {
 			t.Fatal(err)

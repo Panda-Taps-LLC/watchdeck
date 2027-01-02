@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
@@ -136,7 +137,7 @@ func TestFoldSubagentFiles(t *testing.T) {
 // be opened adds nothing, the figure says it is a floor, what the file had
 // given before stays, and it is read once it can be.
 func TestFoldSubagentFileFailsContributesNothing(t *testing.T) {
-	if os.Getuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root reads a file of mode 000")
 	}
 	e := newEnv(t)

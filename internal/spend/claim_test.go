@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
 
@@ -169,7 +169,7 @@ func TestUnusableLedgerIsNotClaimed(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "fifo":
-				if err := syscall.Mkfifo(ledger, 0o600); err != nil {
+				if err := ostest.Mkfifo(ledger); err != nil {
 					t.Skipf("mkfifo: %v", err)
 				}
 			}

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestAutostartRoundTrip(t *testing.T) {
@@ -21,7 +23,7 @@ func TestAutostartRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("stat = %v, %v; want 0600", fi, err)
 	}
 	c, err = Load(path)
@@ -63,7 +65,7 @@ func TestInstalledAtRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("stat = %v, %v; want 0600", fi, err)
 	}
 	b, _ := os.ReadFile(path)

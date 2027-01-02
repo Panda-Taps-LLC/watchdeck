@@ -64,3 +64,5 @@ func canonicalDir(dir string) string {
 	}
 	return stripDataVolume(string(buf[:n]))
 }
+
+func nativePath(p, _ string) string { return p }

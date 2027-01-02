@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
 // PluginActive reports whether a plugin called name (any marketplace: the

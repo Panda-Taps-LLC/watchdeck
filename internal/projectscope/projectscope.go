@@ -60,7 +60,7 @@ func Display(p, home string) string {
 	if p == home {
 		return "~"
 	}
-	if rel, err := filepath.Rel(home, p); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+	if rel, err := filepath.Rel(home, p); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(filepath.ToSlash(rel), "../") {
 		return "~/" + filepath.ToSlash(rel)
 	}
 	return p
@@ -81,7 +81,7 @@ func Expand(v, home string) string {
 	if !ok || rest == "" {
 		return v
 	}
-	for _, seg := range strings.Split(rest, "/") {
+	for _, seg := range strings.Split(filepath.ToSlash(rest), "/") {
 		if seg == ".." {
 			return v
 		}

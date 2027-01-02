@@ -4,12 +4,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestCacheNot0600IsRebuilt: a cache file that is not 0600 (or not ours,
 // or not a regular file) is never read: the files are parsed again and the
 // cache is replaced with a 0600 one. CacheMatchesFresh agrees.
 func TestCacheNot0600IsRebuilt(t *testing.T) {
+	if ostest.NoBits() {
+		t.Skip("no permission bits on this system")
+	}
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "state", CacheFile)
 	up := filepath.Join(dir, "cfg", "overrides.yaml")
@@ -28,7 +33,7 @@ func TestCacheNot0600IsRebuilt(t *testing.T) {
 	if !l.Rebuilt || l.Policy.MCPToolAction("github", "delete_x").Action != ActionDeny {
 		t.Fatalf("not rebuilt: %+v", l)
 	}
-	if fi, _ := os.Stat(cache); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(cache); !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("cache mode after rebuild: %v", fi.Mode())
 	}
 	// a directory in its place is not read either

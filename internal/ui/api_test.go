@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 var canaries = []string{"canary-basic", "canary-request", "canary-localhost", "canary-exec", "canary-malformed", "canary-prose", "canary-shell"}
@@ -29,7 +30,7 @@ func fixtureHome(t *testing.T) string {
 	dst := filepath.Join(t.TempDir(), "home")
 	copyTree(t, src, dst, func(name string, b []byte) []byte {
 		if name == "installed_plugins.json" {
-			return bytes.ReplaceAll(b, []byte("__HOME__"), []byte(dst))
+			return bytes.ReplaceAll(b, []byte("__HOME__"), []byte(strings.ReplaceAll(dst, `\`, `\\`)))
 		}
 		return b
 	})
@@ -298,7 +299,7 @@ func TestGrantPostWritesOverrides(t *testing.T) {
 	if blk := ov.Skills["canary-request"]; blk.Network == nil || *blk.Network != manifest.NetAll {
 		t.Fatalf("file lacks network: all for canary-request:\n%s", text)
 	}
-	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(file); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("overrides mode = %v, %v; want 0600", fi.Mode().Perm(), err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(file), ".overrides-*")); len(left) != 0 {
@@ -414,6 +415,7 @@ func TestGrantPostWritesOverrides(t *testing.T) {
 // overrides.yaml byte for byte; an ordinary path under home is a 200. A
 // client cannot supply the home itself.
 func TestGrantRefusesAbsoluteDenyPath(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	o := fixtureOptions(t)
 	home := o.Paths.Home
 	realHome, err := filepath.EvalSymlinks(home)

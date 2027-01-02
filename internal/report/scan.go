@@ -69,9 +69,10 @@ type message struct {
 }
 
 type toolCall struct {
-	id   string
-	ts   time.Time
-	hits []rules.Hit
+	id         string
+	ts         time.Time
+	hits       []rules.Hit
+	powershell bool
 }
 
 type refusal struct {
@@ -348,7 +349,7 @@ func (r *reader) assistant(w *row) {
 			if cwd == "" {
 				cwd = r.s.cwd
 			}
-			r.s.calls = append(r.s.calls, toolCall{id: b.ID, ts: r.ts, hits: hook.PackHits(b.Name, in, cwd, r.home)})
+			r.s.calls = append(r.s.calls, toolCall{id: b.ID, ts: r.ts, hits: hook.PackHits(b.Name, in, cwd, r.home), powershell: b.Name == "PowerShell"})
 			eachString(in, 0, func(s string) { r.leaks(s, "input", b.ID) })
 		}
 	}

@@ -39,11 +39,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
@@ -614,7 +616,7 @@ func (ix *Index) rebuild(ref *transcript.SessionFiles) error {
 			return err
 		}
 	}
-	if err := os.Rename(tmpName, ix.textPath(ref.ID)); err != nil {
+	if err := osfile.Rename(tmpName, ix.textPath(ref.ID)); err != nil {
 		return err
 	}
 	if afterTextRename != nil {
@@ -631,7 +633,7 @@ var afterTextRename func(id string)
 // appendTo resumes a grown session at its stored offsets and appends the new
 // text to its text file.
 func (ix *Index) appendTo(e *Entry, ref *transcript.SessionFiles) error {
-	f, err := os.OpenFile(ix.textPath(e.ID), os.O_WRONLY|os.O_APPEND|oNoFollow, 0o600)
+	f, err := osfile.OpenNoFollow(ix.textPath(e.ID), os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -740,13 +742,13 @@ func writeAtomic(path string, b []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	return osfile.Rename(name, path)
 }
 
 // ensureDir creates dir 0700 and tightens an existing one to 0700. A
 // symlink is refused.
 func ensureDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return err
 	}
 	st, err := os.Lstat(dir)
@@ -756,8 +758,8 @@ func ensureDir(dir string) error {
 	if !st.IsDir() {
 		return fmt.Errorf("sessionindex: %s is not a directory", dir)
 	}
-	if st.Mode().Perm() != 0o700 {
-		return os.Chmod(dir, 0o700)
+	if !osfile.PrivateDir(dir, st) {
+		return osfile.MakePrivate(dir)
 	}
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/Panda-Taps-LLC/watchdeck/internal/hook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rules"
@@ -365,7 +366,7 @@ func TestProveRunWritesOnlyThePolicyFile(t *testing.T) {
 		t.Fatalf("added %v; want only %s", added, policyFile)
 	}
 	fi, err := os.Stat(policyFile)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("policy file: %v %v", fi, err)
 	}
 	if b, _ := os.ReadFile(policyFile); string(b) != PolicyYAML {

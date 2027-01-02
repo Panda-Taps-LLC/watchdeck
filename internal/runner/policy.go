@@ -15,6 +15,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/index"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/profile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
@@ -235,7 +236,7 @@ func stateDeny(env Env) ([]string, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("state dir %q is not absolute; refusing to run without its sandbox deny", dir)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return nil, fmt.Errorf("state dir: %w", err)
 	}
 	return []string{dir}, nil

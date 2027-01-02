@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rules"
 )
 
 func TestNormalizePath(t *testing.T) {
+	ostest.PosixPaths(t)
 	home := "/Users/you"
 	cases := []struct {
 		in, cwd string
@@ -51,7 +53,7 @@ func TestNormalizePathResolvesSymlinks(t *testing.T) {
 	// a file that does not exist yet still gets its parent resolved
 	got := NormalizePath(filepath.Join(link, "sub", "new.txt"), "", "")
 	rr, _ := filepath.EvalSymlinks(real)
-	if !got.OK || got.Real != filepath.Join(rr, "sub", "new.txt") {
+	if !got.OK || got.Real != filepath.ToSlash(filepath.Join(rr, "sub", "new.txt")) {
 		t.Fatalf("real spelling: %+v (want under %s)", got, rr)
 	}
 }
@@ -118,6 +120,7 @@ func TestSplitMCPTool(t *testing.T) {
 }
 
 func TestGateHostAndResolvedEntries(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	p := loadPair(t, `version: 2
 subjects:
   - {kind: tool, name: web, match: {tools: [WebFetch]}, domains: {deny: [127.0.0.1, '*.pastebin.com'], ask: [example.com]}}
@@ -214,7 +217,7 @@ func TestLoadCached(t *testing.T) {
 		t.Fatalf("first load: %+v", l)
 	}
 	fi, err := os.Stat(cache)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("cache mode: %v %v", fi, err)
 	}
 	l = LoadCached(cache, up, pp)

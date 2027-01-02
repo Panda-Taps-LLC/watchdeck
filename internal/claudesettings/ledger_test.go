@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestLedger0600(t *testing.T) {
@@ -28,7 +30,7 @@ func TestLedger0600(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("ledger mode = %v, want 0600", fi.Mode().Perm())
 	}
 	raw := readString(t, file)
@@ -51,7 +53,7 @@ func TestLedger0600(t *testing.T) {
 	if err := got.Save(p.StateDir); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(file); !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("re-saved mode = %v", fi.Mode().Perm())
 	}
 	// An unknown version is refused, never overwritten blindly.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/money"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // The budget writers (Plan 11): SetBudget, ClearBudget, AddBudgetExtra,
@@ -68,7 +69,7 @@ func TestSetBudget(t *testing.T) {
 		t.Fatalf("first set: %+v %v", w, err)
 	}
 	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("file mode: %v %v", fi, err)
 	}
 	if got := Render(mustLoad(t, path)); !strings.HasSuffix(got, "version: 2\nbudget:\n  session: 5.00\n") {
@@ -83,7 +84,7 @@ func TestSetBudget(t *testing.T) {
 	if b, err := os.ReadFile(w.Backup); err != nil || !strings.Contains(string(b), "session: 5.00") || strings.Contains(string(b), "day:") {
 		t.Fatalf("backup: %s %v", b, err)
 	}
-	if bi, err := os.Stat(w.Backup); err != nil || bi.Mode().Perm() != 0o600 {
+	if bi, err := os.Stat(w.Backup); err != nil || !ostest.ModeIs(bi, 0o600) {
 		t.Fatalf("backup mode: %v %v", bi, err)
 	}
 	w, err = SetBudget(path, BudgetPatch{Warn: ptr(70)})
@@ -485,11 +486,8 @@ func TestBudgetWriterLock(t *testing.T) {
 	if got := LockPath(path); got != lockPath {
 		t.Fatalf("LockPath %q", got)
 	}
-	if !lockWorks {
-		t.Skip("no cross-process lock on this platform")
-	}
 	fi, err := os.Lstat(lockPath)
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+	if err != nil || !fi.Mode().IsRegular() || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("lock file: %v %v", fi, err)
 	}
 	old := lockDeadline

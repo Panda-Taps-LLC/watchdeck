@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mapmodel"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 type sessionRow struct {
@@ -48,6 +49,7 @@ func findRow(rows []sessionRow, id string) *sessionRow {
 }
 
 func TestSessionsOpensNoTranscript(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t)
 	// Unreadable after copying: Stat still works (the dir is readable), any
 	// open would fail. The load counter is the second witness.
@@ -72,6 +74,7 @@ func TestSessionsOpensNoTranscript(t *testing.T) {
 }
 
 func TestMap200Then304(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t)
 	g, tag := e.mapOK(t, sidA, "topology", false)
 	for _, id := range []string{"you", "agent:main", "agent:" + agentA, "tool:Bash", "skill:canary-request", "skill:canary-basic", "sandbox"} {
@@ -158,6 +161,7 @@ func TestETagChangesOnSubagentGrowth(t *testing.T) {
 }
 
 func TestETagChangesOnOverridesEdit(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t)
 	g, tag := e.mapOK(t, sidA, "topology", false)
 	if g.fix(t, "canary-request") == "" {
@@ -206,6 +210,7 @@ func TestUnknownSession(t *testing.T) {
 }
 
 func TestNoTranscripts(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t, noTranscripts)
 	rows := e.sessions(t)
 	if len(rows) != 1 || rows[0].Source != "activity" {
@@ -226,6 +231,7 @@ func TestNoTranscripts(t *testing.T) {
 }
 
 func TestTranscriptOutsideProjectsRefused(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t)
 	// Two sessions whose records name a transcript outside the projects dir:
 	// directly, and through a symlink inside it. Both files are valid copies
@@ -312,6 +318,7 @@ func TestDirectPseudoSession(t *testing.T) {
 // absolute paths allowed are the session cwd display values (as recorded):
 // cwdA and the direct session's cwd.
 func TestNoAbsolutePathsInJSON(t *testing.T) {
+	ostest.PosixPaths(t)
 	t.Run("cwd", func(t *testing.T) { noAbsolutePaths(t, newEnv(t), "") })
 	// M5.3: a server with no cwd (auto/service mode), plain and with a
 	// known ?project=.
@@ -444,6 +451,7 @@ func TestRoutesKeys(t *testing.T) {
 // list, the ETag differs between a filter and none (and the fast path never
 // answers one with the other's tag), and hide_none=1 still works.
 func TestMapAuthorityParam(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t)
 	base := "/api/sessions/" + sidA + "/map?view=timeline"
 	type body struct {

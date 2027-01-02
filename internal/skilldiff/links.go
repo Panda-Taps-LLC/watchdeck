@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 )
 
 // linkCheck tells which links of one read lead out of what the read
@@ -38,7 +40,7 @@ type linkCheck struct {
 	// at, through every link on the way to the resolved one.
 	trail map[string]bool
 	// gits are the .git directories the walk skipped.
-	gits map[fileID]bool
+	gits map[osfile.FileID]bool
 	// steps counts the parts looked at, all links together.
 	steps int
 }
@@ -63,10 +65,7 @@ func (c *linkCheck) leaves(rel, target string) (bool, error) {
 // covers on the way.
 func (c *linkCheck) follow(dir, target string, hops *int) (end string, out bool, err error) {
 	sep := string(filepath.Separator)
-	cur := dir
-	if filepath.IsAbs(target) {
-		cur = sep
-	}
+	cur, target := linkStart(dir, target)
 	for _, part := range strings.Split(target, sep) {
 		if c.steps++; c.steps > maxLinkSteps {
 			return "", false, errLinkSteps
@@ -102,12 +101,30 @@ func (c *linkCheck) follow(dir, target string, hops *int) (end string, out bool,
 				return end, out, err
 			}
 			next = end
-		case in && fi.IsDir() && c.isGit(fi):
+		case in && fi.IsDir() && c.isGit(next):
 			return next, true, nil
 		}
 		cur = next
 	}
 	return cur, false, nil
+}
+
+// linkStart splits a link's target, found in dir, into where its lookup
+// starts and the parts to look up from there. On Windows a target can name
+// a drive, be rooted on the current one, or use either slash.
+func linkStart(dir, target string) (start, rest string) {
+	sep := string(filepath.Separator)
+	if sep != "/" {
+		target = strings.TrimPrefix(filepath.FromSlash(target), `\\?\`)
+	}
+	vol := filepath.VolumeName(target)
+	switch {
+	case vol != "": // C:\x, and C:x, which is taken as rooted
+		return vol + sep, target[len(vol):]
+	case strings.HasPrefix(target, sep):
+		return filepath.VolumeName(dir) + sep, target
+	}
+	return dir, target
 }
 
 // below says whether p is the skill's resolved directory or below it.
@@ -141,10 +158,7 @@ func (c *linkCheck) setTrail(found string) {
 
 func (c *linkCheck) addTrail(dir, target string, hops *int) (string, error) {
 	sep := string(filepath.Separator)
-	cur := dir
-	if filepath.IsAbs(target) {
-		cur = sep
-	}
+	cur, target := linkStart(dir, target)
 	for _, part := range strings.Split(target, sep) {
 		if c.steps++; c.steps > maxLinkSteps {
 			return "", errLinkSteps
@@ -179,18 +193,7 @@ func (c *linkCheck) addTrail(dir, target string, hops *int) (string, error) {
 	return cur, nil
 }
 
-func (c *linkCheck) isGit(fi fs.FileInfo) bool {
-	id, ok := idOf(fi)
-	return ok && c.gits[id]
-}
-
-// fileID names a file on this machine: its device and inode.
-type fileID struct{ dev, ino uint64 }
-
-func idOf(fi fs.FileInfo) (fileID, bool) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fileID{}, false
-	}
-	return fileID{uint64(st.Dev), uint64(st.Ino)}, true
+func (c *linkCheck) isGit(dir string) bool {
+	id, ok := osfile.ID(dir)
+	return !ok || c.gits[id]
 }

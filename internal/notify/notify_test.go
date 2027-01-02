@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 type fake struct{ got [][2]string }
@@ -41,7 +43,7 @@ func TestFirstOfferSeedsSilently(t *testing.T) {
 		t.Fatalf("notified on the first offer: %v", f.got)
 	}
 	fi, err := os.Stat(w.Path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("state file: %v %v", err, fi)
 	}
 	// a second process (a restart) announces neither them nor what arrived

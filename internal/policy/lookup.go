@@ -3,6 +3,7 @@ package policy
 import (
 	"net/url"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -161,7 +162,7 @@ func bestTier(patterns []string, value string) int {
 // host exactly, "*.example.com" any subdomain (not example.com itself), and
 // "*" any host.
 func (p *Policy) ToolGate(tool, target string) Decision {
-	isPath := strings.HasPrefix(target, "/") || strings.HasPrefix(target, "~")
+	isPath := rooted(target) || strings.HasPrefix(target, "~")
 	if isPath {
 		return p.gate(tool, true, "", p.normTarget(target))
 	}
@@ -239,15 +240,25 @@ func (p *Policy) gate(tool string, isPath bool, host, tpath string) Decision {
 	return pk.decision()
 }
 
+// rooted reports whether a target or an entry, home expanded, is an
+// absolute path: /x, and on Windows C:/x.
+func rooted(s string) bool { return strings.HasPrefix(s, "/") || filepath.VolumeName(s) != "" }
+
+// realOf is the entry's own real spelling, folded as entries are compared.
+func (p *Policy) realOf(entry string) string {
+	return strings.ToLower(filepath.ToSlash(CanonicalPath(filepath.FromSlash(p.expandHome(entry)))))
+}
+
 func (p *Policy) expandHome(s string) string {
 	if p.Home == "" {
 		return s
 	}
+	home := filepath.ToSlash(p.Home)
 	switch {
 	case s == "~" || strings.HasPrefix(s, "~/"):
-		return p.Home + s[1:]
+		return home + s[1:]
 	case s == "${HOME}" || strings.HasPrefix(s, "${HOME}/"):
-		return p.Home + strings.TrimPrefix(s, "${HOME}")
+		return home + strings.TrimPrefix(s, "${HOME}")
 	}
 	return s
 }
@@ -307,11 +318,11 @@ func (p *Policy) searchReaches(entry, dir string) bool {
 		}
 	}
 	e = path.Clean(e)
-	if dir == "/" || strings.HasPrefix(e, dir+"/") || e == dir {
+	if dir == "/" || strings.HasPrefix(e, strings.TrimSuffix(dir, "/")+"/") || e == dir {
 		return true
 	}
-	if p.ResolveEntries && strings.HasPrefix(e, "/") {
-		if r := strings.ToLower(CanonicalPath(p.expandHome(entry))); strings.HasPrefix(r, dir+"/") {
+	if p.ResolveEntries && rooted(e) {
+		if r := p.realOf(entry); strings.HasPrefix(r, dir+"/") {
 			return true
 		}
 	}
@@ -340,8 +351,8 @@ func (p *Policy) pathTier(entry, target string) int {
 	// The entry's own real spelling (/tmp is /private/tmp on macOS; a
 	// symlinked home): the target is checked in its real spelling by the
 	// hook, so the entry is too. Folded like the rest.
-	if p.ResolveEntries && strings.HasPrefix(e, "/") {
-		if r := strings.ToLower(CanonicalPath(p.expandHome(entry))); r != e && (target == r || strings.HasPrefix(target, r+"/")) {
+	if p.ResolveEntries && rooted(e) {
+		if r := p.realOf(entry); r != e && (target == r || strings.HasPrefix(target, r+"/")) {
 			return 2
 		}
 	}

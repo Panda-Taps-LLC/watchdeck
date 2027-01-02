@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func boolp(v bool) *bool      { return &v }
@@ -331,7 +333,7 @@ func TestSaveOverridesAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if !ostest.ModeIs(st, 0o600) {
 		t.Errorf("mode = %o, want 0600", st.Mode().Perm())
 	}
 	assertNoTemp := func() {

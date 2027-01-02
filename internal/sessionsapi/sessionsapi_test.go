@@ -16,9 +16,11 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestCrossProjectListing(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t, envOpts{})
 	l := e.list(t, "")
 	got := map[string]Row{}
@@ -64,6 +66,7 @@ func TestCrossProjectListing(t *testing.T) {
 }
 
 func TestFilters(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t, envOpts{})
 	for q, want := range map[string][]string{
 		"?state=live":    {sidAlpha},
@@ -104,6 +107,7 @@ func TestFilters(t *testing.T) {
 }
 
 func TestDetail(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t, envOpts{})
 	var d Detail
 	e.getJSON(t, "/api/sessions/"+sidA, &d)
@@ -249,6 +253,7 @@ func TestSearchSnippetBounds(t *testing.T) {
 }
 
 func TestNoTranscriptsMetadataOnly(t *testing.T) {
+	ostest.PosixPaths(t)
 	e := newEnv(t, envOpts{noTranscripts: true})
 	l := e.list(t, "")
 	got := map[string]Row{}
@@ -492,6 +497,7 @@ func TestConcurrentRefreshAndReads(t *testing.T) {
 // No response carries the temp root, its real path or the home dir; the
 // cwd-less server is checked plain and with ?project= on every route.
 func TestNoAbsolutePathsInJSON(t *testing.T) {
+	ostest.PosixPaths(t)
 	for _, tc := range []struct {
 		name  string
 		o     envOpts

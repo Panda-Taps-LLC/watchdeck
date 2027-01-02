@@ -45,6 +45,7 @@ var securityHeaders = [...][2]string{
 //  5. /api/ paths need "Authorization: Bearer <token>", compared in
 //     constant time (401). Static files need none: nothing in them is
 //     sensitive and the token lives in the URL fragment, never sent;
+//     Under Options.ReadOnly most writes end here (403);
 //  6. only an authenticated /api/ request has side effects: an unsafe
 //     method drops the /api/skills cache, and every one touches the idle
 //     clock (static and refused requests never keep the server alive; an
@@ -113,6 +114,10 @@ func (s *Server) guard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	if unsafe && s.opts.ReadOnly != "" && !worksReadOnly(r.URL.Path) {
+		writeError(w, http.StatusForbidden, s.opts.ReadOnly)
+		return
+	}
 	// Side effects only after the token check: any local process can
 	// forge Origin, so an unauthenticated request must neither force
 	// audit rebuilds nor keep an idle server alive.
@@ -121,6 +126,12 @@ func (s *Server) guard(w http.ResponseWriter, r *http.Request) {
 	}
 	s.touch()
 	s.api.ServeHTTP(w, r)
+}
+
+// worksReadOnly reports whether a write is served under Options.ReadOnly:
+// the two that change only what the dashboard itself keeps.
+func worksReadOnly(path string) bool {
+	return path == "/api/shutdown" || path == "/api/skill-changes/accept"
 }
 
 // hostAllowed reports whether host is exactly 127.0.0.1:<port> or

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 const testBinary = "/opt/bin/watchdeck"
@@ -774,7 +776,7 @@ func TestBackupsInTheSameSecondDoNotCollide(t *testing.T) {
 		t.Fatal("first backup changed after a later save")
 	}
 	fi, err := os.Stat(third)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("backup stat = %v, %v; want mode 0600", fi, err)
 	}
 }
@@ -848,7 +850,7 @@ func TestSaveSyncWritesAndBacksUp(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("saved %q, want %q", got, want)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(p); !ostest.ModeIs(fi, 0o640) {
 		t.Fatalf("mode = %v, want 0640", fi.Mode().Perm())
 	}
 	// A new file is created when none exists, without a backup.

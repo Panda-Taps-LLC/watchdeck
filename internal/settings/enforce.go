@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 )
 
@@ -408,7 +409,7 @@ func migrateDenied(obj *Object) ([]string, error) {
 // executable reports whether p is a regular file with an execute bit.
 func executable(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
+	return err == nil && osfile.Executable(p, st)
 }
 
 // Install registers the six hooks (exec form, absolute binary path), each as

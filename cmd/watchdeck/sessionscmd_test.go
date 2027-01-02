@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func sessionsCmd(a []string, o, e *bytes.Buffer) int      { return cmdSessions(a, o, e) }
@@ -48,6 +50,7 @@ func fixtureASrc(t *testing.T) string {
 }
 
 func TestSessionsCLI(t *testing.T) {
+	ostest.PosixPaths(t)
 	src := fixtureASrc(t)
 	e := newTestEnv(t)
 	seedFixtureA(t, e, src)
@@ -63,7 +66,7 @@ func TestSessionsCLI(t *testing.T) {
 		t.Errorf("row: %v", rows[0])
 	}
 	indexDir := filepath.Join(e.state, "watchdeck", "index")
-	if st, err := os.Stat(filepath.Join(indexDir, "meta.json")); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(filepath.Join(indexDir, "meta.json")); err != nil || !ostest.ModeIs(st, 0o600) {
 		t.Errorf("meta.json: %v", err)
 	}
 

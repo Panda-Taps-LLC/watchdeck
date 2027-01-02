@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestAllowRewritesV1AsV2WithBackup: `watchdeck allow` over a v1
@@ -40,7 +41,7 @@ func TestAllowRewritesV1AsV2WithBackup(t *testing.T) {
 	if !strings.Contains(string(text), "\nversion: 2\n") {
 		t.Fatalf("not v2:\n%s", text)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(path); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("mode %v", fi.Mode().Perm())
 	}
 	user, _, err := manifest.LoadOverrides(dir, "")

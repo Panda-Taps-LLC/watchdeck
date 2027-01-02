@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
@@ -299,26 +300,16 @@ func save(path string, obj *Object, backup, sync bool) (string, error) {
 	} else {
 		_ = os.Chmod(tmpName, 0o644)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := osfile.Rename(tmpName, path); err != nil {
 		os.Remove(tmpName)
 		return "", err
 	}
 	if sync {
-		if err := syncDir(filepath.Dir(path)); err != nil {
+		if err := osfile.SyncDir(filepath.Dir(path)); err != nil {
 			return backupPath, err
 		}
 	}
 	return backupPath, nil
-}
-
-// syncDir fsyncs a directory so a rename into it is durable.
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // writeBackup writes data to the first free <path>.bak-<unix seconds>[-N]

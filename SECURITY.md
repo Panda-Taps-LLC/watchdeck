@@ -54,7 +54,7 @@ These are known and documented limits, not vulnerabilities.
 - **Anything outside Claude Code.** A program running as you that Claude Code did not start is out of reach.
 - **Copy-then-run and unrecognised forms.** A command that references no skill path gets no opinion, and an ambiguous command you approve runs unsandboxed; the prompt says so.
 - **Network is binary.** `none | localhost | all`, with no hostname filtering; WebFetch domain rules are hook gates, not OS-enforced.
-- **Linux is weaker and Windows has nothing.** Linux does not enforce `exec` allow-lists, treats `localhost` as `none`, hides only literal deny paths, and is CI-tested only; the binary does not build for Windows.
+- **Linux is weaker and Windows has no enforcement.** Linux does not enforce `exec` allow-lists, treats `localhost` as `none`, hides only literal deny paths, and is CI-tested only; on Windows watchdeck only shows what happened: skill scripts are not sandboxed and no rule or budget is checked.
 - **The dashboard trusts whoever holds its link.** It listens on loopback only, behind a token; anyone who can read the link or the token file, or run code as you, can use it. It is a local tool, not multi-user auth.
 - **"Declared versus did" and denial hints are a floor.** A denial the script swallowed, or a command the hook never saw, does not appear; hints are matched from output text.
 - **A person's "No" is not recorded**, because Claude Code's `PermissionDenied` hook fires in auto mode only. A Read, Write or Edit call that Claude Code's own deny rule refused shows in the session map, from the transcript, and not in Home's Recent decisions. A Bash call that the hook's mirror of your rules denied shows in both.

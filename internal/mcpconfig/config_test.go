@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 const bin = "/usr/local/bin/watchdeck"
@@ -237,6 +239,7 @@ func TestRedactedEntry(t *testing.T) {
 }
 
 func TestUserConfigPath(t *testing.T) {
+	ostest.PosixPaths(t)
 	if got := UserConfigPath("/h", map[string]string{}); got != "/h/.claude.json" {
 		t.Error(got)
 	}
@@ -270,13 +273,13 @@ func TestWriteConfigBackupAtomic(t *testing.T) {
 	if b, _ := os.ReadFile(backup); !bytes.Equal(b, old) {
 		t.Error("backup content")
 	}
-	if fi, _ := os.Stat(backup); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(backup); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("backup mode %v", fi.Mode().Perm())
 	}
-	if fi, _ := os.Stat(bdir); fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(bdir); !ostest.ModeIs(fi, 0o700) {
 		t.Errorf("backup dir mode %v", fi.Mode().Perm())
 	}
-	if fi, _ := os.Stat(cfg); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(cfg); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("config mode %v", fi.Mode().Perm())
 	}
 	if b, _ := os.ReadFile(cfg); !bytes.Equal(b, next) {
@@ -351,7 +354,7 @@ func TestStateRoundTrip(t *testing.T) {
 	if err := SaveState(p, st); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("mode %v", fi.Mode().Perm())
 	}
 	back, err := LoadState(p)

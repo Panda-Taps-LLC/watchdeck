@@ -2,10 +2,13 @@ package hook
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/index"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
 
@@ -46,7 +49,7 @@ func watchdogFired(in Input, env Env) {
 	if fi, err := os.Stat(marker); err == nil && time.Since(fi.ModTime()) < indexSpawnGap {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(marker), 0o700)
+	_ = osfile.MkdirPrivate(filepath.Dir(marker))
 	f, err := os.OpenFile(marker, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return
@@ -59,4 +62,29 @@ func watchdogFired(in Input, env Env) {
 		cwd = env.Home
 	}
 	_ = spawnIndex(cwd)
+}
+
+// indexCmd is the detached `watchdeck index` child: this binary, outliving
+// the hook and Claude Code's process group (osfile.Detached), stdio on the
+// null device (nil), the call's cwd.
+func indexCmd(exe, cwd string) *exec.Cmd {
+	c := exec.Command(exe, "index")
+	c.Dir = cwd
+	c.SysProcAttr = osfile.Detached()
+	return c
+}
+
+func spawnIndexChild(cwd string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if strings.HasSuffix(strings.TrimSuffix(exe, ".exe"), ".test") {
+		return nil // a go test binary has no index command
+	}
+	c := indexCmd(exe, cwd)
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Process.Release()
 }

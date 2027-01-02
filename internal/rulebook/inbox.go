@@ -11,13 +11,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/claudesettings"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/leakscan"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/userconfig"
 )
@@ -599,7 +599,7 @@ func projectOf(cwd, home string) string {
 	if cwd == "" {
 		return ""
 	}
-	if home != "" && (cwd == "~" || strings.HasPrefix(cwd, "~/")) {
+	if home != "" && (cwd == "~" || strings.HasPrefix(filepath.ToSlash(cwd), "~/")) {
 		cwd = home + cwd[1:]
 	}
 	if root := paths.ProjectRoot(cwd, home); root != "" {
@@ -609,6 +609,7 @@ func projectOf(cwd, home string) string {
 }
 
 func tilde(p, home string) string {
+	p, home = filepath.ToSlash(p), filepath.ToSlash(home) // ~/… is the form pages show on every system
 	h := strings.TrimRight(home, "/")
 	switch {
 	case h == "":
@@ -818,11 +819,11 @@ func Resolve(stateDir string, r Resolution) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
 	// O_NOFOLLOW: a symlink planted at the path is refused, not followed.
-	f, err := os.OpenFile(filepath.Join(stateDir, InboxFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	f, err := osfile.OpenNoFollow(filepath.Join(stateDir, InboxFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return err
 	}
