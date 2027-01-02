@@ -130,7 +130,7 @@ func TestStatusJSON(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	if got, want := strings.Join(keys, ","), "dashboard,doctor,idle,live,needs,needs_enabled,protection,version"; got != want {
+	if got, want := strings.Join(keys, ","), "dashboard,doctor,idle,live,needs,needs_enabled,protection,version,waiting"; got != want {
 		t.Fatalf("keys %s, want %s", got, want)
 	}
 	var dash map[string]json.RawMessage

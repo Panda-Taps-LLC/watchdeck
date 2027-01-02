@@ -44,6 +44,7 @@ go build -o ~/.local/bin/watchdeck ./cmd/watchdeck && watchdeck setup
 
 Besides the map and the one-click rule:
 
+- **Waiting on you.** Sessions stopped on a permission prompt, a question, a plan or a finished turn come first on Home, the longest wait on top. It is its own list, apart from Needs you. [Guide](docs/GUIDE.md#sessions-waiting-on-you).
 - **Leak watch.** A secret-shaped string in any session's tool results, replies or tool inputs becomes a "Secret seen" row in Needs you, saying where it was seen and never holding the secret.
 - **Rules that cover every route.** One rule for a path, a domain or a command is written as every rule that reaches it (Claude Code's own rule, a search rule, a shell rule) and removed as one; skill scripts are not covered.
 - **Allow for a while.** Pause one of watchdeck's own rules for an hour or a session, or widen a skill's sandbox for up to eight hours; it ends by itself and never allows what Claude Code refused.

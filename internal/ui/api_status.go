@@ -32,6 +32,9 @@ type statusJSON struct {
 	// Live is how many sessions are live (lifecycle state, the one source
 	// of "live" on every screen); 0 when the store is off or unreadable.
 	Live int `json:"live"`
+	// Waiting is how many sessions wait for the person: a permission, a
+	// question or the next instruction. Not part of Needs you.
+	Waiting int `json:"waiting"`
 	// Shadow is whether the user overrides file says mode: shadow (watchdeck's
 	// own rules are recorded, not enforced); false when the file is absent or
 	// cannot be read. Read only: the CLI is the one writer. Never named mode,
@@ -82,6 +85,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	user, _ := s.settingsForRequest(cwd)
 	st.Hook = hookStatus(user)
 	st.Live = liveCount(o.Paths)
+	st.Waiting = s.waitingCount()
 	st.Shadow, _ = policy.ShadowOn(o.Paths.OverridesFile())
 	writeJSON(w, http.StatusOK, st)
 }
@@ -99,6 +103,14 @@ func liveCount(p paths.Paths) int {
 	}
 	live, _, _, _ := lifecycle.Counts(ss)
 	return live
+}
+
+// waitingCount is the number of sessions that wait for the person.
+func (s *Server) waitingCount() int {
+	if f := s.opts.Waiting; f != nil {
+		return f()
+	}
+	return len(lifecycle.Store{Log: s.opts.Paths.Sessions, Live: s.opts.Paths.LiveDir, Now: s.opts.Now}.Waits())
 }
 
 // hookStatus is settings.Inspect of path as a JSON object: "path" plus every

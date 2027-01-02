@@ -3278,3 +3278,38 @@ The session index, search, leak watch, the catalog and the map also read Codex C
 ### Not verified yet
 
 - The trust prompt followed by a real call in an interactive session; a real account; macOS; MCP tools from a real server in Codex (unit tests only).
+
+## 37. Sessions waiting on you (2027-01-02; not released)
+
+Needs you lists what was stopped. It did not say which session is stuck until its person answers, and with several open windows that is the first thing to know. Home, Sessions, the dashboard's pill and `watchdeck status` now say so, the longest wait first. It is its own list: a denial waits for a decision about a rule, a waiting session for an answer in its own window, which watchdeck cannot give.
+
+**Events.** Recorded from Claude Code 2.1.358 in a terminal against a local stand-in for the model API, 2027-01-02:
+
+| Event | When it came | What is recorded |
+|---|---|---|
+| `PermissionRequest` | As the prompt appears, for the main conversation or (with `agent_id`) a subagent. The question tool and plan approval pass through it too | `permission` with the tool's name, `question` or `plan` |
+| `Notification`, `permission_prompt` | 6 to 12 s into a prompt that is still open and gets no key press; no agent id | `permission`, only when the session has no prompt on record |
+| `Stop` | The turn ended; `background_tasks` lists what still runs | `instruction`, unless something other than a shell is running, which brings Claude back by itself |
+| `StopFailure` | The turn ended on an API error | `error` |
+
+Nothing fires when a prompt is approved. The transcript gets a row at once, and none while the prompt is open, so a prompt's wait is over when the asker's own transcript was written more than 1 s after it began (`TestAnsweredPromptEnds`). Any other hook event of the asker ends its wait as well, and so does a new prompt that a budget did not refuse (`TestWaitEvents`).
+
+**Store.** `<stateDir>/waiting/<session_id>`, or `<session_id>~<agent_id>` for a subagent, beside `live/` and written the same way: 0600 in a 0700 dir, temp file and rename, symlinks refused (`TestWaitRefusals`). It holds the kind, the start, the tool's name for a permission, the transcript path and the working directory; no command, question, plan or message (`TestWaitStoresNoText`). With several askers in a session a prompt comes before the end of a turn, then the longest wait (`TestWaitsOfOneSession`). A wait counts for 12 h (`WaitMax`, `TestWaitExpires`), so a window left open for days does not stay on top. `WATCHDECK_LIFECYCLE=off` turns it off. The hook prints nothing for these events, so it never answers a permission prompt and never keeps a turn going.
+
+**Registration.** Four more groups in the settings and in the plugin's `hooks.json`. They are not part of `Complete`: an older install protects as before, so its status does not turn to partial. `doctor` adds a clause to its settings line, `enforce status` a line, and Home an offer that runs the same install (`TestUpgradeAddsWaitHooks`). An old Claude Code (seen with 2.1.50) drops a whole settings file that names an event it does not know. `StopFailure` is in 2.1.80 and `PermissionDenied`, which watchdeck registered before, is not, so the four add no new floor. `Interrupt` is newer, so it is not registered; see the first limit.
+
+**Dashboard.** `GET /api/sessions?waiting=1` returns the rows that wait, the longest first, in one page (`TestWaitingSessions`); each row's `waiting` has the kind, the start, the tool and whether a subagent asks. `/api/status` has the count as `waiting` (`TestStatusWaiting`). The catalog polls the waiting dir with its other files and sends a `session` event when a wait starts or ends.
+
+**Hook speed.** `scripts/measure-hook.sh`, 150 spawns, on a Linux container (x86-64), 2027-01-02: a no-opinion call takes 2.88 ms median against 2.94 ms before, p95 3.47 against 3.78. No module package has init work. Not measured on a Mac.
+
+**Checked by hand** with Claude Code 2.1.358 and these hooks, 2027-01-02: an asked Bash call counted one session, none once approved and still running, one when the turn finished; a question, a subagent's prompt and an API error counted; closing the window counted none.
+
+### Known limits
+
+1. A turn the person interrupts, with Esc or by answering No, sends no event watchdeck registers, so that session is not listed.
+2. Several prompts from one message: answering the first writes to the transcript and ends the wait of the others. The notification restores it, up to about 12 s after the last key press, without the tool's name.
+3. A session open since before the install may not be listed until it is restarted (not checked).
+4. A subagent's prompt that the notification restores is shown as the session's own.
+5. Codex, Copilot CLI and opencode send no such events; section 38 says how their waits are found.
+
+Not tested: a real usage-limit stop, macOS, Claude Code in an editor or the desktop app, and other Claude Code versions for the timing above.

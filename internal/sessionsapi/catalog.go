@@ -35,6 +35,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -100,16 +101,19 @@ type Row struct {
 	CCVersion   string   `json:"cc_version,omitempty"`
 	Entrypoint  string   `json:"entrypoint,omitempty"`
 	State       string   `json:"state"` // live | idle | ended | unknown
-	FirstTS     string   `json:"first_ts,omitempty"`
-	LastTS      string   `json:"last_ts,omitempty"`
-	Turns       int      `json:"turns"`
-	ToolCalls   int      `json:"tool_calls"`
-	Subagents   int      `json:"subagents"`
-	Skills      []string `json:"skills"`
-	Decisions   int      `json:"decisions"`
-	Denials     int      `json:"denials"`
-	Asks        int      `json:"asks"`
-	Leaks       int      `json:"leaks"` // leak watch findings in the session index
+	// Waiting is what the session waits for from the person; absent when it
+	// waits for nothing. A waiting session is live or idle, never ended.
+	Waiting   *lifecycle.Wait `json:"waiting,omitempty"`
+	FirstTS   string          `json:"first_ts,omitempty"`
+	LastTS    string          `json:"last_ts,omitempty"`
+	Turns     int             `json:"turns"`
+	ToolCalls int             `json:"tool_calls"`
+	Subagents int             `json:"subagents"`
+	Skills    []string        `json:"skills"`
+	Decisions int             `json:"decisions"`
+	Denials   int             `json:"denials"`
+	Asks      int             `json:"asks"`
+	Leaks     int             `json:"leaks"` // leak watch findings in the session index
 	// Usage is the session's tokens and estimated cost; absent when the
 	// index holds none (no transcript read, or --no-transcripts).
 	Usage *Usage `json:"usage,omitempty"`
@@ -182,7 +186,8 @@ type snapshot struct {
 	projects []Project
 	roots    []string // absolute project roots for projectscope
 	states   map[string]string
-	leaks    []rulebook.Leak // every session's findings, in row order
+	waits    map[string]lifecycle.Wait // rows with Waiting, for the change events
+	leaks    []rulebook.Leak           // every session's findings, in row order
 	at       time.Time
 }
 
@@ -261,7 +266,7 @@ func (c *Catalog) loop(ctx context.Context) {
 	defer full.Stop()
 	watch := time.NewTicker(c.o.Watch)
 	defer watch.Stop()
-	lifeSig, actSig := c.lifeSig(), c.actSig()
+	lifeSig, actSig, waits := c.lifeSig(), c.actSig(), c.store.Waits()
 	for {
 		select {
 		case <-ctx.Done():
@@ -270,16 +275,16 @@ func (c *Catalog) loop(ctx context.Context) {
 			return
 		case <-full.C:
 			c.Refresh(true)
-			lifeSig, actSig = c.lifeSig(), c.actSig()
+			lifeSig, actSig, waits = c.lifeSig(), c.actSig(), c.store.Waits()
 		case <-watch.C:
-			l, a := c.lifeSig(), c.actSig()
+			l, a, w := c.lifeSig(), c.actSig(), c.store.Waits()
 			switch {
 			case l != lifeSig:
 				c.Refresh(true) // a session started or ended: index it now
-			case a != actSig:
-				c.Refresh(false)
+			case a != actSig, !maps.Equal(w, waits):
+				c.Refresh(false) // an answered prompt changes no file but a transcript, so waits are compared
 			}
-			lifeSig, actSig = l, a
+			lifeSig, actSig, waits = l, a, w
 		}
 	}
 }
@@ -312,7 +317,7 @@ func (c *Catalog) actSig() string { return statSig(c.o.Paths.Activity) }
 // Refresh rebuilds the snapshot now. full also brings the session index up
 // to date (or, under NoTranscripts, re-lists the projects dir); otherwise
 // only the lifecycle states and the activity log are re-read. It publishes
-// a "session" event per state change, an "activity" event when records
+// a "session" event per state or wait change, an "activity" event when records
 // were appended and an "index" event when the index changed.
 func (c *Catalog) Refresh(full bool) {
 	c.refreshMu.Lock()
@@ -348,7 +353,7 @@ func (c *Catalog) refreshLocked(full bool) {
 		return // the first snapshot: nothing to compare against
 	}
 	for _, r := range s.rows {
-		if was, ok := prev.states[r.ID]; !ok || was != r.State {
+		if was, ok := prev.states[r.ID]; !ok || was != r.State || prev.waits[r.ID] != s.waits[r.ID] {
 			c.publish("session", map[string]string{"id": r.ID, "state": r.State, "prev": was})
 		}
 	}
@@ -408,6 +413,15 @@ func (c *Catalog) snapshotNow() *snapshot {
 	}
 	c.refreshLocked(true)
 	return c.current()
+}
+
+// Waiting counts the sessions that wait for the person (ui.Options.Waiting).
+func (c *Catalog) Waiting() int {
+	s := c.snapshotNow()
+	if s == nil {
+		return 0
+	}
+	return len(s.waits)
 }
 
 // Leaks lists the leak watch findings of every session at or after since
@@ -620,6 +634,7 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		addSource(a, "lifecycle")
 		a.hasLC = true
 		a.row.State = l.State
+		a.row.Waiting = l.Waiting
 		if l.Cwd != "" && (a.row.cwd == "" || !containsStr(a.row.Sources, "index")) {
 			a.row.cwd = l.Cwd
 		}
@@ -670,7 +685,7 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		}
 	}
 
-	out := &snapshot{byID: map[string]int{}, details: map[string]*Detail{}, states: map[string]string{}, at: now}
+	out := &snapshot{byID: map[string]int{}, details: map[string]*Detail{}, states: map[string]string{}, waits: map[string]lifecycle.Wait{}, at: now}
 	projects := map[string]*Project{}
 	var cwds []string
 	for _, a := range byID {
@@ -724,6 +739,9 @@ func (c *Catalog) build(entries []sessionindex.Entry, refs []transcript.SessionF
 		dd := d
 		out.details[r.ID] = &dd
 		out.states[r.ID] = r.State
+		if r.Waiting != nil {
+			out.waits[r.ID] = *r.Waiting
+		}
 		if r.cwd != "" {
 			cwds = append(cwds, r.cwd)
 			p := projects[r.Project]

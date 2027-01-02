@@ -4,7 +4,7 @@
 // agent map need no second model.
 //
 // On-disk layout (checked 2027-01-02 against codex-cli 0.180.0, run against a
-// scripted local model server; DESIGN section 34):
+// scripted local model server; DESIGN section 35):
 //
 //	<codex home>/sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl
 //	<codex home>/thread-writer-locks/<thread id>.lock   while the thread is open
