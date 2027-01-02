@@ -13,6 +13,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/money"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 )
 
 // Edit is one change to a policy file. Exactly one group is used:
@@ -516,7 +517,7 @@ func Save(path string, f File) (backup string, err error) {
 		os.Remove(name)
 		return backup, err
 	}
-	if err := os.Rename(name, path); err != nil {
+	if err := osfile.Rename(name, path); err != nil {
 		os.Remove(name)
 		return backup, err
 	}

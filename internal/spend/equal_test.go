@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sessionindex"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
@@ -38,6 +39,7 @@ func indexEntries(t testing.TB, projects string) map[string]sessionindex.Entry {
 // TestDirIsPathsSpendDir: the dir the package writes to is the one the
 // paths resolver names.
 func TestDirIsPathsSpendDir(t *testing.T) {
+	ostest.PosixPaths(t)
 	p := paths.Resolve("/home/you", map[string]string{"XDG_STATE_HOME": "/x/state"})
 	if got := Dir(p.StateDir); got != p.SpendDir() || got != "/x/state/watchdeck/spend" {
 		t.Errorf("Dir = %q, paths.SpendDir = %q", got, p.SpendDir())
@@ -268,7 +270,7 @@ func TestSpendAtLeastIndexOnTailRead(t *testing.T) {
 // it must agree with, not depend on) is not on it.
 func TestImportsStayNarrow(t *testing.T) {
 	const mod = "github.com/Panda-Taps-LLC/watchdeck/internal/"
-	allowed := map[string]bool{"tally": true, "pricing": true, "transcript": true, "safeio": true}
+	allowed := map[string]bool{"tally": true, "pricing": true, "transcript": true, "safeio": true, "osfile": true}
 	names, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

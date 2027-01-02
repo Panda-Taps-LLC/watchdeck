@@ -64,9 +64,12 @@ type Report struct {
 	RuleMatches []Match   `json:"rule_matches"`
 	// AskCalls counts the calls that match a rule that asks, each once
 	// however many rules it matches.
-	AskCalls int       `json:"ask_calls"`
-	Refused  []Refused `json:"refused"`
-	Secrets  []Secret  `json:"secrets"`
+	AskCalls int `json:"ask_calls"`
+	// PowerShellCalls counts the calls of the PowerShell tool, which the
+	// built-in rules do not read: they know shell commands as Bash has them.
+	PowerShellCalls int       `json:"powershell_calls,omitempty"`
+	Refused         []Refused `json:"refused"`
+	Secrets         []Secret  `json:"secrets"`
 }
 
 // Spend is an amount at list price. Floor is set when tokens without a list
@@ -246,6 +249,9 @@ func (r *Report) merge(files []transcript.SessionFiles, ss []*session, o Options
 				calls[c.id] = true
 			}
 			r.Calls++
+			if c.powershell {
+				r.PowerShellCalls++
+			}
 			asks := false
 			for _, h := range c.hits {
 				asks = asks || h.Action != rules.Log

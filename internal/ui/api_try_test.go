@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/hook"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 )
@@ -93,6 +94,7 @@ func directDoc(t *testing.T, f tryFx, tool, key, value, cwd, mode string) map[st
 }
 
 func TestTryVerdicts(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	f := newTryFx(t)
 	ts := startServer(t, f.o)
 	fill := filepath.Join(f.home, ".claude", "skills", "pdf", "scripts", "fill.py")

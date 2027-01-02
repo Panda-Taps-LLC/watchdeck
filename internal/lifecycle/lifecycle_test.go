@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // clock is a fake clock tests advance by hand.
@@ -40,6 +42,7 @@ func records(t *testing.T, s Store) []Record {
 }
 
 func TestStartWritesRecordAndMarker(t *testing.T) {
+	ostest.PosixPaths(t)
 	c := newClock()
 	s := store(t, c)
 	r, err := s.Start(sid, "/Users/you/.claude/projects/-Users-you-proj/"+sid+".jsonl", "/Users/you/proj/", "startup")
@@ -58,12 +61,12 @@ func TestStartWritesRecordAndMarker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fi.Mode().Perm() != 0o600 {
+		if !ostest.ModeIs(fi, 0o600) {
 			t.Errorf("%s mode %v, want 0600", p, fi.Mode().Perm())
 		}
 	}
 	di, err := os.Stat(s.Live)
-	if err != nil || di.Mode().Perm() != 0o700 {
+	if err != nil || !ostest.ModeIs(di, 0o700) {
 		t.Fatalf("live dir = %v, %v; want 0700", di, err)
 	}
 	fi, _ := os.Stat(filepath.Join(s.Live, sid))
@@ -419,6 +422,7 @@ func TestStateTransitions(t *testing.T) {
 }
 
 func TestListAndCounts(t *testing.T) {
+	ostest.PosixPaths(t)
 	c := newClock()
 	s := store(t, c)
 	_, _ = s.Start("a", "", "/a", "startup")

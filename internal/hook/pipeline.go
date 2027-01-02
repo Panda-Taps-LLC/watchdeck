@@ -412,8 +412,9 @@ func tildeHome(p, home string) string {
 	if home == "" {
 		return p
 	}
+	p = filepath.ToSlash(p)
 	for _, h := range []string{home, policy.CanonicalPath(home)} {
-		h = strings.TrimRight(h, "/")
+		h = strings.TrimRight(filepath.ToSlash(h), "/")
 		if h == "" {
 			continue
 		}

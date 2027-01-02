@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 )
 
@@ -164,11 +165,11 @@ func TestInstallDarwinWithFakeRunner(t *testing.T) {
 		t.Errorf("plist mode %o", fi.Mode().Perm())
 	}
 	li, err := os.Stat(o.Log())
-	if err != nil || li.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(li, 0o600) {
 		t.Fatalf("ui.log: %v %v", err, li)
 	}
 	di, _ := os.Stat(o.Paths.StateDir)
-	if di.Mode().Perm() != 0o700 {
+	if !ostest.ModeIs(di, 0o700) {
 		t.Errorf("state dir %o", di.Mode().Perm())
 	}
 

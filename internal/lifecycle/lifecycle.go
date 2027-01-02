@@ -23,15 +23,16 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/transcript"
 )
@@ -265,7 +266,7 @@ func capField(s string) string {
 // planted at the path can never block the hook) and refuses anything that is
 // not a regular file.
 func openRegular(path string, flag int, perm os.FileMode) (*os.File, error) {
-	f, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, perm)
+	f, err := osfile.OpenNoFollow(path, flag|osfile.NonBlock, perm)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +319,7 @@ func (s Store) chtimes(sessionID string, now time.Time) error {
 // writeMarker replaces live/<id> atomically (temp file + rename, so a planted
 // symlink at the name is replaced, never followed) and sets its mtime to now.
 func (s Store) writeMarker(sessionID string, m marker, now time.Time) error {
-	if err := os.MkdirAll(filepath.Dir(s.Live), 0o700); err != nil {
+	if err := osfile.MkdirPrivate(filepath.Dir(s.Live)); err != nil {
 		return err
 	}
 	if err := os.Mkdir(s.Live, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -348,7 +349,7 @@ func (s Store) writeMarker(sessionID string, m marker, now time.Time) error {
 		werr = os.Chtimes(name, now, now)
 	}
 	if werr == nil {
-		werr = os.Rename(name, filepath.Join(s.Live, sessionID))
+		werr = osfile.Rename(name, filepath.Join(s.Live, sessionID))
 	}
 	if werr != nil {
 		_ = os.Remove(name)
@@ -385,7 +386,7 @@ func (s Store) append(r Record) error {
 		return err
 	}
 	b = append(b, '\n')
-	if err := os.MkdirAll(filepath.Dir(s.Log), 0o700); err != nil {
+	if err := osfile.MkdirPrivate(filepath.Dir(s.Log)); err != nil {
 		return err
 	}
 	// Rotation happens only under an exclusive flock on <log>.lock, so two
@@ -394,7 +395,7 @@ func (s Store) append(r Record) error {
 	// when the lock is busy for ~100 ms the append goes ahead unrotated.
 	if unlock, ok := s.lock(); ok {
 		if fi, err := os.Lstat(s.Log); err == nil && fi.Mode().IsRegular() && fi.Size() > MaxBytes {
-			_ = os.Rename(s.Log, s.Log+".1")
+			_ = osfile.Rename(s.Log, s.Log+".1")
 		}
 		defer unlock()
 	}
@@ -417,9 +418,9 @@ func (s Store) lock() (func(), bool) {
 		return nil, false
 	}
 	for i := 0; i < lockTries; i++ {
-		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		if locked, _ := osfile.TryLock(f); locked {
 			return func() {
-				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				osfile.Unlock(f)
 				f.Close()
 			}, true
 		}

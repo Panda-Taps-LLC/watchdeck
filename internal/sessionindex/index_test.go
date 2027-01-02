@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 const (
@@ -227,7 +229,7 @@ func TestPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode().Perm() != want {
+		if !ostest.ModeIs(st, want) {
 			t.Errorf("%s: %v, want %v", p, st.Mode().Perm(), want)
 		}
 	}
@@ -236,7 +238,7 @@ func TestPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.update(t)
-	if st, _ := os.Stat(e.dir); st.Mode().Perm() != 0o700 {
+	if st, _ := os.Stat(e.dir); !ostest.ModeIs(st, 0o700) {
 		t.Errorf("dir not tightened: %v", st.Mode().Perm())
 	}
 }

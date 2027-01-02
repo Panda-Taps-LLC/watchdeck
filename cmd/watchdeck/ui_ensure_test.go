@@ -147,7 +147,7 @@ func TestUIEnsureOpen(t *testing.T) {
 		t.Fatalf("--ensure --open: %d %q %q", code, out, errOut)
 	}
 	opened, _ := os.ReadFile(rec)
-	if strings.TrimSpace(string(opened)) != inst.URL() {
+	if strings.Trim(string(opened), "\" \r\n") != inst.URL() {
 		t.Fatalf("opener got %q, want the launch URL", opened)
 	}
 	if strings.Contains(out+errOut, inst.Token) {

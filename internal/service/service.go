@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 )
 
@@ -388,10 +389,10 @@ func launchdState(out string) string {
 // prepareLog creates the state dir 0700 and the log 0600 (append, no
 // symlink followed), tightening an existing log.
 func prepareLog(stateDir, log string) error {
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(log, os.O_WRONLY|os.O_CREATE|os.O_APPEND|oNoFollow, 0o600)
+	f, err := osfile.OpenNoFollow(log, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -418,7 +419,7 @@ func writeFile(path, content string) error {
 		werr = os.Chmod(name, 0o644)
 	}
 	if werr == nil {
-		werr = os.Rename(name, path)
+		werr = osfile.Rename(name, path)
 	}
 	if werr != nil {
 		os.Remove(name)

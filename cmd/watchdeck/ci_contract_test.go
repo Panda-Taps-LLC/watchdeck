@@ -19,7 +19,7 @@ func TestCIJobsPinTheirContract(t *testing.T) {
 	s := string(b)
 
 	lines := strings.Split(s, "\n")
-	for _, job := range []string{"test", "lint", "vuln", "install", "ubuntu-userns", "plugin", "fuzz", "latency", "repro-a", "repro-b", "repro-compare", "secrets"} {
+	for _, job := range []string{"test", "windows", "lint", "vuln", "install", "ubuntu-userns", "plugin", "fuzz", "latency", "repro-a", "repro-b", "repro-compare", "secrets"} {
 		want := "  " + job + ":"
 		found := false
 		for _, l := range lines {

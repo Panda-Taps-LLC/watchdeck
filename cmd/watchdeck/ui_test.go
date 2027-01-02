@@ -10,14 +10,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/claudesettings"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // The ui tests run the real binary as a subprocess (the detached child is a
@@ -61,6 +62,9 @@ func testBinary(t *testing.T) string {
 			return
 		}
 		builtBin = filepath.Join(buildDir, "watchdeck")
+		if runtime.GOOS == "windows" {
+			builtBin += ".exe"
+		}
 		cmd := exec.Command("go", "build", "-o", builtBin, ".")
 		cmd.Dir = pkgDir
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -90,6 +94,10 @@ func browserStub(t *testing.T, code int) (string, string) {
 	rec := filepath.Join(dir, "opened.txt")
 	script := filepath.Join(dir, "browser.sh")
 	body := "#!/bin/sh\nprintf '%s\\n' \"$1\" > '" + rec + "'\nexit " + strconv.Itoa(code) + "\n"
+	if runtime.GOOS == "windows" {
+		script = filepath.Join(dir, "browser.cmd")
+		body = "@echo off\r\n>\"" + rec + "\" echo %*\r\nexit " + strconv.Itoa(code) + "\r\n"
+	}
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +106,7 @@ func browserStub(t *testing.T, code int) (string, string) {
 
 // killOnCleanup makes sure a server started by a test never outlives it.
 func killOnCleanup(t *testing.T, pid int) {
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { ostest.Kill(pid) })
 }
 
 var startedPID = regexp.MustCompile(`started pid (\d+), listening on 127\.0\.0\.1:\d+ \(idle exit after (\d+) min\)`)
@@ -172,8 +180,8 @@ func TestUIDetach(t *testing.T) {
 	}
 	// setsid makes the child a session and process-group leader; Getpgid is
 	// available on darwin and linux (Getsid is not in syscall on linux).
-	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid {
-		t.Errorf("child process group %d (err %v), want its own group %d", pgid, err, pid)
+	if !ostest.LeadsGroup(pid) {
+		t.Errorf("the child %d does not lead a process group of its own", pid)
 	}
 	base := "http://127.0.0.1:" + port + "/"
 	resp, _ := get(t, base, "")
@@ -203,7 +211,7 @@ func TestUIDetach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opener not called: %v", err)
 	}
-	om := launchURL.FindStringSubmatch(strings.TrimSpace(string(opened)))
+	om := launchURL.FindStringSubmatch(strings.Trim(string(opened), "\" \r\n"))
 	if om == nil {
 		t.Fatalf("opener got %q", opened)
 	}
@@ -257,6 +265,9 @@ func TestUIPrintsNoTokenOnStderr(t *testing.T) {
 	}
 	if resp, _ := get(t, "http://127.0.0.1:"+m[1]+"/", ""); resp.StatusCode != 200 {
 		t.Fatalf("GET / = %d", resp.StatusCode)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("a process cannot be sent Ctrl+C here")
 	}
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)

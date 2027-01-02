@@ -932,6 +932,10 @@ function homePage() {
     if (!n.sentence) return;
     const st = store.status;
     const protection = st ? protectionWord(st) : null;
+    if (st && st.readOnly) {
+      replace(n.sentence, h("p", { class: "home-sentence" }, st.readOnly), n.today);
+      return;
+    }
     const counted = data.live !== null && data.needs !== null;
     if (!protection || ((protection === "protected" || protection === "observing") && !counted)) {
       replace(n.sentence, h("p", { class: "home-sentence muted" }, C.checking), n.today);

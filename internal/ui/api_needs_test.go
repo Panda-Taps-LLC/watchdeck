@@ -1039,7 +1039,7 @@ func TestNeedsAddRuleProjectScope(t *testing.T) {
 		t.Error("the user settings file changed")
 	}
 	inbox := readFile(t, filepath.Join(o.Paths.StateDir, rulebook.InboxFile))
-	if !strings.Contains(inbox, `"action":"add_rule"`) || !strings.Contains(inbox, `"project":"`+root+`"`) {
+	if !strings.Contains(inbox, `"action":"add_rule"`) || !strings.Contains(inbox, `"project":`+jsonString(root)) {
 		t.Errorf("resolution line lacks the project root: %s", inbox)
 	}
 	if v, raw := getNeeds(t, ts); len(v.Items) != 0 {
@@ -1291,7 +1291,7 @@ func TestNeedsEverywhereFixProjectScopeKeepsUserTwin(t *testing.T) {
 		t.Fatalf("project files lack the intent: %s / %s", readFile(t, projSettings), readFile(t, projPolicy))
 	}
 	inbox := readFile(t, filepath.Join(o.Paths.StateDir, rulebook.InboxFile))
-	if strings.Contains(inbox, `"intent_id"`) || !strings.Contains(inbox, `"project":"`+root+`"`) {
+	if strings.Contains(inbox, `"intent_id"`) || !strings.Contains(inbox, `"project":`+jsonString(root)) {
 		t.Errorf("the project-scope resolution should carry rows and the project, not the intent: %s", inbox)
 	}
 	// The same value, everywhere, at user scope: the twin that shares the intent id.

@@ -34,7 +34,7 @@ func fixtureHome(t *testing.T) string {
 	dst := filepath.Join(t.TempDir(), "home")
 	copyTree(t, src, dst, func(name string, b []byte) []byte {
 		if name == "installed_plugins.json" {
-			return bytes.ReplaceAll(b, []byte("__HOME__"), []byte(dst))
+			return bytes.ReplaceAll(b, []byte("__HOME__"), []byte(strings.ReplaceAll(dst, `\`, `\\`)))
 		}
 		return b
 	})

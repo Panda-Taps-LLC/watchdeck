@@ -13,6 +13,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/claudesettings"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rules"
 )
@@ -187,7 +188,7 @@ func TestInboxResolve0600(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("inbox file mode %v, want 0600", fi.Mode().Perm())
 	}
 	items, err = Open(InboxInput{Paths: p})

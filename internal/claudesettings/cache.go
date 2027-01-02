@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
@@ -172,7 +173,7 @@ func readAndCache(cachePath string, keys []statKey, locs []Location) []BashRule 
 
 func readRulesCache(path string) (rulesDoc, bool) {
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o077 != 0 || !ownedByMe(fi) {
+	if err != nil || !fi.Mode().IsRegular() || !osfile.OwnerOnly(path, fi) || !osfile.Mine(path, fi) {
 		return rulesDoc{}, false // rebuilt and replaced (0600, ours)
 	}
 	b, err := safeio.ReadRegular(path, maxRulesCache, true)
@@ -194,7 +195,7 @@ func writeRulesCache(path string, doc rulesDoc) {
 		return
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return
 	}
 	tmp, err := os.CreateTemp(dir, ".claude-rules-*.tmp")
@@ -204,7 +205,7 @@ func writeRulesCache(path string, doc rulesDoc) {
 	name := tmp.Name()
 	_, werr := tmp.Write(b)
 	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Chmod(name, 0o600) != nil || os.Rename(name, path) != nil {
+	if werr != nil || cerr != nil || os.Chmod(name, 0o600) != nil || osfile.Rename(name, path) != nil {
 		_ = os.Remove(name)
 	}
 }

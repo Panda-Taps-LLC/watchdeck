@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestDeclinedRoundTrip0600(t *testing.T) {
@@ -26,7 +28,7 @@ func TestDeclinedRoundTrip0600(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("mode %v, want 0600", fi.Mode().Perm())
 	}
 	d, err = LoadDeclined(p.StateDir)

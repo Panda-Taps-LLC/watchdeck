@@ -83,6 +83,9 @@ func TestReportNothingToReport(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "No Claude Code sessions in the last 30 days under ") {
 		t.Errorf("exit %d: %s", code, out)
 	}
+	if onWindows {
+		return // no file name can hold an escape
+	}
 	// the shared form names no directory here either, and an escape in the
 	// configured one does not reach the terminal
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir()+"/\x1b[31mred")

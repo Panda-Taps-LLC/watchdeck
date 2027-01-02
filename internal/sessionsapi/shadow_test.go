@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/activity"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestShadowRecordIsNotADenial (Plan 06 Task 6, S2): the two shadow record
@@ -13,6 +14,7 @@ import (
 // denials on GET /api/sessions. Fixture A has one denial and two
 // decisions of its own.
 func TestShadowRecordIsNotADenial(t *testing.T) {
+	ostest.PosixPaths(t)
 	root, home, p := newFixture(t)
 	ts := time.Now().UTC().Format(time.RFC3339Nano)
 	appendAct(t, p, activity.Record{Kind: activity.KindDecision, TS: ts, SessionID: sidA, ToolUseID: "toolu_shadow_silent", ToolName: "Write",

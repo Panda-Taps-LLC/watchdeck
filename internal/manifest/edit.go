@@ -13,6 +13,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 )
 
@@ -478,7 +479,7 @@ func SaveOverrides(path string, o Overrides) error {
 		os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, path); err != nil {
+	if err := osfile.Rename(name, path); err != nil {
 		os.Remove(name)
 		return err
 	}

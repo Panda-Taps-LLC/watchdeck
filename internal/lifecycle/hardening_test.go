@@ -6,10 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestFIFONeverBlocks: a FIFO planted at a marker, the log, its .1 or the
@@ -23,8 +24,8 @@ func TestFIFONeverBlocks(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := map[string]string{"marker": filepath.Join(s.Live, sid), "log": s.Log, "log.1": s.Log + ".1", "lock": s.Log + ".lock"}[where]
-			if err := syscall.Mkfifo(p, 0o600); err != nil {
-				t.Fatal(err)
+			if err := ostest.Mkfifo(p); err != nil {
+				t.Skipf("mkfifo: %v", err)
 			}
 			done := make(chan struct{})
 			go func() {
@@ -141,7 +142,7 @@ func TestConcurrentRotationLosesNothing(t *testing.T) {
 		t.Fatalf("no rotation: %v", err)
 	}
 	fi, err := os.Stat(s.Log + ".lock")
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	if err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("lock = %v, %v", fi, err)
 	}
 }

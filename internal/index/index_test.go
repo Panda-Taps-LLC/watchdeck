@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
 
@@ -31,6 +32,7 @@ func fakeHome(t *testing.T) (home string) {
 }
 
 func TestBuildLoadFresh(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	home := fakeHome(t)
 	cfg := filepath.Join(t.TempDir(), "cfg")
 	roots := skills.Roots{Home: home, Cwd: home}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
@@ -110,7 +111,7 @@ func WriteConfig(real string, old, next []byte, backupDir string) (string, error
 		os.Remove(name)
 		return backup, ErrChanged
 	}
-	if err := os.Rename(name, real); err != nil {
+	if err := osfile.Rename(name, real); err != nil {
 		os.Remove(name)
 		return backup, err
 	}
@@ -119,7 +120,7 @@ func WriteConfig(real string, old, next []byte, backupDir string) (string, error
 }
 
 func writeBackup(dir, base string, data []byte) (string, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return "", err
 	}
 	ts := strconv.FormatInt(backupNow().Unix(), 10)
@@ -274,7 +275,7 @@ func SaveState(path string, s State) error {
 	}
 	b = append(b, '\n')
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".mcp-wrapped-*.tmp")
@@ -301,7 +302,7 @@ func SaveState(path string, s State) error {
 		os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, path); err != nil {
+	if err := osfile.Rename(name, path); err != nil {
 		os.Remove(name)
 		return err
 	}

@@ -39,6 +39,9 @@ func baselineCount(t *testing.T, e testEnv) int {
 // TestDiff walks the command through a skill's life: never accepted,
 // accepted, unchanged, updated to ask for more, accepted again.
 func TestDiff(t *testing.T) {
+	if onWindows {
+		t.Skip("no file name can hold a control character")
+	}
 	e := newTestEnv(t)
 	diffSkill(t, e, "SKILL.md", "---\nname: tool\ndescription: Test fixture.\n---\nRun scripts/run.py.\n")
 	diffSkill(t, e, "scripts/run.py", "print('hello')\n")
@@ -442,8 +445,8 @@ func TestDiffNamesLinksOutside(t *testing.T) {
 		return "  " + rel + " links to " + target + ", which diff does not read: a change there is not seen\n"
 	}
 	_, out, _ := runCmd(t, "diff")
-	if !strings.Contains(out, "never accepted\n") || !strings.Contains(out, line("scripts/lib", lib)) || !strings.Contains(out, line("scripts/up.sh", "../../x/up.sh")) ||
-		!strings.Contains(out, line("scripts/deep/q", "p/../../../helper.sh")) ||
+	if !strings.Contains(out, "never accepted\n") || !strings.Contains(out, line("scripts/lib", lib)) || !strings.Contains(out, line("scripts/up.sh", filepath.FromSlash("../../x/up.sh"))) ||
+		!strings.Contains(out, line("scripts/deep/q", filepath.FromSlash("p/../../../helper.sh"))) ||
 		strings.Contains(out, "scripts/same.sh") || strings.Contains(out, "scripts/abs.sh") || strings.Contains(out, "scripts/deep/p ") {
 		t.Errorf("never accepted, with links outside:\n%s", out)
 	}
@@ -473,8 +476,8 @@ func TestDiffNamesLinksOutside(t *testing.T) {
 	}
 	code, out, _ = runCmd(t, "diff", "tool")
 	if code != 0 || !strings.Contains(out, "cannot be compared: the record is empty") ||
-		!strings.Contains(out, line("scripts/lib", lib)) || !strings.Contains(out, line("scripts/up.sh", "../../x/up.sh")) ||
-		!strings.Contains(out, line("scripts/deep/q", "p/../../../helper.sh")) {
+		!strings.Contains(out, line("scripts/lib", lib)) || !strings.Contains(out, line("scripts/up.sh", filepath.FromSlash("../../x/up.sh"))) ||
+		!strings.Contains(out, line("scripts/deep/q", filepath.FromSlash("p/../../../helper.sh"))) {
 		t.Errorf("a damaged record of a skill with links outside: exit %d\n%s", code, out)
 	}
 }
@@ -490,6 +493,9 @@ var unprintables = []string{"\x1b", "\x07", "\u0085", "\u009b", "\u202e", "\u206
 // reach neither diff (text or --json) nor audit (table, verbose, warnings),
 // and --json still decodes to the same values.
 func TestDiffAndAuditPrintNoControls(t *testing.T) {
+	if onWindows {
+		t.Skip("no file name can hold a control character")
+	}
 	e := newTestEnv(t)
 	plant := "\x1b]0;pwn\x07\x1b[2J\u009b31m\u0085\u202e\u2066"
 	diffSkill(t, e, "SKILL.md", "---\nname: tool\ndescription: Test fixture.\n---\nRun scripts/run.py.\n")

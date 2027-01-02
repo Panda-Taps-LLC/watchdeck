@@ -66,7 +66,7 @@ func TestRowAndDetailLeaks(t *testing.T) {
 		t.Fatalf("detail leaks: %d %+v", d.Leaks, d.Risk.Leaks)
 	}
 	f := d.Risk.Leaks[0]
-	if f.Pattern != "slack-token" || f.Where != "result" || f.Tool != "Read" || f.Target != "~/work/leaky/.env" || f.Ref != "toolu_env" {
+	if f.Pattern != "slack-token" || f.Where != "result" || f.Tool != "Read" || f.Target != filepath.FromSlash("~/work/leaky/.env") || f.Ref != "toolu_env" {
 		t.Errorf("first finding: %+v", f)
 	}
 	if g := d.Risk.Leaks[1]; g.Pattern != "github-token" || g.Where != "reply" || g.Ref != "u-reply" || g.Target != "" {
@@ -101,7 +101,7 @@ func TestCatalogLeaksSince(t *testing.T) {
 	if res.Where != "result" {
 		res, rep = rep, res
 	}
-	if res.SessionID != sidLeak || res.Ref != "toolu_env" || res.Tool != "Read" || res.Target != "~/work/leaky/.env" ||
+	if res.SessionID != sidLeak || res.Ref != "toolu_env" || res.Tool != "Read" || res.Target != filepath.FromSlash("~/work/leaky/.env") ||
 		res.Pattern != "slack-token" || res.Label != "Slack token" || res.Project != "~/work/leaky" || res.TS.Sub(now.Add(-2*time.Hour)).Abs() > time.Millisecond {
 		t.Errorf("result leak: %+v", res)
 	}
@@ -254,7 +254,7 @@ func TestCatalogLeaksCarryTargetCut(t *testing.T) {
 	if l, ok := got["toolu_long"]; !ok || !l.TargetCut {
 		t.Errorf("long leak: %+v", l)
 	}
-	if l, ok := got["toolu_short"]; !ok || l.TargetCut || l.Target != "~/work/cut/.env" {
+	if l, ok := got["toolu_short"]; !ok || l.TargetCut || l.Target != filepath.FromSlash("~/work/cut/.env") {
 		t.Errorf("short leak: %+v", l)
 	}
 }

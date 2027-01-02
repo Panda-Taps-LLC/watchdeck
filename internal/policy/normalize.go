@@ -19,6 +19,8 @@ import (
 //   - the real spelling resolves symlinks on the longest existing prefix
 //     (a file that does not exist yet still has its parent resolved), and
 //     gates check both the lexical and the real spelling;
+//   - on Windows the spellings are written with "/", so an entry such as
+//     ~/.ssh reads the same everywhere (canon_windows.go has the rest);
 //   - comparisons are case-folded on every OS (ToolGate). That is exact on
 //     the macOS default (APFS, case-insensitive) and errs towards matching
 //     more on a case-sensitive filesystem, which for a deny-or-ask gate is
@@ -55,7 +57,7 @@ type Target struct {
 
 // NormalizePath normalises a tool's file path against cwd and home.
 func NormalizePath(p, cwd, home string) Target {
-	p = strings.TrimSpace(p)
+	p = nativePath(strings.TrimSpace(p), cwd)
 	if p == "" || strings.ContainsRune(p, 0) {
 		return Target{}
 	}
@@ -78,9 +80,9 @@ func NormalizePath(p, cwd, home string) Target {
 		return Target{Lexical: lex} // /.vol, /.resolve, /.nofollow (macOS): not resolved, gates ask
 	}
 	lex = stripDataVolume(lex)
-	t := Target{Lexical: lex, OK: true}
+	t := Target{Lexical: filepath.ToSlash(lex), OK: true}
 	if r := canonical(ResolveExisting(lex)); r != lex {
-		t.Real = r
+		t.Real = filepath.ToSlash(r)
 	}
 	return t
 }

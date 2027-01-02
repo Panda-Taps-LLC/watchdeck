@@ -5,9 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestLifecycleFIFODoesNotBlockHook: a FIFO planted at live/<id> or at
@@ -26,8 +27,8 @@ func TestLifecycleFIFODoesNotBlockHook(t *testing.T) {
 			if where == "log" {
 				p = st.Log
 			}
-			if err := syscall.Mkfifo(p, 0o600); err != nil {
-				t.Fatal(err)
+			if err := ostest.Mkfifo(p); err != nil {
+				t.Skipf("mkfifo: %v", err)
 			}
 			cmd := "python3 " + f.skill("pdf", "scripts/fill.py")
 			for _, payload := range []string{

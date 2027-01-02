@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- watchdeck builds on Windows and shows what Claude Code did there: `report`, `sessions`, `activity`, `audit`, `diff` and the dashboard. It does not check calls, apply rules or stop at a budget on Windows, and **skill scripts are not sandboxed**; every command that would need those says so and stops, and the dashboard says so and changes nothing. There is no Windows download yet, and it has run on GitHub's Windows machines only.
+- The report says how many PowerShell commands it did not check.
+
 ## [0.6.1] - 2026-12-31
 
 ### Added

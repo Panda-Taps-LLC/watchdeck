@@ -1,19 +1,19 @@
-//go:build unix
-
 package uistate
 
 import (
 	"os/exec"
-	"syscall"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 )
 
-// spawn starts binary with args in a new session (Setsid), stdio on
-// /dev/null, cwd "/", and does not wait for it.
+// spawn starts binary with args detached from this process and its terminal
+// (osfile.Detached), stdio on the null device, cwd the root directory, and
+// does not wait for it.
 func spawn(binary string, args, env []string) (int, error) {
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = "/"
 	cmd.Env = env // nil: inherit
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = osfile.Detached()
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mcpconfig"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/policy"
 )
 
@@ -82,21 +83,21 @@ func TestMCPWrapUnwrapRoundTrip(t *testing.T) {
 	if err != nil || !s.Wrapped() || s.Command != bin {
 		t.Fatalf("not wrapped: %+v %v", s, err)
 	}
-	if fi, _ := os.Stat(cfg); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(cfg); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("config mode %v", fi.Mode().Perm())
 	}
 	baks, _ := filepath.Glob(filepath.Join(e.state, "watchdeck", "mcp-backups", ".claude.json.bak-*"))
 	if len(baks) != 1 {
 		t.Fatalf("backups %v", baks)
 	}
-	if fi, _ := os.Stat(baks[0]); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(baks[0]); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("backup mode %v", fi.Mode().Perm())
 	}
 	if b, _ := os.ReadFile(baks[0]); !bytes.Equal(b, golden) {
 		t.Error("backup is not the previous config")
 	}
 	statePath := filepath.Join(e.state, "watchdeck", mcpconfig.StateFile)
-	if fi, err := os.Stat(statePath); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(statePath); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("state file: %v", err)
 	}
 	pf, _, err := policy.LoadFile(filepath.Join(e.cfg, "watchdeck", "overrides.yaml"))

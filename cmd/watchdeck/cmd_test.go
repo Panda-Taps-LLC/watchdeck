@@ -37,6 +37,9 @@ func newTestEnv(t *testing.T) testEnv {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", e.home)
+	if onWindows {
+		t.Setenv("USERPROFILE", e.home)
+	}
 	t.Setenv("XDG_CONFIG_HOME", e.cfg)
 	t.Setenv("XDG_CACHE_HOME", e.cache)
 	t.Setenv("XDG_STATE_HOME", e.state)

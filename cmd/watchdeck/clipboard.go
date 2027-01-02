@@ -8,8 +8,9 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 )
 
 // errNoClipboard means this machine has no clipboard program watchdeck knows.
@@ -81,7 +82,7 @@ func pipeTo(argv []string, text string) error {
 	} else {
 		// on Linux that child serves the clipboard: in a session of its own
 		// it outlives the terminal, else closing the window empties it
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		cmd.SysProcAttr = osfile.Detached()
 	}
 	if err := cmd.Run(); err != nil {
 		// most often a display that is named but gone, in an old tmux session

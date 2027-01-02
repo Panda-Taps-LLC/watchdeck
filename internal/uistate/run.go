@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/uiproof"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/userconfig"
@@ -381,6 +382,7 @@ type TokenWatcher struct {
 	mu   sync.Mutex
 	tok  string
 	last os.FileInfo
+	id   osfile.FileID
 }
 
 // NewTokenWatcher starts from the file as it is now.
@@ -399,7 +401,8 @@ func (w *TokenWatcher) Token() string {
 		w.tok, w.last = "", nil
 		return ""
 	}
-	if w.last != nil && os.SameFile(w.last, fi) && fi.Size() == w.last.Size() && fi.ModTime().Equal(w.last.ModTime()) {
+	id, _ := osfile.ID(Path(w.p, TokenFile)) // not os.SameFile: see osfile.ID
+	if w.last != nil && id == w.id && fi.Size() == w.last.Size() && fi.ModTime().Equal(w.last.ModTime()) {
 		return w.tok
 	}
 	t, err := ReadToken(w.p)
@@ -407,6 +410,6 @@ func (w *TokenWatcher) Token() string {
 		w.tok, w.last = "", nil
 		return ""
 	}
-	w.tok, w.last = t, fi
+	w.tok, w.last, w.id = t, fi, id
 	return t
 }

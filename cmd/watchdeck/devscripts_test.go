@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // Tests of the developer scripts that take pictures of a fixture home
@@ -302,7 +304,7 @@ func TestFixtureHomeEnvFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--env: %v", err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("--env file mode %v, want 0600", fi.Mode().Perm())
 	}
 	b, _ := os.ReadFile(envf)
@@ -587,7 +589,7 @@ func TestFixtureHomeInstalledAt(t *testing.T) {
 	if strings.TrimSpace(string(b)) != `installed_at: "`+fixtureAStart+`"` {
 		t.Errorf("config.yaml:\n%s", b)
 	}
-	if fi, err := os.Stat(cfg); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(cfg); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("config.yaml mode: %v %v", fi.Mode().Perm(), err)
 	}
 	var items []struct {

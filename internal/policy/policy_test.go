@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rules"
 )
 
@@ -706,6 +708,9 @@ func TestDuplicateEnvDeduped(t *testing.T) {
 }
 
 func TestLoadErrorsNamePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no file name can hold |")
+	}
 	dir := t.TempDir()
 	p := filepath.Join(dir, "x | requested but not granted", ".watchdeck.yaml")
 	writeFile(t, p, "version: 2\nsubjects:\n  - {kind: robot, name: x}\n")
@@ -754,10 +759,10 @@ func TestSaveBackupModeAtomic(t *testing.T) {
 	if b, _ := os.ReadFile(bak); string(b) != v1 {
 		t.Errorf("backup content = %q", b)
 	}
-	if fi, _ := os.Stat(bak); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(bak); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("backup mode %v", fi.Mode().Perm())
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(path); !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("file mode %v", fi.Mode().Perm())
 	}
 	// Second save (of a v2 file now): an ordinary backup; third in the same
@@ -970,7 +975,7 @@ func TestLoadRefusesLargeFile(t *testing.T) {
 func TestNonRegularFilesRefusedPromptly(t *testing.T) {
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "fifo")
-	if err := mkfifo(fifo); err != nil {
+	if err := ostest.Mkfifo(fifo); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
 	outside := filepath.Join(dir, "outside.yaml")
@@ -1025,8 +1030,8 @@ func TestNonRegularFilesRefusedPromptly(t *testing.T) {
 	// directly in the project (not a symlink).
 	pdir := filepath.Join(dir, "direct")
 	os.MkdirAll(pdir, 0o755)
-	if err := mkfifo(filepath.Join(pdir, ".watchdeck.yaml")); err != nil {
-		t.Fatal(err)
+	if err := ostest.Mkfifo(filepath.Join(pdir, ".watchdeck.yaml")); err != nil {
+		t.Skipf("mkfifo: %v", err)
 	}
 	if _, _, err := manifest.LoadOverrides("", pdir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("direct fifo: %v", err)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/match"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
@@ -231,7 +232,7 @@ func (ix *Index) Save(path string) error {
 		os.Remove(name)
 		return err
 	}
-	return os.Rename(name, path)
+	return osfile.Rename(name, path)
 }
 
 // LoadOrBuild returns a fresh index, rebuilding and saving when the cached one

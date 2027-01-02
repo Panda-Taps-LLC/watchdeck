@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/settings"
 )
 
@@ -83,6 +84,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func TestEnforceNonceOneUse(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	user := filepath.Join(t.TempDir(), "claude", "settings.json")
 	writeFile(t, user, "{}\n")
 	o, clock := enforceOptions(t, user, "")
@@ -261,6 +263,7 @@ func TestEnforceNonceCap(t *testing.T) {
 }
 
 func TestEnforceProjectNote(t *testing.T) {
+	ostest.NotOnWindowsYet(t)
 	tmp := t.TempDir()
 	user := filepath.Join(tmp, "user", "settings.json")
 	project := filepath.Join(tmp, "proj", ".claude", "settings.json")

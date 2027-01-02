@@ -609,7 +609,8 @@ function renderProtection(st) {
     details.push(p.lifecycle(!!(hook.startHook && hook.endHook && hook.promptHook)));
     details.push(p.exclusion(!!hook.excluded));
   }
-  if (st && st.enforcementAvailable === false) details.push(p.noBackend(st.platform));
+  if (st && st.readOnly) details.push(st.readOnly);
+  else if (st && st.enforcementAvailable === false) details.push(p.noBackend(st.platform));
   // Shadow mode names itself in every protection state, partial included.
   if (st && st.shadow === true) details.push(COPY.shadow.pill);
   const last = st && st.activity ? st.activity.lastDecision : "";

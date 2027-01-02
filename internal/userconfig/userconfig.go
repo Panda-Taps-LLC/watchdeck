@@ -19,6 +19,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
@@ -175,7 +176,7 @@ func update(path string, edit func(raw map[string]any) bool) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := osfile.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.tmp")
@@ -196,7 +197,7 @@ func update(path string, edit func(raw map[string]any) bool) error {
 		os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, path); err != nil {
+	if err := osfile.Rename(name, path); err != nil {
 		os.Remove(name)
 		return err
 	}

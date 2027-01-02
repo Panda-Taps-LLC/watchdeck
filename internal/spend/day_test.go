@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
@@ -334,7 +335,7 @@ func (e env) sweptLines(t testing.TB, now time.Time) []string {
 // figures are exact again. The ledger gets a sweep line only when its
 // state changes.
 func TestSweepUnreadableSessionMarksIncomplete(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root opens a file of mode 000")
 	}
 	e := newEnv(t)
@@ -426,7 +427,7 @@ func TestSweepUnreadableSessionMarksIncomplete(t *testing.T) {
 // sessions it should have, and is recorded as incomplete, so a fold that
 // does not sweep says so too.
 func TestSweepFailedListingMarksIncomplete(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root reads a dir of mode 0300")
 	}
 	e := newEnv(t)
@@ -465,7 +466,7 @@ func TestSweepFailedListingMarksIncomplete(t *testing.T) {
 // sessions and records a whole sweep. (The listing used to skip such a dir
 // in silence, and the sweep called itself whole.)
 func TestSweepUnlistedProjectDirMarksIncomplete(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root lists a dir of mode 000")
 	}
 	e := newEnv(t)
@@ -529,7 +530,7 @@ func TestSweepUnlistedProjectDirMarksIncomplete(t *testing.T) {
 // (The sweep used to drop the floor of every session it folded, and called
 // itself whole.)
 func TestSweepUnreadableSubagentMarksIncomplete(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root opens a file of mode 000")
 	}
 	e := newEnv(t)
@@ -583,7 +584,7 @@ func TestSweepUnreadableSubagentMarksIncomplete(t *testing.T) {
 // sweep is recorded as incomplete, and Today, which reads the ledger, says
 // day_incomplete too.
 func TestFoldOwnUnreadableSubagentMarksSweepIncomplete(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root opens a file of mode 000")
 	}
 	e := newEnv(t)

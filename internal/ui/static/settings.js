@@ -161,7 +161,8 @@ function settingsPage() {
     if (!claudeBody) return;
     const kids = [];
     const st = store.status;
-    if (st && st.enforcementAvailable === false) kids.push(h("div", { class: "banner deny" }, COPY.pill.noBackend(st.platform)));
+    if (st && st.readOnly) kids.push(h("div", { class: "banner deny" }, st.readOnly));
+    else if (st && st.enforcementAvailable === false) kids.push(h("div", { class: "banner deny" }, COPY.pill.noBackend(st.platform)));
     if (enforceError) kids.push(h("div", { class: "banner deny", role: "alert" }, C.loadFailed(enforceError)));
     else if (!enforce) kids.push(h("div", { class: "empty" }, C.loading));
     else {

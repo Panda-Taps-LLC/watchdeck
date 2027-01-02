@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -524,7 +525,7 @@ func projectFlag(project bool) string {
 
 // displayHome shortens a path under home to ~/...
 func displayHome(p, home string) string {
-	if home != "" && (p == home || strings.HasPrefix(p, home+"/")) {
+	if home != "" && (p == home || strings.HasPrefix(p, home+string(filepath.Separator))) {
 		return "~" + strings.TrimPrefix(p, home)
 	}
 	return p

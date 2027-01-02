@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/runner"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
@@ -86,7 +87,7 @@ func Prepare() (*Env, error) {
 	e.Activity = filepath.Join(e.XDGState, paths.BinaryName, "activity.jsonl")
 	e.SkillDir = filepath.Join(e.ClaudeDir, "skills", Skill)
 	for _, d := range []string{e.Cwd, e.Cfg, e.XDGCache, filepath.Dir(e.Activity), filepath.Dir(e.SkillDir)} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		if err := osfile.MkdirPrivate(d); err != nil {
 			e.Remove()
 			return nil, err
 		}

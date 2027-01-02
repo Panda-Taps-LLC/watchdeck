@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/pricing"
 )
 
@@ -193,6 +194,7 @@ func TestRefusalKinds(t *testing.T) {
 }
 
 func TestRuleMatches(t *testing.T) {
+	ostest.PosixPaths(t)
 	root := t.TempDir()
 	at := "2026-12-27T10:00:00Z"
 	put(t, root, "-p", "s1",
@@ -330,7 +332,7 @@ func TestOddRows(t *testing.T) {
 }
 
 func TestUnreadableSessionIsReported(t *testing.T) {
-	if os.Getuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root reads everything")
 	}
 	root := t.TempDir()

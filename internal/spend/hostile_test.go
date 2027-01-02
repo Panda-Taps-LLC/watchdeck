@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/tally"
 )
 
@@ -59,7 +59,7 @@ func TestFoldRefusesSymlinkFIFOAndOutsideProjects(t *testing.T) {
 	must(os.Symlink(filepath.Join(outside, "s-2.jsonl"), e.session("-p", "s-4")))
 	must(os.Symlink(outside, filepath.Join(e.projects, "-linked")))
 	fifo := e.session("-p", "s-6")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+	if err := ostest.Mkfifo(fifo); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
 	must(os.Mkdir(e.session("-p", "s-7"), 0o700))
@@ -130,7 +130,9 @@ func TestFoldRefusesSymlinkFIFOAndOutsideProjects(t *testing.T) {
 	must(os.MkdirAll(sub, 0o700))
 	c.put(t, filepath.Join(outside, "agent-a1.jsonl"), asst(noon, "msg_out", modelA, use{in: 5, out: 999999}))
 	must(os.Symlink(filepath.Join(outside, "agent-a1.jsonl"), filepath.Join(sub, "agent-a1.jsonl")))
-	must(syscall.Mkfifo(filepath.Join(sub, "agent-a2.jsonl"), 0o600))
+	if err := ostest.Mkfifo(filepath.Join(sub, "agent-a2.jsonl")); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
 	must(os.Symlink(filepath.Join(outside), filepath.Join(sub, "model-calls")))
 	c.put(t, filepath.Join(outside, "calls.jsonl.record"), call(noon, "1", modelA, "req_out", use{in: 5, out: 999999}))
 	c.stamp(t, good)
@@ -153,7 +155,7 @@ func TestFoldSwappedFileIsNotFollowed(t *testing.T) {
 	c.put(t, path, asst(noon, "msg_1", modelA, use{in: 5, out: 100}))
 	for name, plant := range map[string]func(string) error{
 		"symlink": func(p string) error { return os.Symlink(outside, p) },
-		"fifo":    func(p string) error { return syscall.Mkfifo(p, 0o600) },
+		"fifo":    func(p string) error { return ostest.Mkfifo(p) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			planted := filepath.Join(e.root, "planted-"+name)

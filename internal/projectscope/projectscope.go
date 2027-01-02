@@ -60,7 +60,7 @@ func Display(p, home string) string {
 	if p == home {
 		return "~"
 	}
-	if rel, err := filepath.Rel(home, p); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+	if rel, err := filepath.Rel(home, p); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(filepath.ToSlash(rel), "../") {
 		return "~/" + filepath.ToSlash(rel)
 	}
 	return p
@@ -81,7 +81,7 @@ func Expand(v, home string) string {
 	if !ok || rest == "" {
 		return v
 	}
-	for _, seg := range strings.Split(rest, "/") {
+	for _, seg := range strings.Split(filepath.ToSlash(rest), "/") {
 		if seg == ".." {
 			return v
 		}
@@ -104,15 +104,21 @@ func Resolve(value, def, home string, known func() []string) (string, error) {
 	if !filepath.IsAbs(value) || filepath.Clean(value) != value || strings.ContainsRune(value, 0) {
 		return "", ErrUnknown
 	}
-	if def != "" && (value == filepath.Clean(def) || value == paths.ProjectRoot(def, home)) {
-		return value, nil
+	// What is returned is this machine's own spelling of the root, never the
+	// request's text, though the two are equal.
+	if def != "" {
+		for _, own := range []string{filepath.Clean(def), paths.ProjectRoot(def, home)} {
+			if own == value {
+				return own, nil
+			}
+		}
 	}
 	if known == nil {
 		return "", ErrUnknown
 	}
 	for _, k := range known() {
 		if k == value {
-			return value, nil
+			return k, nil
 		}
 	}
 	return "", ErrUnknown

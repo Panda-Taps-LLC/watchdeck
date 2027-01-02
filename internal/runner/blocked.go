@@ -17,6 +17,9 @@ func noBackend(goos string) string {
 	case "darwin":
 		return "/usr/bin/sandbox-exec, the macOS program that sandboxes skill scripts, was not found"
 	}
+	if goos == "windows" {
+		return "skill scripts are not sandboxed on Windows: it has no sandbox that watchdeck can use"
+	}
 	return "no sandbox backend on this machine (sandbox-exec on macOS, bwrap on Linux)"
 }
 

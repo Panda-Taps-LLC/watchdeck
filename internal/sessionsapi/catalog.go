@@ -522,7 +522,7 @@ func pathNameByte(c byte) bool {
 }
 
 func baseName(p string) string {
-	p = strings.TrimRight(p, "/")
+	p = strings.TrimRight(filepath.ToSlash(p), "/")
 	if p == "" {
 		return ""
 	}

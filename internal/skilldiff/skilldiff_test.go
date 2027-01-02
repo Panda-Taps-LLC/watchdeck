@@ -5,13 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/scan"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/skills"
 )
@@ -192,10 +194,10 @@ func TestBaselineRoundTrip(t *testing.T) {
 	if err != nil || !ok || !reflect.DeepEqual(got, b) {
 		t.Fatalf("read back: ok=%v err=%v\n got %+v\nwant %+v", ok, err, got, b)
 	}
-	if fi, err := os.Stat(Path(f.state, key)); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(Path(f.state, key)); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Errorf("baseline file mode: %v %v", fi, err)
 	}
-	if fi, err := os.Stat(filepath.Join(f.state, DirName)); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(filepath.Join(f.state, DirName)); err != nil || !ostest.ModeIs(fi, 0o700) {
 		t.Errorf("baselines dir mode: %v %v", fi, err)
 	}
 	entries, _ := os.ReadDir(filepath.Join(f.state, DirName))
@@ -567,12 +569,15 @@ func TestEveryEntryCounts(t *testing.T) {
 		f.remove("scripts/run.py")
 		f.link("scripts/run.py", "/elsewhere/run.py")
 		r := f.compare(old, manifest.Default())
-		want := []string{"M scripts/helper.py link -> /elsewhere/b.py", "A scripts/new.py link -> ../lib/c.py", "M scripts/run.py link -> /elsewhere/run.py (now a link)"}
+		want := []string{"M scripts/helper.py link -> " + filepath.FromSlash("/elsewhere/b.py"), "A scripts/new.py link -> " + filepath.FromSlash("../lib/c.py"), "M scripts/run.py link -> " + filepath.FromSlash("/elsewhere/run.py") + " (now a link)"}
 		if r.Status != Changed || !reflect.DeepEqual(fileTexts(r.Files), want) {
 			t.Errorf("links: status %q, files %q, want %q", r.Status, fileTexts(r.Files), want)
 		}
 	})
 	t.Run("executable bit", func(t *testing.T) {
+		if ostest.NoBits() {
+			t.Skip("no executable bit on this system")
+		}
 		f := newFixture(t)
 		old := f.accept()
 		if err := os.Chmod(filepath.Join(f.dir, "scripts", "run.py"), 0o700); err != nil {
@@ -586,7 +591,7 @@ func TestEveryEntryCounts(t *testing.T) {
 	t.Run("fifo", func(t *testing.T) {
 		f := newFixture(t)
 		old := f.accept()
-		if err := syscall.Mkfifo(filepath.Join(f.dir, "scripts", "pipe.sh"), 0o600); err != nil {
+		if err := ostest.Mkfifo(filepath.Join(f.dir, "scripts", "pipe.sh")); err != nil {
 			t.Skip("mkfifo:", err)
 		}
 		done := make(chan Result, 1)
@@ -812,6 +817,11 @@ func TestOutsideLinks(t *testing.T) {
 	f.link("scripts/sib.py", "../../tool-extra/x.py")
 	st := f.read()
 	wantOut := []string{"deep/a/b.py", "scripts/case.sh", "scripts/deep/q", "scripts/deep/r", "scripts/deep/s", "scripts/hook.sh", "scripts/l1", "scripts/l2", "scripts/lib", "scripts/root", "scripts/round.py", "scripts/sib.py", "scripts/up.py", "scripts/updir"}
+	if runtime.GOOS == "windows" {
+		// Windows takes the ".." out of an absolute target when the link is
+		// made, so this one does stay in the skill.
+		wantOut = slices.DeleteFunc(wantOut, func(s string) bool { return s == "scripts/round.py" })
+	}
 	if !reflect.DeepEqual(st.Outside, wantOut) {
 		t.Errorf("outside = %q, want %q", st.Outside, wantOut)
 	}
@@ -845,7 +855,7 @@ func TestOutsideLinks(t *testing.T) {
 			t.Errorf("result outside link %d = %+v, want %s with its target", i, l, wantOut[i])
 		}
 	}
-	if r.OutsideLinks[0] != (OutsideLink{"deep/a/b.py", "../../../b.py"}) {
+	if r.OutsideLinks[0] != (OutsideLink{"deep/a/b.py", filepath.FromSlash("../../../b.py")}) {
 		t.Errorf("first outside link = %+v", r.OutsideLinks[0])
 	}
 }

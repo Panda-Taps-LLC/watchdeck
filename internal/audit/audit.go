@@ -3,8 +3,10 @@ package audit
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -212,8 +214,7 @@ func buildRow(s skills.Skill, user, project manifest.Overrides, verbose bool) (R
 }
 
 func isNotExist(err error) bool {
-	s := err.Error()
-	return strings.Contains(s, "no such file") || strings.Contains(s, "not exist")
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func hasCap(caps []scan.Category, c scan.Category) bool {

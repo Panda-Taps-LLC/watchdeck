@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 )
 
@@ -84,7 +85,7 @@ func EnsureDir(p paths.Paths) error {
 	if dir == "" || !filepath.IsAbs(dir) {
 		return fmt.Errorf("uistate: the state dir %q is not absolute", dir)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return err
 	}
 	fi, err := os.Lstat(dir)
@@ -94,8 +95,8 @@ func EnsureDir(p paths.Paths) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("uistate: %s is not a directory", dir)
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return os.Chmod(dir, 0o700)
+	if !osfile.OwnerOnly(dir, fi) {
+		return osfile.MakePrivate(dir)
 	}
 	return nil
 }
@@ -103,7 +104,7 @@ func EnsureDir(p paths.Paths) error {
 // readSmall reads a regular file without following a symlink at its last
 // element, refusing anything over limit bytes.
 func readSmall(path string, limit int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|oNoFollow, 0)
+	f, err := osfile.OpenNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +146,7 @@ func writeAtomic(p paths.Paths, name string, b []byte) error {
 		werr = os.Chmod(tname, 0o600)
 	}
 	if werr == nil {
-		werr = os.Rename(tname, Path(p, name))
+		werr = osfile.Rename(tname, Path(p, name))
 	}
 	if werr != nil {
 		os.Remove(tname)
@@ -275,7 +276,7 @@ func LoadOrCreateToken(p paths.Paths) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f, err := os.OpenFile(Path(p, TokenFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL|oNoFollow, 0o600)
+	f, err := osfile.OpenNoFollow(Path(p, TokenFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return ReadToken(p) // another process created it first
 	}

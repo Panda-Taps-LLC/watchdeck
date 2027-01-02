@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/lifecycle"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 )
 
@@ -104,7 +105,7 @@ func TestLifecycleEventsFromCapture(t *testing.T) {
 	if _, err := os.Stat(f.env.ActivityPath); !os.IsNotExist(err) {
 		t.Fatal("lifecycle events wrote the activity log")
 	}
-	if fi, err := os.Stat(st.Log); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(st.Log); err != nil || !ostest.ModeIs(fi, 0o600) {
 		t.Fatalf("sessions.jsonl = %v, %v", fi, err)
 	}
 	_ = state

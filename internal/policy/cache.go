@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
@@ -178,10 +179,10 @@ func readCache(path string) (cacheDoc, bool) {
 // never read: the cache is rebuilt from the policy files.
 func cacheFileTrusted(path string) bool {
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o077 != 0 {
+	if err != nil || !fi.Mode().IsRegular() || !osfile.OwnerOnly(path, fi) {
 		return false
 	}
-	return ownedByMe(fi)
+	return osfile.Mine(path, fi)
 }
 
 // CacheMatchesFresh reports whether the cache at cachePath, read as the
@@ -209,7 +210,7 @@ func writeCache(path string, doc cacheDoc) {
 		return
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(dir); err != nil {
 		return
 	}
 	tmp, err := os.CreateTemp(dir, ".policy-cache-*.tmp")
@@ -219,7 +220,7 @@ func writeCache(path string, doc cacheDoc) {
 	name := tmp.Name()
 	_, werr := tmp.Write(b)
 	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Chmod(name, 0o600) != nil || os.Rename(name, path) != nil {
+	if werr != nil || cerr != nil || os.Chmod(name, 0o600) != nil || osfile.Rename(name, path) != nil {
 		_ = os.Remove(name)
 	}
 }

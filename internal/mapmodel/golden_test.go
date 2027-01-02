@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/golden/*.json")
@@ -16,6 +18,7 @@ var update = flag.Bool("update", false, "rewrite testdata/golden/*.json")
 // no activity records), both views, with and without hide-none, and
 // compares the JSON byte for byte.
 func TestGolden(t *testing.T) {
+	ostest.PosixPaths(t)
 	a, deny := loadA(t), loadDeny(t)
 	for _, tc := range []struct {
 		name string

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/uiproof"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/userconfig"
@@ -42,8 +43,8 @@ func perm(t *testing.T, p string) fs.FileMode {
 }
 
 func TestStateFile0600(t *testing.T) {
-	old := syscall.Umask(0)
-	defer syscall.Umask(old)
+	old := ostest.Umask(0)
+	defer ostest.Umask(old)
 	p := tempPaths(t)
 	if err := WriteState(p, State{PID: 42, Port: 4242, Mode: ModeAuto, Version: "test", Binary: "/x/watchdeck"}); err != nil {
 		t.Fatal(err)
@@ -324,7 +325,7 @@ func fakeBinary(t *testing.T) (bin, rec string) {
 }
 
 func killLater(t *testing.T, pid int) {
-	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { ostest.Kill(pid) })
 }
 
 // TestEnsureReturnsFast: Ensure is one flock attempt plus one fork/exec; it

@@ -17,10 +17,11 @@ import (
 	"errors"
 	"io"
 	"os"
-	"syscall"
 
 	"github.com/goccy/go-yaml/lexer"
 	"github.com/goccy/go-yaml/token"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 )
 
 // Caps for files the hook reads.
@@ -80,11 +81,11 @@ func ReadRegular(path string, max int64, nofollow bool) ([]byte, error) {
 func OpenRegular(path string) (*os.File, error) { return openRegular(path, false) }
 
 func openRegular(path string, nofollow bool) (*os.File, error) {
-	flag := os.O_RDONLY | syscall.O_NONBLOCK
+	open := os.OpenFile
 	if nofollow {
-		flag |= syscall.O_NOFOLLOW
+		open = osfile.OpenNoFollow
 	}
-	f, err := os.OpenFile(path, flag, 0)
+	f, err := open(path, os.O_RDONLY|osfile.NonBlock, 0)
 	if err != nil {
 		return nil, err
 	}

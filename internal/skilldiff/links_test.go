@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 // TestOutsideLinksSameDirAsGit (R1 b): a directory that is the .git the
@@ -23,34 +25,26 @@ func TestOutsideLinksSameDirAsGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Lstat(filepath.Join(real, "alias"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, ok := idOf(fi)
+	id, ok := osfile.ID(filepath.Join(real, "alias"))
 	if !ok {
 		t.Fatal("no file id")
 	}
 	// The walk keeps every .git it skips, nested ones too.
 	f.write(".git/HEAD", "ref: refs/heads/main\n")
 	f.write("node_modules/dep/.git/HEAD", "ref: refs/heads/main\n")
-	r := reader{real: real, st: State{Entries: map[string]Entry{}}, gits: map[fileID]bool{}}
+	r := reader{real: real, st: State{Entries: map[string]Entry{}}, gits: map[osfile.FileID]bool{}}
 	if err := r.walk(); err != nil {
 		t.Fatal(err)
 	}
 	for _, g := range []string{".git", "node_modules/dep/.git"} {
-		gi, err := os.Lstat(filepath.Join(real, filepath.FromSlash(g)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if gid, _ := idOf(gi); !r.gits[gid] || len(r.gits) != 2 {
+		if gid, _ := osfile.ID(filepath.Join(real, filepath.FromSlash(g))); !r.gits[gid] || len(r.gits) != 2 {
 			t.Errorf("the walk kept %d .git directories, not %s", len(r.gits), g)
 		}
 	}
 	for _, c := range []struct {
-		gits map[fileID]bool
+		gits map[osfile.FileID]bool
 		want bool
-	}{{nil, false}, {map[fileID]bool{id: true}, true}} {
+	}{{nil, false}, {map[osfile.FileID]bool{id: true}, true}} {
 		lc := linkCheck{real: real, gits: c.gits}
 		lc.setTrail(f.dir)
 		if got, err := lc.leaves("scripts/run.sh", "../alias/payload.sh"); err != nil || got != c.want {
@@ -83,7 +77,7 @@ func TestLinkStepsBound(t *testing.T) {
 // at (a directory without search permission) stops the lookup, and the link
 // is named, since diff cannot tell where it leads.
 func TestOutsideLinksUnreadablePart(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root looks into any directory")
 	}
 	f := newFixture(t)

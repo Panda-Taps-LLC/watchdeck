@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func writeFile(t *testing.T, p, content string) {
@@ -131,7 +133,7 @@ func TestDiscover(t *testing.T) {
 }
 
 func TestDiscoverDoesNotOpenFiles(t *testing.T) {
-	if os.Geteuid() == 0 {
+	if ostest.NoModes() {
 		t.Skip("root can read mode-000 files")
 	}
 	projects := filepath.Join(t.TempDir(), "projects")

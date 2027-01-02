@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestScriptsBasicFixture(t *testing.T) {
@@ -124,6 +127,10 @@ func TestScriptsHeuristics(t *testing.T) {
 		{Rel: "scripts/x.scpt", Lang: "applescript", InGlob: true},
 		{Rel: "tool.rb", Lang: "rb"},
 	}
+	if ostest.NoBits() { // only its mode says it is a script
+		want = slices.DeleteFunc(want, func(s Script) bool { return s.Rel == "scripts/execbit_noext" })
+	}
+
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Scripts mismatch\n got: %+v\nwant: %+v", got, want)
 	}

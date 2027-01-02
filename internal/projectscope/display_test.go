@@ -4,9 +4,12 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+
+	"github.com/Panda-Taps-LLC/watchdeck/internal/ostest"
 )
 
 func TestDisplayAndExpand(t *testing.T) {
+	ostest.PosixPaths(t)
 	home := "/Users/someone"
 	for in, want := range map[string]string{
 		"/Users/someone":           "~",

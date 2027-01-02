@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/manifest"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/profile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sandbox"
 )
@@ -183,7 +184,7 @@ func lookPathIn(name, pathVar string) (string, error) {
 			continue
 		}
 		p := filepath.Join(dir, name)
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+		if fi, err := os.Stat(p); err == nil && osfile.Executable(p, fi) {
 			return p, nil
 		}
 	}

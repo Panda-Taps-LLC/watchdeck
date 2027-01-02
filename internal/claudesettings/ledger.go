@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/safeio"
 )
 
@@ -82,7 +83,7 @@ func (l *Ledger) Save(stateDir string) error {
 		return err
 	}
 	b := buf.Bytes()
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	if err := osfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(stateDir, ".ledger-*.tmp") // created 0600
@@ -108,7 +109,7 @@ func (l *Ledger) Save(stateDir string) error {
 		os.Remove(name)
 		return err
 	}
-	if err := os.Rename(name, filepath.Join(stateDir, LedgerFile)); err != nil {
+	if err := osfile.Rename(name, filepath.Join(stateDir, LedgerFile)); err != nil {
 		os.Remove(name)
 		return err
 	}

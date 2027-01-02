@@ -20,6 +20,7 @@ import (
 
 	"github.com/Panda-Taps-LLC/watchdeck/internal/mapapi"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/notify"
+	"github.com/Panda-Taps-LLC/watchdeck/internal/osfile"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/paths"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/rulebook"
 	"github.com/Panda-Taps-LLC/watchdeck/internal/sessionsapi"
@@ -75,7 +76,7 @@ const (
 	lockRetry       = time.Second      // a Locked check by another process holds the lock for a moment
 	stateReassert   = 15 * time.Second // how often a server checks that ui.json still names it
 	detachedFDFlag  = "detached-fd"
-	detachedChildFD = 3 // the first of cmd.ExtraFiles
+	detachedChildFD = 3 // the lowest number the pipe can have (osfile.PassPipe)
 )
 
 func cmdUI(args []string, stdout, stderr io.Writer) int {
@@ -321,7 +322,12 @@ func serveUI(o serveOptions, stdout, stderr io.Writer) int {
 			return err == nil && on
 		},
 	}
+	readOnly := ""
+	if onWindows {
+		readOnly = windowsNote
+	}
 	srv, err := ui.New(ui.Options{
+		ReadOnly:      readOnly,
 		Paths:         hp,
 		Cwd:           cwd,
 		Environ:       o.env,
@@ -545,8 +551,7 @@ func uiDetach(stdout, stderr io.Writer, port, idle int, noTranscripts, open bool
 	}
 	defer r.Close()
 	args := []string{"ui", "--no-open",
-		"--idle", strconv.Itoa(idle),
-		"--" + detachedFDFlag, strconv.Itoa(detachedChildFD)}
+		"--idle", strconv.Itoa(idle)}
 	if port >= 0 {
 		args = append(args, "--port", strconv.Itoa(port))
 	}
@@ -554,8 +559,14 @@ func uiDetach(stdout, stderr io.Writer, port, idle int, noTranscripts, open bool
 		args = append(args, "--no-transcripts")
 	}
 	cmd := exec.Command(self, args...)
-	cmd.ExtraFiles = []*os.File{w} // fd 3 in the child
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = osfile.Detached()
+	fd, err := osfile.PassPipe(cmd, w)
+	if err != nil {
+		w.Close()
+		fmt.Fprintln(stderr, "watchdeck ui: start:", err)
+		return 1
+	}
+	cmd.Args = append(cmd.Args, "--"+detachedFDFlag, strconv.FormatUint(uint64(fd), 10))
 	// Stdin, Stdout and Stderr stay nil: the child gets /dev/null.
 	if err := cmd.Start(); err != nil {
 		w.Close()
@@ -565,7 +576,10 @@ func uiDetach(stdout, stderr io.Writer, port, idle int, noTranscripts, open bool
 	w.Close()
 	pid := cmd.Process.Pid
 
-	_ = r.SetReadDeadline(time.Now().Add(detachWait))
+	if r.SetReadDeadline(time.Now().Add(detachWait)) != nil {
+		// A pipe on Windows has no deadline: ending the child ends the read.
+		defer time.AfterFunc(detachWait, func() { _ = cmd.Process.Kill() }).Stop()
+	}
 	line, rerr := bufio.NewReader(r).ReadString('\n')
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "http://127.0.0.1:") {
@@ -597,8 +611,8 @@ func uiDetach(stdout, stderr io.Writer, port, idle int, noTranscripts, open bool
 	return 0
 }
 
-// openBrowser opens url with $BROWSER when set, else `open` (macOS) or
-// `xdg-open` (Linux). The opener's own output is discarded. An opener that
+// openBrowser opens url with $BROWSER when set, else `open` (macOS),
+// `xdg-open` (Linux) or the system's URL handler (Windows). The opener's own output is discarded. An opener that
 // has not returned within openerWait counts as a failure (the caller then
 // prints the URL); it is left running, never killed, since it may be the
 // browser itself.
@@ -610,11 +624,26 @@ func openBrowser(url string) error {
 			name = "open"
 		case "linux":
 			name = "xdg-open"
+		case "windows":
+			return openWindows(url)
 		default:
 			return fmt.Errorf("no opener on %s", runtime.GOOS)
 		}
 	}
-	cmd := exec.Command(name, url)
+	return runOpener(exec.Command(name, url))
+}
+
+// openWindows hands url to the default browser. rundll32 is named by its
+// full path, never looked up on PATH, and no shell reads the URL.
+func openWindows(url string) error {
+	root := os.Getenv("SystemRoot")
+	if !filepath.IsAbs(root) {
+		return errors.New("SystemRoot is not set")
+	}
+	return runOpener(exec.Command(filepath.Join(root, "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", url))
+}
+
+func runOpener(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -624,7 +653,7 @@ func openBrowser(url string) error {
 	case err := <-done:
 		return err
 	case <-time.After(openerWait):
-		return fmt.Errorf("%s did not return within %s", filepath.Base(name), openerWait)
+		return fmt.Errorf("%s did not return within %s", filepath.Base(cmd.Path), openerWait)
 	}
 }
 
