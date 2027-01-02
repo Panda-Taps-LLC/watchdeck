@@ -4,7 +4,7 @@
 # when that is on PATH, and runs `watchdeck setup`. No sudo.
 #
 # Usage: install.sh [--version vX.Y.Z] [--dir DIR] [--from DIR_OR_FILE_URL]
-#                   [--verify] [--no-setup] [--yes]
+#                   [--verify] [--no-setup] [--yes] [--app]
 #
 #   --version   release tag (default: latest, from the GitHub API)
 #   --dir       install directory (default: ~/.local/share/watchdeck/bin)
@@ -17,6 +17,10 @@
 #               installed when that check fails.
 #   --no-setup  install only; do not run `watchdeck setup`
 #   --yes       run `watchdeck setup --yes` (applies without asking)
+#   --app       macOS: install only the menu bar app, Watchdeck.app, in
+#               ~/Applications, and open it; the watchdeck program itself
+#               (from this script or Homebrew) is left as it is. With
+#               --no-setup it is not opened.
 #
 # Under `curl | sh` stdin is this script, so setup reads its answers from
 # /dev/tty; without a terminal (and without --yes) the installer only
@@ -39,7 +43,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 usage() {
 	cat <<'USAGE'
 Usage: install.sh [--version vX.Y.Z] [--dir DIR] [--from DIR_OR_FILE_URL]
-                  [--verify] [--no-setup] [--yes]
+                  [--verify] [--no-setup] [--yes] [--app]
   --version   release tag (default: latest)
   --dir       install directory (default: ~/.local/share/watchdeck/bin)
   --from      local directory or file:// base holding the archive and checksums.txt
@@ -47,6 +51,8 @@ Usage: install.sh [--version vX.Y.Z] [--dir DIR] [--from DIR_OR_FILE_URL]
               WATCHDECK_VERIFY=1 does the same; nothing is installed when it fails
   --no-setup  install only; do not run watchdeck setup
   --yes       run watchdeck setup --yes (no questions)
+  --app       macOS: install only the menu bar app in ~/Applications and open it;
+              the watchdeck program is left as it is
 Remove everything later with: watchdeck uninstall
 USAGE
 }
@@ -79,6 +85,26 @@ fetch() { # fetch <url-or-path> <dest>
 	esac
 }
 
+# install_app <unpacked Watchdeck.app>: puts it in ~/Applications in one
+# rename and opens it. A download by curl is not quarantined, so macOS opens
+# the app without asking, although it is not notarized.
+install_app() {
+	[ -x "$1/Contents/MacOS/Watchdeck" ] || die "no Watchdeck.app in $archive"
+	apps="$HOME/Applications"
+	mkdir -p "$apps"
+	# A copy that is open keeps running the old version: end it.
+	pkill -U "$(id -u)" -f "^$apps/Watchdeck.app/Contents/MacOS/Watchdeck" 2>/dev/null || true
+	rm -rf "$apps/.Watchdeck.app.new"
+	cp -R "$1" "$apps/.Watchdeck.app.new"
+	rm -rf "$apps/Watchdeck.app"
+	mv "$apps/.Watchdeck.app.new" "$apps/Watchdeck.app"
+	echo "Installed $apps/Watchdeck.app"
+	if [ -n "$setup" ]; then
+		open "$apps/Watchdeck.app" || echo "Open it from the Applications folder in your home folder"
+	fi
+	echo "To remove everything later: watchdeck uninstall"
+}
+
 main() {
 	set -eu
 	version=""
@@ -87,6 +113,7 @@ main() {
 	setup=1
 	yes=""
 	verify=""
+	app=""
 	[ "${WATCHDECK_VERIFY:-}" = "1" ] && verify=1
 
 	while [ $# -gt 0 ]; do
@@ -97,6 +124,7 @@ main() {
 		--verify) verify=1; shift ;;
 		--no-setup) setup=""; shift ;;
 		--yes) yes=1; shift ;;
+		--app) app=1; shift ;;
 		-h | --help) usage; exit 0 ;;
 		*) die "unknown argument: $1" ;;
 		esac
@@ -118,6 +146,11 @@ main() {
 	*) die "unsupported architecture: $(uname -m) (arm64 and amd64 only)" ;;
 	esac
 
+	if [ -n "$app" ]; then
+		[ "$os" = darwin ] || die "--app is for macOS only"
+		[ -n "${HOME:-}" ] || die "HOME is not set"
+	fi
+
 	tmp="$(mktemp -d "${TMPDIR:-/tmp}/watchdeck-install.XXXXXX")"
 	trap 'rm -rf "$tmp"' EXIT
 	trap 'exit 130' INT TERM
@@ -132,6 +165,7 @@ main() {
 	valid_version "$version" || die "version must look like v0.1.0 (letters, digits, dot, dash only), got: $version"
 	# goreleaser names archives with the version without the leading v.
 	archive="watchdeck_${version#v}_${os}_${arch}.tar.gz"
+	[ -z "$app" ] || archive="watchdeck-app_${version#v}_darwin_universal.tar.gz"
 
 	if [ -n "$from" ]; then
 		base="${from%/}"
@@ -207,6 +241,10 @@ main() {
 
 	mkdir "$tmp/x"
 	tar -xzf "$tmp/$archive" -C "$tmp/x" || die "could not unpack $archive"
+	if [ -n "$app" ]; then
+		install_app "$tmp/x/Watchdeck.app"
+		return 0
+	fi
 	bin="$(find "$tmp/x" -type f -name watchdeck | head -n 1)"
 	[ -n "$bin" ] || die "no watchdeck binary in $archive"
 

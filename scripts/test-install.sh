@@ -210,4 +210,38 @@ grep -q "checksum mismatch" "$tmp/out14" || { cat "$tmp/out14"; fail "no mismatc
 [ ! -e "$tmp/bin14" ] || fail "binary installed despite mismatch after verify"
 echo "$sum  $archive" >"$tmp/rel/checksums.txt"
 echo "ok: sha256 still checked after a passing verify"
+
+# 15. --app puts the menu bar app in ~/Applications and touches nothing else;
+# off macOS it refuses. --no-setup, so that nothing opens.
+appdir="$HOME/Applications/Watchdeck.app"
+apparchive="watchdeck-app_${ver}_darwin_universal.tar.gz"
+mkdir -p "$tmp/appstage/Watchdeck.app/Contents/MacOS"
+printf '#!/bin/sh\necho app %s\n' "$ver" >"$tmp/appstage/Watchdeck.app/Contents/MacOS/Watchdeck"
+chmod 0755 "$tmp/appstage/Watchdeck.app/Contents/MacOS/Watchdeck"
+tar -czf "$tmp/rel/$apparchive" -C "$tmp/appstage" Watchdeck.app
+if command -v sha256sum >/dev/null 2>&1; then
+	appsum="$(sha256sum "$tmp/rel/$apparchive" | awk '{print $1}')"
+else
+	appsum="$(shasum -a 256 "$tmp/rel/$apparchive" | awk '{print $1}')"
+fi
+echo "$appsum  $apparchive" >>"$tmp/rel/checksums.txt"
+if [ "$os" = darwin ]; then
+	mkdir -p "$appdir/Contents"
+	echo old >"$appdir/Contents/old"
+	sh "$root/scripts/install.sh" --app --no-setup --version "v$ver" --from "$tmp/rel" --dir "$tmp/bin15" >"$tmp/out15" 2>&1 || { cat "$tmp/out15"; fail "--app failed"; }
+	[ "$("$appdir/Contents/MacOS/Watchdeck")" = "app $ver" ] || fail "the app is not installed"
+	[ ! -e "$appdir/Contents/old" ] || fail "the old app was not replaced"
+	[ -z "$(ls -A "$HOME/Applications" | grep -v '^Watchdeck.app$')" ] || fail "--app left something else in ~/Applications"
+	[ ! -e "$tmp/bin15" ] || fail "--app installed the program too"
+	sed "s/^$appsum/0000000000000000000000000000000000000000000000000000000000000000/" "$tmp/rel/checksums.txt" >"$tmp/c.tmp"
+	mv "$tmp/c.tmp" "$tmp/rel/checksums.txt"
+	if sh "$root/scripts/install.sh" --app --no-setup --version "v$ver" --from "$tmp/rel" >"$tmp/out15b" 2>&1; then fail "tampered app accepted"; fi
+	grep -q "checksum mismatch for $apparchive" "$tmp/out15b" || { cat "$tmp/out15b"; fail "no mismatch message for the app"; }
+	echo "ok: --app installs only the Mac app"
+else
+	if sh "$root/scripts/install.sh" --app --no-setup --version "v$ver" --from "$tmp/rel" >"$tmp/out15" 2>&1; then fail "--app accepted off macOS"; fi
+	grep -q -- "--app is for macOS only" "$tmp/out15" || { cat "$tmp/out15"; fail "no macOS-only message"; }
+	[ ! -e "$appdir" ] || fail "--app installed off macOS"
+	echo "ok: --app refuses off macOS"
+fi
 echo "PASS"

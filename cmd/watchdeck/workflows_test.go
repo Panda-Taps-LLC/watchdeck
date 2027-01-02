@@ -272,3 +272,29 @@ func TestGoreleaserReproducibleFlags(t *testing.T) {
 		t.Error("builds must set CGO_ENABLED=0")
 	}
 }
+
+// TestReleaseShipsTheMacApp: the app's archive is built on a Mac for the tag,
+// reaches the signing job, and is in checksums.txt and among the release's
+// files, so that its signature is the release's.
+func TestReleaseShipsTheMacApp(t *testing.T) {
+	wf := repoFile(t, ".github", "workflows", "release.yml")
+	for _, want := range []string{
+		"  app:\n",
+		"runs-on: macos-latest",
+		`run: sh scripts/build-app.sh --version "${TAG#v}" --out "$RUNNER_TEMP/app"`,
+		"if-no-files-found: error",
+		"  goreleaser:\n    needs: app\n",
+		"path: app-dist",
+	} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("release.yml lacks %q", want)
+		}
+	}
+	cfg := repoFile(t, ".goreleaser.yaml")
+	if n := strings.Count(cfg, "  extra_files:\n    - glob: ./app-dist/*.tar.gz\n"); n != 2 {
+		t.Errorf(".goreleaser.yaml names the app's archive %d times, want 2 (checksum, release)", n)
+	}
+	if !strings.Contains(repoFile(t, ".gitignore"), "\n/app-dist/\n") {
+		t.Error("app-dist/ must be ignored: goreleaser refuses a dirty tree")
+	}
+}

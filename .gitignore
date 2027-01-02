@@ -18,3 +18,4 @@ scripts/walk/node_modules/
 
 # scripts/build-app.sh (the macOS app) and the release workflow
 /dist-app/
+/app-dist/

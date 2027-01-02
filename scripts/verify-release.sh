@@ -21,8 +21,10 @@
 # What it checks, one line per check, stopping at the first failure (exit 1):
 #   1. every file of the release is there: the four archives
 #      (watchdeck_<version>_<os>_<arch>.tar.gz for darwin/linux x arm64/amd64),
-#      their four .sbom.json, checksums.txt and checksums.txt.sigstore.json
-#      (an archive without the bundle is an unsigned draft);
+#      their four .sbom.json, from v0.7.0 on the macOS app
+#      (watchdeck-app_<version>_darwin_universal.tar.gz), checksums.txt and
+#      checksums.txt.sigstore.json (an archive without the bundle is an
+#      unsigned draft);
 #   2. the cosign block from SECURITY.md "Verify a release": the keyless
 #      bundle on checksums.txt, identity this repository's release workflow
 #      at the tag;
@@ -30,8 +32,9 @@
 #      attestation, signer workflow this repository's release workflow;
 #   4. the sha256 of every file checksums.txt lists, and that checksums.txt
 #      lists exactly the files above (nothing listed goes unverified);
-#   5. every archive unpacks and holds a watchdeck binary; the host's own
-#      archive runs `watchdeck version` and prints the version.
+#   5. every archive unpacks and holds a watchdeck binary (the app's holds
+#      Watchdeck.app); the host's own archive runs `watchdeck version` and
+#      prints the version.
 #
 # Needs: the GitHub CLI signed in (gh auth login) and cosign 3.x; sha256sum
 # or shasum; tar. Everything happens in one mktemp directory, removed on
@@ -148,6 +151,15 @@ main() {
 			listed="$listed $a $a.sbom.json"
 		done
 	done
+	# The macOS app, which releases before v0.7.0 do not have.
+	app=""
+	case "$version" in
+	0.[0-6].*) ;;
+	*)
+		app="watchdeck-app_${version}_darwin_universal.tar.gz"
+		listed="$listed $app"
+		;;
+	esac
 	all="$listed checksums.txt checksums.txt.sigstore.json"
 
 	tmp="$(mktemp -d "${TMPDIR:-/tmp}/watchdeck-verify.XXXXXX")"
@@ -216,7 +228,7 @@ main() {
 	echo "ok: cosign bundle verifies checksums.txt (identity release.yml@refs/tags/$tag)"
 
 	# 3. The gh block from SECURITY.md on every archive.
-	for a in $archives; do
+	for a in $archives $app; do
 		rc=0
 		gh attestation verify "$rel/$a" --repo "$REPO" \
 			--signer-workflow "$REPO/.github/workflows/release.yml" \
@@ -263,6 +275,15 @@ main() {
 		[ -f "$d/watchdeck" ] || die "no watchdeck binary at the top of $a"
 		echo "ok: unpacked $a (watchdeck binary present)"
 	done
+	if [ -n "$app" ]; then
+		mkdir "$tmp/x/app"
+		tar -xzf "$rel/$app" -C "$tmp/x/app" 2>"$tmp/tar.err" || die "could not unpack $app: $(first_line "$tmp/tar.err")"
+		[ -f "$tmp/x/app/Watchdeck.app/Contents/MacOS/Watchdeck" ] || die "no Watchdeck.app in $app"
+		if [ "$host_os" = darwin ]; then
+			codesign --verify --strict "$tmp/x/app/Watchdeck.app" 2>"$tmp/cs.err" || die "$app: $(first_line "$tmp/cs.err")"
+		fi
+		echo "ok: unpacked $app (Watchdeck.app present)"
+	fi
 	host="watchdeck_${version}_${host_os}_${host_arch}.tar.gz"
 	bin="$tmp/x/${host%.tar.gz}/watchdeck"
 	chmod 0755 "$bin"
@@ -283,7 +304,7 @@ main() {
 		echo "ok: kept checksums.txt and checksums.txt.sigstore.json in $keep"
 	fi
 
-	echo "PASS: $tag verified ($(echo $all | wc -w | tr -d ' ') files, cosign bundle, $(echo $archives | wc -w | tr -d ' ') attestations, $(echo $listed | wc -w | tr -d ' ') checksums)"
+	echo "PASS: $tag verified ($(echo $all | wc -w | tr -d ' ') files, cosign bundle, $(echo $archives $app | wc -w | tr -d ' ') attestations, $(echo $listed | wc -w | tr -d ' ') checksums)"
 }
 
 main "$@"

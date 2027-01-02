@@ -48,8 +48,9 @@ app="$tmp/x/Watchdeck.app"
 codesign --verify --strict "$app" || fail "the signature does not survive the archive"
 [ "$(lipo -archs "$app/Contents/MacOS/Watchdeck")" = "x86_64 arm64" ] || fail "not universal: $(lipo -archs "$app/Contents/MacOS/Watchdeck")"
 [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 9.9.9 ] || fail "wrong version in Info.plist"
-"$app/Contents/MacOS/Watchdeck" 2>"$tmp/app.err" &
-app_pid=$!
+# Through LaunchServices, as a double click does, so Gatekeeper is asked too.
+open -n --stderr "$tmp/app.err" --env HOME="$HOME" --env XDG_CONFIG_HOME="$XDG_CONFIG_HOME" --env XDG_STATE_HOME="$XDG_STATE_HOME" \
+	--env XDG_CACHE_HOME="$XDG_CACHE_HOME" --env CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" "$app" || fail "macOS did not open the app"
 n=0
 until "$bin" ui --counts | grep -q '"running":true'; do
 	n=$((n + 1))
@@ -57,9 +58,12 @@ until "$bin" ui --counts | grep -q '"running":true'; do
 	sleep 0.5
 done
 sleep 8
-kill -0 "$app_pid" 2>/dev/null || { cat "$tmp/app.err"; fail "the app exited"; }
+app_pid="$(pgrep -f "^$app/Contents/MacOS/Watchdeck" | head -n 1)"
+[ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null || { cat "$tmp/app.err"; fail "the app exited"; }
 if grep -q '#t=' "$tmp/app.err"; then fail "the app wrote the launch link to stderr"; fi
 screencapture -x "$out/screen.png" || echo "note: no screen picture"
+# TEMPORARY: the pictures, small, in the log
+for p in window screen; do echo "PIC $p"; sips -s format jpeg -s formatOptions 45 -Z 1100 "$out/$p.png" --out "$tmp/$p.jpg" >/dev/null; base64 -b 180 -i "$tmp/$p.jpg" | sed 's/^/PICDATA /'; done
 echo "app: $(du -sk "$app" | cut -f1) KB on disk, $(ps -o rss= -p "$app_pid" | tr -d ' ') KB resident with the window open"
 echo "ok: the built app runs"
 echo PASS
