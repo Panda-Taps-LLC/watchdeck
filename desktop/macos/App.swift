@@ -458,7 +458,7 @@ final class DashboardWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     /// none runs) and loads it, unless that same link is already loaded.
     private func load(force: Bool = false) {
         guard let bin = controller.locator.find() else {
-            show(problem: "The watchdeck program is not installed, or is somewhere this app does not look. The shield in the menu bar has both ways on.")
+            show(problem: "The watchdeck program is not installed, or is somewhere this app does not look. Use the shield in the menu bar to install it, or to choose where it is.")
             return
         }
         // --ensure first: a dashboard it starts has no idle exit.
