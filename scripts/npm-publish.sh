@@ -30,10 +30,6 @@ main() {
 		name="$(node -p 'require(process.argv[1]).name' "${p}package.json")"
 		version="$(node -p 'require(process.argv[1]).version' "${p}package.json")"
 		case "$version" in *-*) disttag=next ;; *) disttag=latest ;; esac
-		if [ -z "$publish" ]; then
-			(cd "$p" && npm publish --dry-run --access public --tag "$disttag") || die "dry run failed for $name"
-			continue
-		fi
 		if err="$(npm view "$name@$version" version 2>&1)"; then
 			# npm prints nothing when the package exists without this version
 			if [ -n "$err" ]; then
@@ -42,6 +38,10 @@ main() {
 			fi
 		else
 			case "$err" in *E404*) ;; *) die "could not ask npm about $name: $err" ;; esac
+		fi
+		if [ -z "$publish" ]; then
+			(cd "$p" && npm publish --dry-run --access public --tag "$disttag") || die "dry run failed for $name"
+			continue
 		fi
 		(cd "$p" && npm publish --access public --tag "$disttag") || die "$name was not published; fix it and run this again"
 		echo "published $name@$version"

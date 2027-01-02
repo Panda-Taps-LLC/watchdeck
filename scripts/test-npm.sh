@@ -7,8 +7,8 @@ set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/wd-npm-test.XXXXXX")"
 tmp="$(cd "$tmp" && pwd -P)"
-server=""
-trap '[ -z "$server" ] || kill "$server" 2>/dev/null; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT INT TERM
+servers=""
+trap '[ -z "$servers" ] || kill $servers 2>/dev/null; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT INT TERM
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -q -- "$1" "$2" || { cat "$2" >&2; fail "$3"; }; }
 
@@ -79,10 +79,13 @@ if grep -l '"scripts"' "$tmp"/pkgs/*/package.json; then fail "a package has scri
 for p in "$tmp"/pkgs/*/; do (cd "$tmp/tgz" && npm_config_cache="$tmp/pack-cache" npm pack --silent "$p" >/dev/null); done
 echo "ok 2: five packages hold the release's binaries"
 
-node "$root/packaging/npm/test-registry.mjs" "$tmp/tgz" "$tmp/port" "$tmp/requests" &
-server=$!
-i=0
-while [ ! -s "$tmp/port" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || fail "the test registry did not start"; sleep 0.1; done
+serve() { # serve <tarball-dir> <port-file> <request-log>
+	node "$root/packaging/npm/test-registry.mjs" "$1" "$2" "$3" &
+	servers="$servers $!"
+	i=0
+	while [ ! -s "$2" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || fail "the test registry did not start"; sleep 0.1; done
+}
+serve "$tmp/tgz" "$tmp/port" "$tmp/requests"
 export npm_config_registry="http://127.0.0.1:$(cat "$tmp/port")/"
 cd "$tmp/work"
 wd() { npx --yes watchdeck "$@"; }
@@ -156,16 +159,18 @@ if node -r "$tmp/sunos.js" "$tmp/omit/node_modules/watchdeck/bin/watchdeck.js" v
 has "no build for sunos-$cpu (only darwin-arm64, darwin-x64, linux-arm64, linux-x64)" "$tmp/o" "no list of platforms"
 echo "ok 9: missing and unsupported binaries are explained"
 
-# 10. npm-publish.sh without --publish sends nothing
-: >"$tmp/requests"
-sh "$root/scripts/npm-publish.sh" "$tmp/pkgs" >"$tmp/o" 2>&1 || { cat "$tmp/o"; fail "the dry run failed"; }
+# 10. npm-publish.sh without --publish sends nothing; versions already on the
+# registry are skipped. The first run asks a registry with no packages.
+mkdir "$tmp/none"
+serve "$tmp/none" "$tmp/port2" "$tmp/requests2"
+npm_config_registry="http://127.0.0.1:$(cat "$tmp/port2")/" sh "$root/scripts/npm-publish.sh" "$tmp/pkgs" >"$tmp/o" 2>&1 || { cat "$tmp/o"; fail "the dry run failed"; }
 has "Dry run only" "$tmp/o" "no dry run line"
-if grep -v '^GET' "$tmp/requests"; then fail "the dry run sent something"; fi
-# with --publish, versions already on the registry are skipped
+if grep '^skip: ' "$tmp/o"; then fail "the dry run skipped an unpublished version"; fi
+: >"$tmp/requests"
 sh "$root/scripts/npm-publish.sh" "$tmp/pkgs" --publish >"$tmp/o" 2>&1 || { cat "$tmp/o"; fail "the repeat run failed"; }
 [ "$(grep -c '^skip: ' "$tmp/o")" = 5 ] || { cat "$tmp/o"; fail "expected five skips"; }
 [ "$(tail -n 1 "$tmp/o")" = "skip: watchdeck@$ver is already on npm" ] || fail "the launcher is not last"
-if grep -v '^GET' "$tmp/requests"; then fail "a published version was sent again"; fi
+if grep -v '^GET' "$tmp/requests" "$tmp/requests2"; then fail "something was sent to a registry"; fi
 echo "ok 10: publishing is a dry run by default and can be repeated"
 
 echo PASS
