@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- npm packages, prepared and not yet on npm: once they are published, `npx watchdeck` prints the report without an install, and `npx watchdeck setup` puts the binary in `~/.local/share/watchdeck/bin` and sets it up. Each package holds the binary of the GitHub release, built only after the release's signature, attestations and checksums pass.
+
 ## [0.6.1] - 2026-12-31
 
 ### Added

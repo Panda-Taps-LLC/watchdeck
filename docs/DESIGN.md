@@ -3231,3 +3231,19 @@ The public installer, in a throwaway `HOME`, gave a binary that prints `watchdec
 - `watchdeck doctor --prove` on a real install.
 - `brew install` or `brew upgrade` with the new formula.
 - The installed plugin in an interactive session.
+
+## 35. The npm packages (2027-01-02; not published)
+
+`npx watchdeck` is meant as the first try for someone who has Node: one line, no install, a report. Five packages: `watchdeck`, a launcher (`packaging/npm/watchdeck/bin/watchdeck.js`), and one per platform under `@panda-taps-llc`, each holding one binary. npm installs the one whose `os` and `cpu` fit.
+
+- **The same bytes as the release.** `scripts/npm-release.sh` downloads the published release, runs `scripts/verify-release.sh` on those files (cosign bundle, attestation per archive, every sha256) and only then takes the binaries out. A release that fails builds nothing. The installer checks provenance only with `--verify`; here it is checked once, before publishing, and npm's own integrity check covers the way to the person.
+- **Why not download at run time.** A launcher that fetched from GitHub would need its own download, proxy and checksum code, and npm 12 no longer runs install scripts by default. With binaries in packages there is neither: no install script, no request by the launcher.
+- **No arguments.** Nothing installed: `report`, which needs no setup and writes nothing. Something installed: that binary with no arguments, which opens the dashboard.
+- **npm's cache is not a place to install from.** npm may clear it, and `setup`, `enforce install`, `service install` and `mcp wrap` record the binary's path. Only commands on a short list run from the package; every other command, known or not, first copies the binary to `~/.local/share/watchdeck/bin`, where `install.sh` puts it and `uninstall` removes it, with the same link in `~/.local/bin`. An older release there is replaced; a newer one or a developer's build is kept. A watchdeck from Homebrew is used as it is.
+- **PATH.** An installed watchdeck is looked for in fixed places only, not on PATH, which can name a project's own directories. The binary gets PATH without the `node_modules` entries npm adds.
+- **Global installs.** `npm install -g watchdeck` works, but then `watchdeck` on PATH is the launcher, and the plugin's hook would start Node on every event. The package's README offers npx only.
+- **Publishing** is by hand: the first time by the owner, later with the `npm` workflow, which holds no token and gets npm's provenance statement; the first version has none. A new platform is one line in `packaging/npm/targets.json`.
+
+**Verified how.** `scripts/test-npm.sh`, ten cases with the real `npx` against a registry on 127.0.0.1, run in CI on macOS and Linux: an unverified or changed release builds nothing (1), the binary is unchanged (2), the report writes nothing and only one platform's binary is fetched (3), the hooks name the copy and work with npm's cache gone (5), which copies are replaced (6), uninstall (8).
+
+Not tested: npm's own registry, the `npm` workflow, yarn, pnpm and bun.

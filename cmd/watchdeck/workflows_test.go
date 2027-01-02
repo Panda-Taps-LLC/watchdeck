@@ -166,6 +166,40 @@ func TestReleaseWorkflowPermissions(t *testing.T) {
 	}
 }
 
+// TestNpmWorkflowPublishesOnlyVerifiedReleases: started by hand, no stored
+// npm token, read-only on the repository, and the packages come from
+// scripts/npm-release.sh, which verifies the release first.
+func TestNpmWorkflowPublishesOnlyVerifiedReleases(t *testing.T) {
+	src := repoFile(t, ".github", "workflows", "npm.yml")
+	lines := strings.Split(src, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "permissions:") {
+			got := strings.Join(permissionLines(lines, i), "|")
+			if want := "attestations: read|contents: read|id-token: write"; got != want {
+				t.Errorf("npm.yml permissions = %q, want %q", got, want)
+			}
+		}
+	}
+	for _, want := range []string{
+		"on:\n  workflow_dispatch:\n",
+		"    environment: npm\n",
+		`run: sh scripts/npm-release.sh "$TAG" --out "$RUNNER_TEMP/npm"`,
+		`run: sh scripts/npm-publish.sh "$RUNNER_TEMP/npm" --publish`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("npm.yml lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"secrets.", "NODE_AUTH_TOKEN", "\n  push:", "\n  release:", "\n  schedule:"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("npm.yml contains %q", bad)
+		}
+	}
+	if !strings.Contains(repoFile(t, "scripts", "npm-release.sh"), `sh "$root/scripts/verify-release.sh" "$tag" --from "$from"`) {
+		t.Error("npm-release.sh no longer verifies the files it builds from")
+	}
+}
+
 func TestReleaseSignAndAttestGatedOnPublic(t *testing.T) {
 	src := repoFile(t, ".github", "workflows", "release.yml")
 	if !strings.Contains(src, `args: release --clean ${{ github.event.repository.visibility != 'public' && '--skip=sign' || '' }}`) {
