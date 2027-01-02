@@ -91,6 +91,18 @@ export const COPY = {
         unavailable: "Today's spend could not be counted.",
       },
     },
+    // What is left of the plan's limits (GET /api/limits), beside today's
+    // spend: only figures Claude Code reported, with their age. Rounded
+    // down, so it never promises more than is left.
+    limits: {
+      provider: { claude: "Claude plan" },
+      kind: { five_hour: "5-hour limit", seven_day: "weekly limit", spend_limit: "gateway spend limit" },
+      left: (name, pct) => `${name} ${pct <= 0 ? "none left" : pct < 1 ? "less than 1% left" : `${Math.floor(pct)}% left`}`,
+      resets: (at) => `, resets ${at}`,
+      wasReset: (name, at) => `${name} reset ${at}, not reported since`,
+      asOf: (ago) => `reported ${ago}`,
+      title: "As Claude Code last reported it on this machine. Use elsewhere since then is not counted yet.",
+    },
     // Skills that differ from what was accepted (GET /api/skill-changes);
     // the section shows only when there is one.
     changesHeading: "Skill changes",

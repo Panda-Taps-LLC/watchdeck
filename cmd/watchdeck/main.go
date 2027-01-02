@@ -115,6 +115,8 @@ func dispatch(name string, args []string, stdout, stderr io.Writer) (code int, o
 		return cmdSessions(args, stdout, stderr), true
 	case "report":
 		return cmdReport(args, stdout, stderr), true
+	case "limits":
+		return cmdLimits(args, os.Stdin, stdout, stderr), true
 	case "allow":
 		return cmdAllow(args), true
 	case "diff":

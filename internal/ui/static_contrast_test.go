@@ -105,6 +105,7 @@ func TestThemeContrastPairs(t *testing.T) {
 		{"--cv-dim", "--cv-panel", 4.6},
 		{"--muted", "--surface", 4.6},
 		{"--muted", "--bg", 4.6},
+		{"--tag-net-fg", "--bg", 4.6}, // a plan limit that is nearly used up, on Home
 	}
 	for name, blocks := range themes {
 		for _, p := range pairs {

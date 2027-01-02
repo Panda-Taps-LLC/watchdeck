@@ -12,6 +12,7 @@ The README is the short version. This is everything else: the full install and u
 - [Allow for a while](#allow-for-a-while)
 - [Rule stats and trying a call](#rule-stats-and-trying-a-call)
 - [Tokens and cost](#tokens-and-cost)
+- [Plan limits](#plan-limits)
 - [Notifications](#notifications)
 - [Budgets](#budgets)
 - [When a skill changes](#when-a-skill-changes)
@@ -114,6 +115,7 @@ The dashboard has three tabs, Home, Sessions and Rules, and a Settings gear. The
 **Home** opens with one sentence: watchdeck is not installed yet (with Turn it on), is watching but not enforcing (with a link to Settings), or is watching N live sessions and M things need you. Below it:
 
 - **Needs you** lists what happened since install that you may want to act on: auto-mode denials, watchdeck's own asks and blocks, sandbox refusals, skills asking for more than you granted, and secrets seen in a transcript ([Leak watch](#leak-watch)). Each item is one sentence ("Claude Code's auto check stopped Bash · curl in api.") with who decided, when and why under it, and one button that names the default choice ("Keep stopping it…", "Ask me next time…", "Let it through…", "Block reading it…", "Acknowledge…") and opens its decision sheet. The sheet has three popups: For (Always, or This session and An hour for an item only watchdeck's own rules stopped, [Allow for a while](#allow-for-a-while)), Rule (each rule that would fix it, one of them "by every route") and Where (Everywhere, or Only in the project the call happened in, when that project is a git checkout); it names the file it writes and its backup, and its one filled button writes. "Just acknowledge" closes the item and "Don't show this again" also hides everything like it. Each comes with Undo for a few seconds. Items that are the same thing (the same kind, subject and reason) share one row, the newest, which ends "3 times" and names the number of projects when there is more than one (added in v0.4.0). A leak and a spend budget item always have a row of their own. The sheet of a shared row says how many are open and names up to three of their projects (two projects with the same folder name are told apart by their parent folders, "work/api and oss/api"). Its lesser button "Acknowledge all 3" closes the ones that row showed, together, with one Undo; the same thing happening again later, or showing up only after you opened the page, is listed again. The filled button, the one Enter presses, still answers the newest item alone, and the rest stays on the list at once as a row one smaller. The count beside the heading stays the number of items. `watchdeck inbox` is the same list in the terminal, one line per item.
+- **Plan limits**, on a line under that sentence, say what is left of your Claude plan's limits ([Plan limits](#plan-limits)). The line shows only when Claude Code has reported them.
 - **Skill changes** shows only when a skill differs from the version you accepted ([When a skill changes](#when-a-skill-changes)).
 - **Live now** has a card per live session with its last denial or last call.
 - **Recent decisions** lists the latest asks, blocks, rewrites and refusals; each opens that call in the session's timeline.
@@ -336,6 +338,29 @@ Added in v0.5.0. `watchdeck report` prints what Claude Code did on this machine 
 
 Details, tests and limits: [`DESIGN.md`](DESIGN.md), section 25; `--copy` is in section 28.
 
+## Plan limits
+
+Home, `watchdeck status` and `watchdeck limits` show how much of your Claude plan's 5-hour and weekly limits is left and when each one resets. Behind a Claude apps gateway with a spend limit, they show that limit.
+
+The figures are Claude Code's own. It gets them with each answer and hands them to its plugins and to status line commands; watchdeck keeps the last ones. It asks no service for them and reads no login.
+
+**With the plugin** there is nothing to set up. **Without it**, and if you have a status line script of your own, pass on the JSON the script reads:
+
+```sh
+input=$(cat)
+echo "$input" | watchdeck limits record
+```
+
+`record` prints nothing when it works, and keeps only the percentages and reset times. watchdeck does not set or change your status line.
+
+- **The figures have an age,** shown beside them. Use on another computer or on claude.ai since then is not in them until Claude Code gets its next answer here.
+- **A limit that has reset shows no figure** until Claude Code reports again. watchdeck never fills in a guess. Percentages are rounded down.
+- **Nothing shows with an API key:** Claude Code reports these limits for a Claude subscription or a gateway with a spend limit, and only after a session's first answer.
+- **Several accounts on one machine** share one line: it shows the newest report, whichever account it came from.
+- **Codex limits** are not read.
+
+Details: [`DESIGN.md`](DESIGN.md), section 35.
+
 ## Notifications
 
 watchdeck can show a desktop notification when something new lands in Needs you. It is off until you turn it on: `watchdeck setup` asks, and Settings has a switch.
@@ -462,7 +487,7 @@ What to know before relying on it:
 |---|---|
 | `watchdeck` | On a terminal, open the dashboard in the browser, starting it in the background when it is not running (the same as `ui --ensure --open`). Without a terminal it prints the usage and exits 3. |
 | `setup [--yes] [--project] [--file PATH] [--plugin] [--exclusion-only]` | First run: sandbox self-test, a short skill summary, the recommended rules (a No is remembered), then the hooks (or, with the plugin active, only the sandbox exclusion). Confirms each write; without a terminal or `--yes` it prints the plan and exits 1. |
-| `status [--json] [--plugin] [--exit-zero]` | One screen: protected, partly protected or not protected (from your user settings; with the plugin, the sandbox exclusion is enough), live and idle sessions, how many items need you, whether the dashboard is running, the spend budget when one is set, and the `doctor` checks with one line per warning or failure. Exits 1 when a check fails unless `--exit-zero`. |
+| `status [--json] [--plugin] [--exit-zero]` | One screen: protected, partly protected or not protected (from your user settings; with the plugin, the sandbox exclusion is enough), live and idle sessions, how many items need you, whether the dashboard is running, the spend budget when one is set, what is left of your plan's limits when Claude Code has reported it, and the `doctor` checks with one line per warning or failure. Exits 1 when a check fails unless `--exit-zero`. |
 | `rules list\|explain\|add\|remove\|set\|shadow\|recommended\|reconcile\|grant` | See [Rules](#rules). `rules budget …` sets the spend budget; see [Budgets](#budgets). |
 | `doctor [--json] [--plugin] [--exit-zero] [--prove]` | Check the install: binary, hooks missing or registered twice, sandbox exclusion, last hook seen, live and idle sessions, sandbox self-test. `--prove` also runs the hook your user-scope settings register (a project's settings are read, never run) against a built-in canary in a throwaway HOME: it must rewrite the canary's script to `watchdeck run`, the run must be denied the network by the sandbox, a Read of `~/.ssh/id_fake` must be denied by a rule raised to deny in the throwaway policy, and shadow mode must be off. Exits 1 on any failure. |
 | `uninstall [--yes] [--purge] [--keep-binary] [--project] [--dry-run]` | Remove everything watchdeck added, in a safe order, after one confirm: dashboard, login service, MCP wraps, hooks and exclusion, autostart, then the installer's binary. `--purge` also deletes the config, state and cache dirs, but keeps the state dir when a rule watchdeck added could not be removed. |
@@ -483,6 +508,7 @@ What to know before relying on it:
 | `service install\|uninstall\|status [--dry-run] [--yes]` | Run the dashboard as a login service: a LaunchAgent on macOS, a systemd `--user` unit on Linux. Restarted only after a failure. Confirms first. |
 | `activity [--json] [--summary] [--session ID] [--since RFC3339] [--kinds K,...] [--after N] [--tail N] [--limit N]` | Show the activity log: decisions, runs, Skill invocations, auto-mode denials, spend budget warnings and stops (`--kinds budget`). |
 | `sessions [--project P] [--since D] [--state live\|idle\|ended\|unknown] [--denials] [--search Q] [--limit N] [--json]` | List Claude Code sessions of every project from the session index; `--state` and `--denials` filter by lifecycle state and denials (and add both to each row); `--search` is full text. `index sessions [--rebuild\|--purge]` manages the index. |
+| `limits [--json]`, `limits record` | What is left of your Claude plan's limits and when they reset; `record` stores what a status line script is given. See [Plan limits](#plan-limits). |
 | `paths [--json]` | Print every file and directory watchdeck reads or writes. |
 | `mcp wrap <name> [--network …] [--caches] [--dry-run] [--yes]`, `mcp unwrap <name>`, `mcp status` | Experimental: start a user-scope stdio MCP server under `run --subject mcp:<name> --` (see [Sandboxing MCP servers](#sandboxing-mcp-servers-experimental)). |
 | `policy check` | Validate `overrides.yaml` and the project `.watchdeck.yaml`, list the project entries that are ignored, and lint the gates (a domain without its `*.` twin, a regex that does not compile). Exits 1 when a file is invalid. |

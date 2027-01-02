@@ -20,6 +20,11 @@ export type Live = {
   refreshQueued: boolean
   firstLoad: boolean
   requestsLoading: boolean
+  /** When the plan limits were last looked at, and what the program was last given. */
+  limitsAt: number
+  limitsSent: string
+  /** The program has no `limits record`: it is not asked again. */
+  limitsOff: boolean
 }
 
 export const live: Live = {
@@ -29,6 +34,9 @@ export const live: Live = {
   refreshQueued: false,
   firstLoad: true,
   requestsLoading: false,
+  limitsAt: 0,
+  limitsSent: '',
+  limitsOff: false,
 }
 
 /** Whether a call's outcome is one the band and the toast announce. */

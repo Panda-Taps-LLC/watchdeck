@@ -7,6 +7,8 @@
 //      "Turn it on" button that installs into the user settings through
 //      write.js (GET /api/enforce for the confirmation) when nothing of
 //      watchdeck's is there yet, else a link to Settings (canInstall).
+//      Under it, what is left of the plan's limits (GET /api/limits), only
+//      while Claude Code has reported a figure that still holds.
 //      Skill changes follows it, only when a skill differs from what was
 //      accepted (GET /api/skill-changes, on mount and once a minute).
 //   2. Needs you: GET /api/needs items, one cell of rows. A row is one
@@ -56,10 +58,13 @@ const CHANGES_MS = 60000;
 const CHANGES_SHOWN = 3;
 const LIVE_LIMIT = 12;
 const RECENT_LIMIT = 12;
+const LOW_PERCENT = 10; // a plan limit with this much left or less stands out
 const NEEDS = "/api/needs";
 // Today's figure (Plan 11). Without ?nonce=1: a poll never takes one of the
 // budget writes' confirmations, so it cannot evict the Rules page's.
 const BUDGET = "/api/budget";
+// What is left of the plan's limits, as Claude Code last reported it.
+const LIMITS = "/api/limits";
 
 // A recent row's outcome as a small coloured dot (decoration; the row's
 // text carries the meaning).
@@ -165,6 +170,14 @@ function whatOf(it) {
   return it.kind === "budget" ? N.budget.what : it.what;
 }
 
+/** resetTime(ts): a local time of day, with the weekday and date when it is not today. */
+function resetTime(ts) {
+  const d = new Date(ts);
+  const time = { hour: "numeric", minute: "2-digit" };
+  if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString([], time);
+  return d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", ...time });
+}
+
 function has(obj, k) {
   return !!obj && Object.prototype.hasOwnProperty.call(obj, k);
 }
@@ -178,7 +191,7 @@ function homePage() {
   let installing = false;
   let sheet = null; // the open decision sheet: {finish}
   const n = {}; // nodes
-  const seq = { changes: 0, needs: 0, live: 0, recent: 0, budget: 0 };
+  const seq = { changes: 0, needs: 0, live: 0, recent: 0, budget: 0, limits: 0 };
   const data = {
     needs: null, // GET /api/needs body
     needsError: null,
@@ -191,6 +204,7 @@ function homePage() {
     changed: [], // skills that differ from what was accepted, worst first (GET /api/skill-changes)
     recommended: 0, // recommended rules not installed and not declined
     budget: null, // GET /api/budget body (today's figure), or null
+    limits: [], // GET /api/limits: one entry per provider
     busy: new Set(), // item ids with a write in flight
     leaving: new Set(), // item ids fading out
   };
@@ -277,6 +291,21 @@ function homePage() {
     renderToday();
   }
 
+  /** loadLimits(): the plan limits; a failure shows none (they are extra). */
+  async function loadLimits() {
+    const my = ++seq.limits;
+    let limits = [];
+    try {
+      const body = await api.get(LIMITS);
+      limits = (body && body.limits) || [];
+    } catch (_) {
+      // nothing to show
+    }
+    if (!root || my !== seq.limits) return;
+    data.limits = limits;
+    renderLimits();
+  }
+
   /** loadChanges(): the changed skills; a failure keeps what is shown (the section is extra). */
   async function loadChanges() {
     const my = ++seq.changes;
@@ -337,6 +366,7 @@ function homePage() {
     loadLive();
     loadRecent();
     loadBudget();
+    loadLimits();
   }
 
   /** nudge(fn): run fn once 300 ms after the last nudge; every function nudged meanwhile runs. */
@@ -975,6 +1005,32 @@ function homePage() {
   }
 
   /**
+   * renderLimits(): a line per provider: what is left of each limit, when it
+   * resets, and how old the figures are. Nothing when none has a figure.
+   */
+  function renderLimits() {
+    if (!n.limits) return;
+    const L = C.limits;
+    const lines = data.limits
+      .filter((l) => l.windows.some((w) => w.left_percent !== null))
+      .map((l) =>
+        h(
+          "div",
+          { class: "home-limit", title: L.title },
+          h("span", null, has(L.provider, l.provider) ? L.provider[l.provider] : l.provider),
+          l.windows.map((w) => {
+            const at = resetTime(w.resets_at);
+            const name = has(L.kind, w.kind) ? L.kind[w.kind] : w.kind;
+            if (w.left_percent === null) return h("span", { class: "home-limit-part muted" }, L.wasReset(name, at));
+            return h("span", { class: "home-limit-part" }, h("span", { class: w.left_percent <= LOW_PERCENT ? "home-limit-low" : "" }, L.left(name, w.left_percent)), L.resets(at));
+          }),
+          h("span", { class: "home-limit-part muted" }, L.asOf(fmt.ago(l.as_of))),
+        ),
+      );
+    replace(n.limits, lines);
+  }
+
+  /**
    * needRow(row): one sentence, one muted line, one button that opens the
    * sheet. A row of several like items (needRows) shows its newest, says
    * how many there are on the muted line and in its button's name, and
@@ -1131,6 +1187,7 @@ function homePage() {
   function build() {
     n.sentence = h("div", { class: "row home-lead", "aria-live": "polite" });
     n.today = h("span", { class: "home-today" }); // kept across renderSentence's rebuilds
+    n.limits = h("div", { class: "home-limits" }); // outside the live region: its age changes at every poll
     n.changesBody = h("div", { class: "home-body" });
     n.changes = section("home-changes-h", C.changesHeading, null, n.changesBody);
     n.changes.hidden = true;
@@ -1141,7 +1198,7 @@ function homePage() {
     n.recentBody = h("div", { class: "home-body" });
     replace(
       root,
-      h("div", { class: "page-head" }, h("h1", { class: "sr" }, C.heading), n.sentence),
+      h("div", { class: "page-head" }, h("h1", { class: "sr" }, C.heading), n.sentence, n.limits),
       n.changes,
       section("home-needs-h", [C.needsHeading, " ", n.needsCount], [h("span", { class: "grow" }), n.needsLink], n.needsBody),
       section("home-live-h", C.liveHeading, null, n.liveBody),
@@ -1151,6 +1208,7 @@ function homePage() {
     if (n.needsHead) n.needsHead.setAttribute("tabindex", "-1"); // focus lands here when the Undo toast closes
     renderSentence();
     renderToday();
+    renderLimits();
     renderNeeds();
     renderLive();
     renderRecent();

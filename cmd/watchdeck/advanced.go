@@ -27,6 +27,9 @@ const advancedUsage = `usage: watchdeck advanced <command> [args]
              (--rebuild, --purge) the session index
   sessions   list every project's Claude Code sessions (--project, --since,
              --search full text, --json)
+  limits     how much of your Claude plan's limits is left and when they reset, as
+             Claude Code last reported it (--json); "limits record" stores what a
+             status line script is given
   service    install | uninstall | status of the dashboard as a login service
              (launchd on macOS, systemd --user on Linux; --dry-run)
   mcp        experimental: wrap | unwrap | status of user-scope stdio MCP

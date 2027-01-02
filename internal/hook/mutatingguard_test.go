@@ -30,6 +30,8 @@ func TestModelTypedMutatingCommandsAsk(t *testing.T) {
 		{"watchdeck allow web --network all --for 1h", "allow"},
 		{"watchdeck rules add --block --command 'rm' --yes", "rules"},
 		{"watchdeck inbox resolve 0123456789abcdef undo --yes", "inbox"},
+		{"watchdeck limits record", "limits"},
+		{"echo x | watchdeck limits record", "limits"},
 		{"watchdeck setup --yes", "setup"},
 		// diff --accept records a changed skill as accepted: a model that
 		// could type it would hide an update from the person. diff is not
@@ -185,6 +187,8 @@ func TestModelTypedReadOnlyCommandsPass(t *testing.T) {
 	f := newFx(t)
 	for _, cmd := range []string{
 		"watchdeck status",
+		"watchdeck limits",
+		"watchdeck limits --json",
 		"watchdeck doctor --json",
 		"watchdeck report",
 		"watchdeck report --days 7 --share",

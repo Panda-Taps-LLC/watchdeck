@@ -245,6 +245,9 @@ func readOnlySub(sub string, rest []string) bool {
 			return budgetWords(rest) == budgetShow
 		}
 		return next == "shadow" && (len(rest) < 2 || startsCommand(rest[1]))
+	case "limits":
+		// shows the plan limits; `limits record` stores what it is given
+		return next == "" || strings.HasPrefix(next, "-")
 	case "mcp":
 		return next == "status"
 	case "policy":
