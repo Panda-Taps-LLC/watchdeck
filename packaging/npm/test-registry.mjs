@@ -23,12 +23,12 @@ for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".tgz"))) {
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split("?")[0]);
   fs.appendFileSync(log, `${req.method} ${url}\n`);
-  const send = (code, body) => {
-    res.writeHead(code);
+  const send = (code, body, type = "application/json") => {
+    res.writeHead(code, { "Content-Type": type, "X-Content-Type-Options": "nosniff" });
     res.end(body);
   };
   if (req.method !== "GET") return send(405, "{}");
-  if (tarballs.has(url)) return send(200, tarballs.get(url));
+  if (tarballs.has(url)) return send(200, tarballs.get(url), "application/octet-stream");
   const p = packages.get(url.slice(1));
   if (!p) return send(404, '{"error":"Not found"}');
   const tarball = `http://127.0.0.1:${server.address().port}/-/${p.file}`;
