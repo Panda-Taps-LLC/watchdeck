@@ -17,7 +17,7 @@ func TestInstallExclusionAndPlan(t *testing.T) {
 		t.Fatalf("exclusion plan = %v, %v", plan, err)
 	}
 	full, err := Plan(path, "/opt/sp/watchdeck", false)
-	if err != nil || len(full) != HookCount+1 {
+	if err != nil || len(full) != HookCount+WaitHookCount+1 {
 		t.Fatalf("full plan = %v, %v", full, err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != orig {

@@ -17,8 +17,9 @@ const enforceUsage = `usage: watchdeck enforce <install|uninstall|status> [--pro
 
   install     register the six hooks (PreToolUse Bash, PreToolUse Skill,
               PermissionDenied on every tool, and SessionStart, SessionEnd,
-              UserPromptSubmit for the session lifecycle) and the sandbox
-              exclusion
+              UserPromptSubmit for the session lifecycle), the four that say
+              a session waits on you (PermissionRequest, Notification for a
+              permission prompt, Stop, StopFailure) and the sandbox exclusion
   uninstall   remove exactly what install added
   status      show which of the hooks and the exclusion are present
 
@@ -128,6 +129,7 @@ func cmdEnforce(args []string) int {
 		line("hook (SessionStart)", st.StartHook)
 		line("hook (SessionEnd)", st.EndHook)
 		line("hook (UserPromptSubmit)", st.PromptHook)
+		line("hooks (sessions waiting)", st.WaitHooks)
 		line("sandbox exclusion", st.Excluded)
 		line("claude sandbox enabled", st.SandboxEnabled)
 		if st.Complete {

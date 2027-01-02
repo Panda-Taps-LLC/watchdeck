@@ -81,6 +81,10 @@ type Options struct {
 	// activity log off.
 	Leaks func(since time.Time) []rulebook.Leak
 
+	// Waiting, when set, counts the sessions that wait for the person
+	// (sessionsapi.Catalog.Waiting). nil: read from the lifecycle store.
+	Waiting func() int
+
 	// Notify, when set, is offered the open inbox items as they change
 	// (notify.go, DESIGN section 19); cmd/watchdeck builds it with the
 	// platform's notifier and ui.notify as its switch. NotifyEvery is the

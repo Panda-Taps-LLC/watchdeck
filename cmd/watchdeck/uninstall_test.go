@@ -251,7 +251,7 @@ func TestUninstallBinary(t *testing.T) {
 			t.Error("~/.local/bin link survived")
 		}
 		s := out.String()
-		if h, b := strings.Index(s, "removed 7 entries"), strings.Index(s, "deleted the binary"); h < 0 || b < 0 || b < h {
+		if h, b := strings.Index(s, "removed 11 entries"), strings.Index(s, "deleted the binary"); h < 0 || b < 0 || b < h {
 			t.Errorf("the binary must go after the hooks:\n%s", s)
 		}
 		if st, _ := settings.Inspect(path); st.Count() != 0 {

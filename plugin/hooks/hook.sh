@@ -1,6 +1,7 @@
 #!/bin/sh
 # Locate the watchdeck binary and hand it the hook JSON on stdin
-# (PreToolUse, PermissionDenied, SessionStart, SessionEnd, UserPromptSubmit).
+# (PreToolUse, PermissionDenied, SessionStart, SessionEnd, UserPromptSubmit,
+# PermissionRequest, Notification, Stop, StopFailure).
 # Missing binary → exit 0 with no output, so Bash is never blocked by an
 # incomplete install. The binary itself decides allow/ask/rewrite.
 #

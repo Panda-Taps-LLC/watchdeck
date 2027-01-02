@@ -108,7 +108,7 @@ func TestEnforceNonceOneUse(t *testing.T) {
 	}
 	var res enforceResultView
 	decode(t, b, &res)
-	if res.Change == nil || len(res.Change.Added) != settings.HookCount+2 || res.Change.Removed == nil || len(res.Change.Removed) != 0 {
+	if res.Change == nil || len(res.Change.Added) != settings.HookCount+settings.WaitHookCount+2 || res.Change.Removed == nil || len(res.Change.Removed) != 0 {
 		t.Fatalf("install change = %s", b)
 	}
 	if !strings.HasPrefix(res.Change.Backup, user+".bak-") {
@@ -171,7 +171,7 @@ func TestEnforceNonceOneUse(t *testing.T) {
 		t.Fatalf("uninstall with a nonce that only saw bad requests = %d %s", code, b)
 	}
 	decode(t, b, &res)
-	if len(res.Change.Removed) != settings.HookCount+2 || res.Status["complete"] != false || res.Status["hookInstalled"] != false {
+	if len(res.Change.Removed) != settings.HookCount+settings.WaitHookCount+2 || res.Status["complete"] != false || res.Status["hookInstalled"] != false {
 		t.Fatalf("uninstall = %s", b)
 	}
 	if got, err := os.ReadFile(user); err != nil || strings.TrimSpace(string(got)) != "{}" {
@@ -290,7 +290,7 @@ func TestEnforceProjectNote(t *testing.T) {
 	}
 	var res enforceResultView
 	decode(t, b, &res)
-	if res.Change.Backup != "" || len(res.Change.Added) != settings.HookCount+2 || res.Status["complete"] != true {
+	if res.Change.Backup != "" || len(res.Change.Added) != settings.HookCount+settings.WaitHookCount+2 || res.Status["complete"] != true {
 		t.Fatalf("project install = %s", b)
 	}
 	if _, err := os.Stat(project); err != nil {

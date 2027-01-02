@@ -25,13 +25,14 @@ const NUDGE_DEBOUNCE_MS = 400;
 const FILTER_KEY = "watchdeck.sessions.filters.v1";
 const STATES = [
   ["", C.states.any],
+  ["waiting", C.states.waiting],
   ["live", C.states.live],
   ["idle", C.states.idle],
   ["ended", C.states.ended],
   ["unknown", C.states.unknown],
 ];
 const STATE_WORD = C.stateWord;
-const STATE_LIGHT = { live: "ok", idle: "ask", ended: "off", unknown: "off" };
+const STATE_LIGHT = { waiting: "ask", live: "ok", idle: "ask", ended: "off", unknown: "off" };
 
 function flowHash(id) {
   return "#/sessions/" + encodeURIComponent(id);
@@ -112,9 +113,15 @@ function denyCount(count, d, short) {
   );
 }
 
+/** waitText(w): "waiting 12 min · permission for Bash" for a row's waiting. */
+function waitText(w) {
+  const say = C.card.waits[w.kind] || C.card.waits.instruction;
+  return say(fmt.since(w.since), w.tool);
+}
+
 /**
  * liveCard(s): one Live now card for a session row of GET /api/sessions
- * (project name, title, branch · model, running skill, denials, a link to
+ * (project name, what it waits for, title, branch · model, running skill, denials, a link to
  * its map). Exported: the Home page shows the same cards.
  */
 export function liveCard(s) {
@@ -133,7 +140,9 @@ export function liveCard(s) {
       h("span", { class: `light ${STATE_LIGHT[st] || "off"}`, title: st, "aria-hidden": "true" }),
       h("span", { class: "card-title sx-name", title: s.project || "" }, name),
       h("span", { class: "grow" }),
-      h("span", { class: "src nowrap" }, st === "live" ? C.card.live : C.card.idle(fmt.ago(s.last_ts))),
+      s.waiting
+        ? h("span", { class: "tag ask sx-wait", title: fmt.time(s.waiting.since) }, waitText(s.waiting))
+        : h("span", { class: "src nowrap" }, st === "live" ? C.card.live : C.card.idle(fmt.ago(s.last_ts))),
     ),
     s.title ? h("p", { class: "sx-title" }, s.title) : h("p", { class: "sx-title muted" }, C.card.untitled),
     meta || s.running_skill || denials
@@ -166,14 +175,15 @@ function sessionsPage() {
   let seq = 0;
   let f = {};
   const n = {}; // nodes
-  const data = { rows: [], next: "", total: 0, transcripts: true, searchDisabled: false, live: [], idle: [], projects: [], loaded: false, error: null };
+  const data = { rows: [], next: "", total: 0, transcripts: true, searchDisabled: false, waiting: [], live: [], idle: [], projects: [], loaded: false, error: null };
 
   // ------------------------------------------------ requests
 
   function query(cursor) {
     const p = new URLSearchParams();
     if (f.project) p.set("project", f.project);
-    if (f.state) p.set("state", f.state);
+    if (f.state === "waiting") p.set("waiting", "1");
+    else if (f.state) p.set("state", f.state);
     if (f.denials) p.set("denials", "1");
     const since = localDay(f.since, false);
     const until = localDay(f.until, true);
@@ -224,8 +234,9 @@ function sessionsPage() {
   async function loadLive() {
     let ok = false;
     try {
-      const [lv, idle] = await Promise.all([api.get(`/api/sessions?state=live&limit=${LIVE_CARDS}`), api.get(`/api/sessions?state=idle&limit=${LIVE_CARDS}`)]);
+      const [wait, lv, idle] = await Promise.all([api.get(`/api/sessions?waiting=1&limit=${LIVE_CARDS}`), api.get(`/api/sessions?state=live&limit=${LIVE_CARDS}`), api.get(`/api/sessions?state=idle&limit=${LIVE_CARDS}`)]);
       if (!root) return;
+      data.waiting = (wait && wait.sessions) || [];
       data.live = (lv && lv.sessions) || [];
       data.idle = (idle && idle.sessions) || [];
       data.lastEnded = "";
@@ -281,7 +292,9 @@ function sessionsPage() {
 
   function renderLive() {
     if (!n.live) return;
-    const cards = data.live.concat(data.idle);
+    // Who waits on the person comes first, the longest wait on top.
+    const waits = new Set(data.waiting.map((s) => s.id));
+    const cards = data.waiting.concat(data.live.concat(data.idle).filter((s) => !waits.has(s.id)));
     if (!cards.length) {
       replace(
         n.live,
@@ -358,7 +371,7 @@ function sessionsPage() {
     const title = s.title || (s.direct ? C.byHand : "");
     const meta = [s.branch, model].filter(Boolean).join(" · ");
     const cells = [
-      h("td", { class: "nowrap" }, stateBadge(st)),
+      h("td", { class: "nowrap", title: s.waiting ? waitText(s.waiting) : null }, stateBadge(s.waiting ? "waiting" : st)),
       h(
         "td",
         { class: "sx-projcell", title: s.project || "" },

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Waiting on you: Home and Sessions put the sessions that wait for your answer first, the longest wait on top, and say what each waits for: a permission (with the tool's name), a question, a plan, your next instruction, or an API error. The dashboard's pill and `watchdeck status` count them, and `status --json` has `waiting`. The hook stores the kind of wait, never the command or the question, and never answers a prompt. It needs four more entries in your Claude Code settings: run `watchdeck enforce install` once, or press Turn this on on Home; `doctor` says when they are missing, and the plugin brings its own. Known gaps are in the guide: a turn you interrupt, with Esc or by answering No, is not listed, and answering one of several prompts can hide the rest for some seconds.
+
 ## [0.6.1] - 2026-12-31
 
 ### Added
