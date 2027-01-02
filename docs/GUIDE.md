@@ -202,10 +202,10 @@ A row goes away when you answer, when the session ends, or after 12 hours. `watc
 
 **What it can miss.**
 
-- After you press Esc to interrupt a turn, the session is not listed, though it waits for you.
+- After you interrupt a turn, with Esc or by answering No to a permission, the session is not listed, though it waits for you.
 - When a message asks for several permissions at once, answering one can hide the others for up to about 12 seconds.
 - An approved command that runs for a long time ends the wait once Claude Code writes the call to the transcript, usually within a second.
-- A session that was already open when you added the entries is not listed until you restart it.
+- A session that was already open when you added the entries may not be listed until you restart it.
 
 Details and how it was checked: [`DESIGN.md`](DESIGN.md), section 35.
 
