@@ -115,9 +115,6 @@ func TestScriptsHeuristics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ostest.NoBits() {
-		got = slices.Insert(got, 2, Script{Rel: "scripts/execbit_noext", Lang: "other", InGlob: true}) // only its mode says it is a script
-	}
 	want := []Script{
 		{Rel: "Tool.APPLESCRIPT", Lang: "applescript"},
 		{Rel: "scripts/by_ext.py", Lang: "py", InGlob: true},
@@ -130,6 +127,10 @@ func TestScriptsHeuristics(t *testing.T) {
 		{Rel: "scripts/x.scpt", Lang: "applescript", InGlob: true},
 		{Rel: "tool.rb", Lang: "rb"},
 	}
+	if ostest.NoBits() { // only its mode says it is a script
+		want = slices.DeleteFunc(want, func(s Script) bool { return s.Rel == "scripts/execbit_noext" })
+	}
+
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Scripts mismatch\n got: %+v\nwant: %+v", got, want)
 	}

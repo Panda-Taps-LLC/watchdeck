@@ -63,6 +63,7 @@ jobs:
           not_yet='/internal/(demo|hook|manifest|match|mcpconfig|profile|prove|rulebook|runner|service|shellparse)$'
           go test $(go list ./... | grep -v '/cmd/watchdeck$' | grep -vE "$not_yet")
       - name: Test the program
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p "$USERPROFILE/tmp"; TMP="$(cygpath -w "$USERPROFILE/tmp")"; export TMP TEMP="$TMP"
           go test ./cmd/watchdeck -run '^Test(Windows|SessionRecorded|Sessions|Report(First|Copy|Nothing|Usage)|UI|Ensure|SecondInstance|StableToken|RotateToken|StaleState|PortTaken|Activity[A-Z]|Paths|Version|Diff|ParseSince)'
