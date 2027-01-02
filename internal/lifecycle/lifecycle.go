@@ -1,7 +1,7 @@
 // Package lifecycle records when Claude Code sessions start, are in use and
 // end, so the dashboard can say which sessions are live (M5.2).
 //
-// Two things live under the user's state dir (paths.Paths):
+// Three things live under the user's state dir (paths.Paths):
 //
 //   - sessions.jsonl: append-only JSONL, schema v1, mode 0600, one record per
 //     SessionStart, SessionEnd and (at most once a minute per session)
@@ -10,6 +10,7 @@
 //     its mtime touched by every hook event the binary receives for that
 //     session, removed on end. Its content is a small JSON object naming the
 //     transcript, the cwd and when a record was last appended for it.
+//   - waiting/: one file per session that waits for the person (wait.go).
 //
 // The record never holds the prompt text UserPromptSubmit carries, nor
 // anything else from the hook input beyond the fields of Record.
@@ -162,6 +163,10 @@ func (s Store) Start(sessionID, transcriptPath, cwd, source string) (Record, err
 		return r, err
 	}
 	s.pruneTmp(now)
+	s.pruneWaits(now)
+	if source != "compact" { // a compaction is mid-session: who waited still waits
+		s.endWaits(sessionID)
+	}
 	return r, aerr
 }
 
@@ -220,6 +225,7 @@ func (s Store) End(sessionID, transcriptPath, cwd, reason string) error {
 	r := s.record(KindEnd, sessionID, transcriptPath, cwd, s.now())
 	r.Reason = reason
 	aerr := s.append(r)
+	s.endWaits(sessionID)
 	if err := s.liveDirOK(); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return aerr // no live dir yet: no marker to remove
@@ -282,16 +288,7 @@ func openRegular(path string, flag int, perm os.FileMode) (*os.File, error) {
 }
 
 // liveDirOK refuses a live dir that is a symlink (or not a directory).
-func (s Store) liveDirOK() error {
-	fi, err := os.Lstat(s.Live)
-	if err != nil {
-		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return ErrSymlink
-	}
-	return nil
-}
+func (s Store) liveDirOK() error { return dirOK(s.Live) }
 
 // chtimes touches an existing regular marker; a missing one is not an error.
 func (s Store) chtimes(sessionID string, now time.Time) error {
@@ -315,23 +312,29 @@ func (s Store) chtimes(sessionID string, now time.Time) error {
 	return os.Chtimes(p, now, now)
 }
 
-// writeMarker replaces live/<id> atomically (temp file + rename, so a planted
-// symlink at the name is replaced, never followed) and sets its mtime to now.
+// writeMarker replaces live/<id> and sets its mtime to now.
 func (s Store) writeMarker(sessionID string, m marker, now time.Time) error {
-	if err := os.MkdirAll(filepath.Dir(s.Live), 0o700); err != nil {
-		return err
-	}
-	if err := os.Mkdir(s.Live, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	if err := s.liveDirOK(); err != nil {
-		return err
-	}
 	b, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.Live, tmpPrefix+sessionID+"-")
+	return s.replaceIn(s.Live, sessionID, b, now)
+}
+
+// replaceIn writes dir/name atomically (temp file + rename, so a planted
+// symlink at the name is replaced, never followed), mode 0600, mtime now. It
+// makes the dir when it is missing and refuses one that is a symlink.
+func (s Store) replaceIn(dir, file string, b []byte, now time.Time) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := dirOK(dir); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, tmpPrefix+file+"-")
 	if err != nil {
 		return err
 	}
@@ -348,7 +351,7 @@ func (s Store) writeMarker(sessionID string, m marker, now time.Time) error {
 		werr = os.Chtimes(name, now, now)
 	}
 	if werr == nil {
-		werr = os.Rename(name, filepath.Join(s.Live, sessionID))
+		werr = os.Rename(name, filepath.Join(dir, file))
 	}
 	if werr != nil {
 		_ = os.Remove(name)
@@ -440,6 +443,7 @@ type Session struct {
 	Started    string    `json:"started,omitempty"`
 	Ended      string    `json:"ended,omitempty"`
 	LastSeen   time.Time `json:"last_seen,omitzero"` // marker mtime, else the last record's time
+	Waiting    *Wait     `json:"waiting,omitempty"`  // what it waits for from the person; nil when nothing, and never on an ended one
 }
 
 // readLog returns every record in sessions.jsonl.1 then sessions.jsonl, in
@@ -528,7 +532,7 @@ func (s Store) markerState(sessionID, fallbackTranscript string) (string, time.T
 	return Idle, fi.ModTime(), m
 }
 
-// List returns every session named by the log or by a marker, newest first
+// List returns every session named by the log, a marker or a wait, newest first
 // (by LastSeen). Ended sessions are included.
 func (s Store) List() ([]Session, error) {
 	if s.Off() {
@@ -581,6 +585,16 @@ func (s Store) List() ([]Session, error) {
 			}
 		}
 	}
+	waits := s.waitFiles()
+	for id, f := range waits {
+		ss := get(id) // hooks added mid-session: a wait can be all there is
+		if ss.Cwd == "" {
+			ss.Cwd = f.Cwd
+		}
+		if t := f.sinceTime(); ss.LastSeen.IsZero() {
+			ss.LastSeen = t
+		}
+	}
 	out := make([]Session, 0, len(byID))
 	for id, ss := range byID {
 		if lastKind[id] == KindEnd {
@@ -597,6 +611,10 @@ func (s Store) List() ([]Session, error) {
 			}
 			if m.Cwd != "" {
 				ss.Cwd = m.Cwd
+			}
+			if f, ok := waits[id]; ok {
+				w := f.Wait
+				ss.Waiting = &w
 			}
 		}
 		out = append(out, *ss)

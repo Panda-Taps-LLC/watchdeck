@@ -140,7 +140,7 @@ func TestStatusBudgetLine(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	if got := strings.Join(keys, ","); got != "dashboard,doctor,idle,live,needs,needs_enabled,protection,version" {
+	if got := strings.Join(keys, ","); got != "dashboard,doctor,idle,live,needs,needs_enabled,protection,version,waiting" {
 		t.Errorf("status --json keys: %s", got)
 	}
 	if !strings.Contains(out, `"name": "budget"`) {

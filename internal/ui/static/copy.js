@@ -44,6 +44,8 @@ export const COPY = {
   pill: {
     checking: "Checking…",
     live: (n) => ` · ${n} live`,
+    waiting: (n) => ` · ${n} waiting`,
+    waits: (on) => `Notices sessions waiting on you: ${yesNo(on)}`,
     commands: (on) => `Checks commands before they run: ${yesNo(on)}`,
     skills: (on) => `Checks skills: ${yesNo(on)}`,
     denials: (on) => `Records denials: ${yesNo(on)}`,
@@ -60,11 +62,15 @@ export const COPY = {
     title: "Home",
     heading: "Home",
     // The one sentence at the top, from the protection word (protectionWord),
-    // the live session count and the open Needs you count.
-    sentence: ({ protection, live, needs, changed = 0 }) => {
+    // the live session count, the sessions waiting on the person and the open
+    // Needs you count. "else" keeps the two apart: with a session waiting,
+    // "Nothing needs you" would be wrong.
+    sentence: ({ protection, live, needs, changed = 0, waiting = 0 }) => {
       const l = live === 0 ? "no live session" : plural(live, "live session");
       const c = changed ? `${plural(changed, "skill")} changed.` : "";
-      const n = (needs === 0 ? (c ? "" : "Nothing needs you.") : needs === 1 ? "1 thing needs you." : `${needs} things need you.`) + (needs && c ? " " : "") + c;
+      const w = waiting ? `${plural(waiting, "session is", "sessions are")} waiting on you. ` : "";
+      const other = waiting ? " else" : "";
+      const n = w + (needs === 0 ? (c ? "" : `Nothing${other} needs you.`) : needs === 1 ? `1 ${waiting ? "other " : ""}thing needs you.` : `${needs} ${waiting ? "other " : ""}things need you.`) + (needs && c ? " " : "") + c;
       if (protection === "off") return "watchdeck is not installed in Claude Code yet.";
       if (protection === "partial") return "watchdeck is watching but not enforcing: finish setup.";
       if (protection === "observing") return `watchdeck is observing only, ${l}: its rules are recorded, not enforced. ${n}`;
@@ -90,6 +96,38 @@ export const COPY = {
         no_transcripts: "Today's spend is not shown here: the dashboard was started without reading transcripts. watchdeck still counts it as sessions run, and stops them at the caps.",
         unavailable: "Today's spend could not be counted.",
       },
+    },
+    // Waiting on you: sessions stopped until the person answers, the longest
+    // wait first. Needs you below it is about calls, not sessions.
+    waiting: {
+      heading: "Waiting on you",
+      count: (n) => `${plural(n, "session")} waiting`,
+      note: "Answer in the window where the session runs.",
+      // After the project's name; TOOL is the tool's name in mono.
+      TOOL: "\u0000tool",
+      does: (w, TOOL) => {
+        const who = w.agent ? ": a subagent" : "";
+        switch (w.kind) {
+          case "permission":
+            return w.tool ? [`${who} needs your permission to use `, TOOL, "."] : [`${who} needs your permission.`];
+          case "question":
+            return [`${who} asked you a question.`];
+          case "plan":
+            return [`${who} has a plan for you to approve.`];
+          case "error":
+            return [" stopped on an API error."];
+          default:
+            return [" finished its turn and waits for your next instruction."];
+        }
+      },
+      since: (d) => `waiting ${d}`,
+      open: "Open map",
+      openLabel: (name) => `Open the map of ${name}`,
+      more: (n) => `and ${plural(n, "more waiting session")}`,
+      // The hooks that report a wait came after this install.
+      off: "watchdeck can list the sessions that wait for your answer, longest wait first. Your Claude Code settings need four more entries for that.",
+      turnOn: "Turn this on",
+      turnedOn: "Added. Sessions you start from now on are listed when they wait.",
     },
     // Skills that differ from what was accepted (GET /api/skill-changes);
     // the section shows only when there is one.
@@ -311,8 +349,8 @@ export const COPY = {
       offTitle: "The event stream is not connected (it reconnects on its own); the page refreshes every 15 seconds meanwhile.",
     },
     // The State filter's options, by the catalog's state word ("" is any).
-    states: { any: "Any state", live: "Live", idle: "Idle", ended: "Ended", unknown: "Unknown (no lifecycle record)" },
-    stateWord: { live: "live", idle: "idle", ended: "ended", unknown: "—" },
+    states: { any: "Any state", waiting: "Waiting on you", live: "Live", idle: "Idle", ended: "Ended", unknown: "Unknown (no lifecycle record)" },
+    stateWord: { waiting: "waiting", live: "live", idle: "idle", ended: "ended", unknown: "—" },
     // A denial count: "3 denied", the last denial in the tooltip and for screen readers.
     deny: {
       word: (n) => `${n} denied`,
@@ -326,6 +364,13 @@ export const COPY = {
       label: (name, state) => `${name}, ${state}`,
       session: "session",
       live: "live",
+      waits: {
+        permission: (d, tool) => `waiting ${d} · permission${tool ? ` for ${tool}` : ""}`,
+        question: (d) => `waiting ${d} · a question`,
+        plan: (d) => `waiting ${d} · a plan to approve`,
+        instruction: (d) => `waiting ${d} · your next instruction`,
+        error: (d) => `waiting ${d} · API error`,
+      },
       idle: (ago) => `idle · ${ago}`,
       untitled: "Untitled session",
       branch: (b) => `branch ${b}`,
@@ -1120,6 +1165,7 @@ export const COPY = {
         { on: s.skillHook === true, text: COPY.pill.skills(s.skillHook === true) },
         { on: s.deniedHook === true, text: COPY.pill.denials(s.deniedHook === true) },
         { on: lifecycle, text: COPY.pill.lifecycle(lifecycle) },
+        { on: s.waitHooks === true, text: COPY.pill.waits(s.waitHooks === true) },
         { on: excluded, text: COPY.pill.exclusion(excluded), warn: sandbox && !excluded },
         { on: sandbox, text: `Claude Code sandbox: ${sandbox ? "on" : "off"}` },
       ];
@@ -1136,7 +1182,7 @@ export const COPY = {
     uninstall: "Uninstall",
     installTitle: (scope) => (scope === "project" ? "Install into this project's settings?" : "Install into your user settings?"),
     uninstallTitle: (scope) => (scope === "project" ? "Uninstall from this project's settings?" : "Uninstall from your user settings?"),
-    installBody: "watchdeck adds its checks (commands, skills, denials, session start and end) and the sandbox exclusion to this file. Existing entries are never changed.",
+    installBody: "watchdeck adds its checks (commands, skills, denials, session start and end, sessions waiting on you) and the sandbox exclusion to this file. Existing entries are never changed.",
     uninstallBody: "watchdeck removes exactly the entries it added and nothing else.",
     newFile: "The file does not exist yet and will be created.",
     installed: "watchdeck's checks are installed.",
@@ -1198,6 +1244,11 @@ export const COPY = {
       minutes: (n) => `${n} min ago`,
       hours: (n) => `${n} h ago`,
       days: (n) => `${n} d ago`,
+    },
+    since: {
+      seconds: (n) => `${n} s`,
+      minutes: (n) => `${n} min`,
+      hours: (n, m) => `${n} h${m ? ` ${m} min` : ""}`,
     },
     summary: (network, write, env, exec) => `network=${network} write=${write} env=${env}${exec === undefined ? "" : ` exec=${exec}`}`,
     theme: {

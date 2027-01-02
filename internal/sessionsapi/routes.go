@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,7 @@ type Filter struct {
 	Project string // absolute cwd (already validated)
 	State   string // live | idle | ended | unknown
 	Denials bool   // only rows with at least one denial
+	Waiting bool   // only rows that wait for the person
 	Since   time.Time
 	Until   time.Time // exclusive
 }
@@ -75,6 +77,9 @@ func (f Filter) keep(r *Row) bool {
 		return false
 	}
 	if f.State != "" && r.State != f.State {
+		return false
+	}
+	if f.Waiting && r.Waiting == nil {
 		return false
 	}
 	if f.Denials && r.Denials == 0 {
@@ -229,11 +234,12 @@ type sessionsJSON struct {
 	Updated        string `json:"updated"`         // when the snapshot was built
 }
 
-// handleSessions is GET /api/sessions?project&state&denials=1&since&until&q&cursor&limit.
+// handleSessions is GET /api/sessions?project&state&denials=1&waiting=1&since&until&q&cursor&limit.
 // Rows are newest first by last activity, then id; a page holds at most 100
 // (limit may lower it). The cursor names the last row of the previous page
 // by its sort key, so a session that arrives between two page requests
-// lands on page one and never shifts or repeats a later page.
+// lands on page one and never shifts or repeats a later page. With
+// waiting=1 the longest wait is first instead, in one page without a cursor.
 func (c *Catalog) handleSessions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	s := c.snapshotNow()
@@ -260,6 +266,14 @@ func (c *Catalog) handleSessions(w http.ResponseWriter, r *http.Request) {
 		f.Denials = true
 	default:
 		writeError(w, http.StatusBadRequest, "denials must be 0 or 1")
+		return
+	}
+	switch q.Get("waiting") {
+	case "", "0":
+	case "1":
+		f.Waiting = true
+	default:
+		writeError(w, http.StatusBadRequest, "waiting must be 0 or 1")
 		return
 	}
 	var ok bool
@@ -318,6 +332,10 @@ func (c *Catalog) handleSessions(w http.ResponseWriter, r *http.Request) {
 			snippets[h.SessionID] = c.tildeAll(h.Snippet)
 		}
 	}
+	if f.Waiting {
+		s = &snapshot{rows: longestWait(s.rows)}
+		after.set = false
+	}
 	for i := range s.rows {
 		row := &s.rows[i]
 		if !f.keep(row) {
@@ -341,11 +359,27 @@ func (c *Catalog) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(out.Sessions) < limit {
 			out.Sessions = append(out.Sessions, *row)
-		} else if out.NextCursor == "" {
+		} else if out.NextCursor == "" && !f.Waiting {
 			out.NextCursor = encodeCursor(&out.Sessions[len(out.Sessions)-1])
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// longestWait returns the rows that wait, the longest wait first.
+func longestWait(rows []Row) []Row {
+	var out []Row
+	for _, r := range rows {
+		if r.Waiting != nil {
+			out = append(out, r)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Row) int {
+		x, _ := time.Parse(time.RFC3339Nano, a.Waiting.Since)
+		y, _ := time.Parse(time.RFC3339Nano, b.Waiting.Since)
+		return x.Compare(y)
+	})
+	return out
 }
 
 func searchError(w http.ResponseWriter, err error) {

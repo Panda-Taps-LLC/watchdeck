@@ -100,6 +100,25 @@ func TestStatusLive(t *testing.T) {
 	}
 }
 
+// /api/status carries how many sessions wait for the person: the catalog's
+// count, and a 0 rather than no key without one.
+func TestStatusWaiting(t *testing.T) {
+	for _, c := range []struct {
+		count func() int
+		want  float64
+	}{{nil, 0}, {func() int { return 3 }, 3}} {
+		o := emptyOptions(t)
+		o.Waiting = c.count
+		ts := startServer(t, o)
+		_, b := ts.do(t, req{Path: "/api/status", Token: ts.s.Token()})
+		var st map[string]any
+		decode(t, b, &st)
+		if st["waiting"] != c.want {
+			t.Errorf("waiting = %v, want %v", st["waiting"], c.want)
+		}
+	}
+}
+
 // Plan 06 Task 6 (S2): /api/status carries shadow, read from the user
 // overrides file with policy.ShadowOn: true only for mode: shadow; false
 // for a plain file, an invalid one and none. The key is always present.

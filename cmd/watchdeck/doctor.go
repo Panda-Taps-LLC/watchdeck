@@ -210,6 +210,9 @@ func runDoctor(forcePlugin bool) doctorReport {
 			add(f.label, statusWarn, "%s: hook registered more than once (%s); watchdeck enforce uninstall%s removes every copy, then install once", shown, strings.Join(dups, ", "), projectFlag(project))
 		case n == settings.HookCount:
 			msg := fmt.Sprintf("%s: all %d hooks (%s)", shown, settings.HookCount, st.HookCommand)
+			if !st.WaitHooks {
+				msg += fmt.Sprintf("; sessions waiting on you are not recorded: watchdeck enforce install%s adds that", projectFlag(project))
+			}
 			_, missing, _ := settings.ExtraStatus(f.path, extraFor[project])
 			if bin := hookBinary(st.HookCommand); bin != "" && !isExecutable(bin) {
 				add(f.label, statusFail, "%s; but %s is missing: rerun watchdeck setup", msg, bin)

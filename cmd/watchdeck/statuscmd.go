@@ -20,7 +20,7 @@ import (
 const statusUsage = `usage: watchdeck status [--json] [--plugin] [--exit-zero]
 
 One screen: whether this machine is protected, how many Claude Code
-sessions are live, how many items need you, the spend budget when one is
+sessions are live, how many wait on you, how many items need you, the spend budget when one is
 set (its caps, what is counted for today so far, and a pause), whether the
 dashboard is running, and the install checks (the same checks "watchdeck
 doctor" runs), with one line per warning or failure.
@@ -31,7 +31,7 @@ protected means some of it is there (with the plugin on: the plugin's checks
 run but the sandbox exclusion is missing).
 
   --json       {"version","protection":"protected|partial|off","live","idle",
-               "needs","needs_enabled","dashboard":{"running","port"},
+               "waiting","needs","needs_enabled","dashboard":{"running","port"},
                "doctor":{"ok","checks":[...]}}
   --plugin     treat the plugin as active (/watchdeck:status passes it)
   --exit-zero  exit 0 even when a check fails (for slash commands)
@@ -53,6 +53,7 @@ type statusReport struct {
 	Protection   string          `json:"protection"` // protected | partial | off
 	Live         int             `json:"live"`
 	Idle         int             `json:"idle"`
+	Waiting      int             `json:"waiting"` // sessions that wait for the person
 	Needs        int             `json:"needs"`
 	NeedsEnabled bool            `json:"needs_enabled"`
 	Dashboard    statusDashboard `json:"dashboard"`
@@ -134,7 +135,11 @@ func buildStatus(hp paths.Paths, forcePlugin bool) statusReport {
 		rep.liveText = fmt.Sprintf("unknown (%v)", err)
 	} else {
 		rep.Live, rep.Idle, _, _ = lifecycle.Counts(ss)
+		rep.Waiting = lifecycle.Waiting(ss)
 		rep.liveText = fmt.Sprintf("%d (idle %d)", rep.Live, rep.Idle)
+		if rep.Waiting > 0 {
+			rep.liveText = fmt.Sprintf("%d (idle %d, waiting on you %d)", rep.Live, rep.Idle, rep.Waiting)
+		}
 	}
 
 	// what needs you: the inbox's open items

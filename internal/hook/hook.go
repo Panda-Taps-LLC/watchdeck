@@ -46,8 +46,18 @@ type Input struct {
 	ToolInput      map[string]any  `json:"tool_input"`
 	Reason         string          `json:"reason"`
 	Source         string          `json:"source"`
-	ToolResponse   json.RawMessage `json:"tool_response"` // PostToolUse only; read for rule text, never stored
-	Harness        string          `json:"-"`             // set by Run from Env.Harness
+	NoteType       string          `json:"notification_type"` // Notification only; its message is not a field
+	Background     []Background    `json:"background_tasks"`  // Stop only; nil before Claude Code sent it
+	ToolResponse   json.RawMessage `json:"tool_response"`     // PostToolUse only; read for rule text, never stored
+	Harness        string          `json:"-"`                 // set by Run from Env.Harness
+}
+
+// Background is one task a Stop event says is still running. Its command
+// and description are deliberately not fields.
+type Background struct {
+	ID     string `json:"id"`
+	Type   string `json:"type"` // shell, subagent, …
+	Status string `json:"status"`
 }
 
 // Output is the hook's JSON response. Every field is left out when unset,
@@ -586,7 +596,9 @@ func firstLine(s string) string {
 // stdout would become model context. A UserPromptSubmit is answered in
 // one case only: the session, or the day, is at or over its spend budget,
 // and the prompt is blocked (budget.go). Every other event first touches
-// its session's live marker. A PermissionDenied event and a Skill-tool PreToolUse are only
+// its session's live marker. PermissionRequest, Notification, Stop and
+// StopFailure record what the session waits for and are never answered
+// (wait.go). A PermissionDenied event and a Skill-tool PreToolUse are only
 // recorded (events.go), never answered. Everything else goes through Decide;
 // when it has an opinion the JSON goes to stdout FIRST and the decision record
 // is appended after, so a slow disk never delays Claude Code. Without an
@@ -711,17 +723,24 @@ func handle(in Input, env Env) (*Output, meta) {
 	case EventSessionStart, EventSessionEnd, EventUserPromptSubmit:
 		safely(func() { recordLifecycle(in, env) })
 		if in.HookEventName == EventUserPromptSubmit {
-			return promptBudget(in, env)
+			out, m := promptBudget(in, env)
+			if !m.BudgetStop { // a blocked prompt starts no turn: who waited still waits
+				safely(func() { env.Lifecycle.Resume(asker(in)) })
+			}
+			return out, m
 		}
 		return nil, meta{}
 	}
 	if in.SessionID != "" {
 		safely(func() { _ = env.Lifecycle.Touch(in.SessionID) })
 	}
+	switch in.HookEventName {
+	case EventPermissionRequest, EventNotification, EventStop, EventStopFailure:
+		safely(func() { recordWait(in, env) })
+		return nil, meta{} // never answered: the permission is the person's to give
+	}
+	safely(func() { env.Lifecycle.Resume(asker(in)) }) // a tool call: the asker moved on
 	switch {
-	case in.HookEventName == "PermissionRequest":
-		// reserved: nothing is printed or written for it (2026-10-19)
-		return nil, meta{}
 	case in.HookEventName == "PermissionDenied":
 		safely(func() { recordDenied(in, env) })
 		return nil, meta{}

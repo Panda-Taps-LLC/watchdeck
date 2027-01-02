@@ -336,6 +336,7 @@ func serveUI(o serveOptions, stdout, stderr io.Writer) int {
 		Routes:        routes,
 		Events:        catalog,
 		Leaks:         leaks,
+		Waiting:       catalog.Waiting,
 		Notify:        notifier,
 	})
 	if err != nil {

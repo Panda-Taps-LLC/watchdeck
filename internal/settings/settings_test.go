@@ -92,6 +92,17 @@ var lifecycleLines = []string{
 	"hooks.UserPromptSubmit: /opt/bin/watchdeck hook",
 }
 
+// waitLines are the lines of the four groups that say a session waits.
+var waitLines = []string{
+	"hooks.PermissionRequest: /opt/bin/watchdeck hook",
+	"hooks.Notification: /opt/bin/watchdeck hook (matcher permission_prompt)",
+	"hooks.Stop: /opt/bin/watchdeck hook",
+	"hooks.StopFailure: /opt/bin/watchdeck hook",
+}
+
+// sessionLines are lifecycleLines, then waitLines.
+func sessionLines() []string { return append(append([]string(nil), lifecycleLines...), waitLines...) }
+
 // assertLifecycleGroups checks the three lifecycle groups after an install
 // on owner-like.json: SessionStart keeps the foreign matcher-less group first
 // and gains ours; SessionEnd and UserPromptSubmit hold only ours.
@@ -141,7 +152,7 @@ func TestInstallAppendsAndPreserves(t *testing.T) {
 		"hooks.PreToolUse: /opt/bin/watchdeck hook (matcher Bash)",
 		"hooks.PreToolUse: /opt/bin/watchdeck hook (matcher Skill)",
 		"hooks.PermissionDenied: /opt/bin/watchdeck hook (matcher *)",
-	}, append(append([]string(nil), lifecycleLines...), "sandbox.excludedCommands: watchdeck run *")...)
+	}, append(sessionLines(), "sandbox.excludedCommands: watchdeck run *")...)
 	if strings.Join(ch.Added, "\n") != strings.Join(wantAdded, "\n") || ch.Backup == "" {
 		t.Fatalf("unexpected change: %+v", ch)
 	}
@@ -226,7 +237,7 @@ func TestUninstallRestoresBytes(t *testing.T) {
 		"hooks.PreToolUse: /opt/bin/watchdeck hook (matcher Bash)",
 		"hooks.PreToolUse: /opt/bin/watchdeck hook (matcher Skill)",
 		"hooks.PermissionDenied: /opt/bin/watchdeck hook (matcher *)",
-	}, append(append([]string(nil), lifecycleLines...), "sandbox.excludedCommands: watchdeck run *")...)
+	}, append(sessionLines(), "sandbox.excludedCommands: watchdeck run *")...)
 	if strings.Join(ch.Removed, "\n") != strings.Join(wantRemoved, "\n") {
 		t.Fatalf("removed = %v", ch.Removed)
 	}
@@ -317,7 +328,7 @@ func TestUpgradeFromV01(t *testing.T) {
 	added := append([]string{
 		"hooks.PreToolUse: /opt/bin/watchdeck hook (matcher Skill)",
 		"hooks.PermissionDenied: /opt/bin/watchdeck hook (matcher *)",
-	}, lifecycleLines...)
+	}, sessionLines()...)
 	olderInstallUpgrades(t, "v01-installed.json", added, nil)
 }
 
@@ -327,8 +338,32 @@ func TestUpgradeFromV01(t *testing.T) {
 // to the existing SessionStart array, and widens the Bash|Skill
 // PermissionDenied matcher to "*" in place.
 func TestUpgradeFromM4(t *testing.T) {
-	olderInstallUpgrades(t, "m4-installed.json", lifecycleLines,
+	olderInstallUpgrades(t, "m4-installed.json", sessionLines(),
 		[]string{"hooks.PermissionDenied: /opt/bin/watchdeck hook (matcher Bash|Skill -> *)"})
+}
+
+// TestUpgradeAddsWaitHooks: an install from before the wait hooks is still
+// Complete, since they protect nothing; it reports WaitHooks false, and the
+// next install adds exactly the four of them.
+func TestUpgradeAddsWaitHooks(t *testing.T) {
+	p := copyFixture(t)
+	saved := waitRegistrations
+	waitRegistrations = nil
+	_, err := Install(p, testBinary)
+	waitRegistrations = saved
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Inspect(p); err != nil || !st.Complete || st.WaitHooks || len(st.Missing()) != 0 {
+		t.Fatalf("before: %+v (%v)", st, err)
+	}
+	ch, err := Install(p, testBinary)
+	if err != nil || strings.Join(ch.Added, "\n") != strings.Join(waitLines, "\n") {
+		t.Fatalf("added = %q (%v)", ch.Added, err)
+	}
+	if st, err := Inspect(p); err != nil || !st.Complete || !st.WaitHooks {
+		t.Fatalf("after: %+v (%v)", st, err)
+	}
 }
 
 func ourGroup(matcher, command string) string {
@@ -453,7 +488,7 @@ func TestInstallOnMissingFile(t *testing.T) {
 	if ch.Backup != "" {
 		t.Fatal("backup for a file that did not exist")
 	}
-	if len(ch.Added) != HookCount+1 {
+	if len(ch.Added) != HookCount+WaitHookCount+1 {
 		t.Fatalf("added = %v", ch.Added)
 	}
 	st, err := Inspect(p)
@@ -642,7 +677,7 @@ func TestPluginHooksJSONShape(t *testing.T) {
 		}
 	}
 	desc, _ := m["description"].(string)
-	for _, want := range []string{EventPre, EventDenied, "Skill", EventSessionStart, EventSessionEnd, EventPrompt} {
+	for _, want := range []string{EventPre, EventDenied, "Skill", EventSessionStart, EventSessionEnd, EventPrompt, EventPermission, EventNotification, EventStop, EventStopFailure} {
 		if !strings.Contains(desc, want) {
 			t.Fatalf("description does not mention %q: %q", want, desc)
 		}
@@ -674,7 +709,7 @@ func TestPluginHooksJSONShape(t *testing.T) {
 		}
 	}
 	n := 0
-	all := append(append([]registration(nil), registrations...), PluginExtra().regs()...)
+	all := append(allRegistrations(), PluginExtra().regs()...)
 	for _, ev := range append(events(), EventPost) {
 		var ms []string
 		for _, r := range all {
@@ -685,8 +720,8 @@ func TestPluginHooksJSONShape(t *testing.T) {
 		check(ev, ms...)
 		n += len(ms)
 	}
-	if n != HookCount+len(PluginExtra().regs()) {
-		t.Fatalf("checked %d registrations, want %d", n, HookCount+len(PluginExtra().regs()))
+	if n != HookCount+WaitHookCount+len(PluginExtra().regs()) {
+		t.Fatalf("checked %d registrations, want %d", n, HookCount+WaitHookCount+len(PluginExtra().regs()))
 	}
 }
 
@@ -869,7 +904,7 @@ func TestSaveSyncWritesAndBacksUp(t *testing.T) {
 func TestDeniedMatcherMigrates(t *testing.T) {
 	old := ourGroup(MatcherDeniedOld, testBinary)
 	base := func(denied string) string {
-		return `{"env": {"A": "1"}, "hooks": {"PreToolUse": [` + ourGroup(MatcherBash, testBinary) + `, ` + ourGroup(MatcherSkill, testBinary) + `], "PermissionDenied": [` + denied + `], "SessionStart": [{"hooks": [{"type": "command", "command": "` + testBinary + `", "args": ["hook"], "timeout": 5}]}], "SessionEnd": [{"hooks": [{"type": "command", "command": "` + testBinary + `", "args": ["hook"], "timeout": 5}]}], "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "` + testBinary + `", "args": ["hook"], "timeout": 5}]}]}, "sandbox": {"excludedCommands": ["` + ExcludedCommand + `"]}}` + "\n"
+		return `{"env": {"A": "1"}, "hooks": {"PreToolUse": [` + ourGroup(MatcherBash, testBinary) + `, ` + ourGroup(MatcherSkill, testBinary) + `], "PermissionDenied": [` + denied + `], "SessionStart": [{"hooks": [{"type": "command", "command": "` + testBinary + `", "args": ["hook"], "timeout": 5}]}], "SessionEnd": [{"hooks": [{"type": "command", "command": "` + testBinary + `", "args": ["hook"], "timeout": 5}]}], "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "` + testBinary + `", "args": ["hook"], "timeout": 5}]}], "PermissionRequest": [` + ourGroup(MatcherAll, testBinary) + `], "Notification": [` + ourGroup(MatcherPermissionPrompt, testBinary) + `], "Stop": [` + ourGroup(MatcherAll, testBinary) + `], "StopFailure": [` + ourGroup(MatcherAll, testBinary) + `]}, "sandbox": {"excludedCommands": ["` + ExcludedCommand + `"]}}` + "\n"
 	}
 	denied := func(t *testing.T, p string) []any { return groups(parse(t, p), EventDenied) }
 

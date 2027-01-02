@@ -46,6 +46,7 @@
   .page-home .home-need { grid-template-columns: minmax(0, 1fr); }
   .page-home .need-decide { justify-self: start; }
   .page-home .need-meta { white-space: normal; }
+  .page-home .home-waits .need-meta { white-space: nowrap; } /* a session's title can be a whole prompt */
 }
 
 /* ---- the decision sheet (the canvas's A2 board): a sheet from the top

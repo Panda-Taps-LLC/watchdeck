@@ -12,7 +12,9 @@ import (
 )
 
 // cmdHook is the Claude Code hook handler (PreToolUse, PermissionDenied,
-// SessionStart, SessionEnd, UserPromptSubmit).
+// SessionStart, SessionEnd, UserPromptSubmit, and the four events that say
+// a session waits for the person: PermissionRequest, Notification, Stop,
+// StopFailure).
 // It always exits 0. With a spend budget in the policy it reads the
 // session's transcript under the projects dir to count what was spent
 // (internal/hook/budget.go).
